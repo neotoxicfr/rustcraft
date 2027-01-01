@@ -45,7 +45,7 @@ impl Server {
             }
             Kind::Leaves => {
                 let d = self.leaf_distance_of(ns) + 1;
-                if d != 1 || v.get_int(s, PropKey::Distance) != d {
+                if v.get_int(s, PropKey::Distance) != d {
                     let b = v.block(s);
                     self.schedule_tick(p, b, 1);
                 }
@@ -136,6 +136,21 @@ impl Server {
 /// Survival, attachment and connection rules, shared by the server and the client's
 /// placement prediction (one source, read through [`BlockReader`]).
 pub(crate) trait ShapeRules: BlockReader {
+    /// The jukebox at `p` is under a container that feeds it its discs: tag `jukebox_containers`,
+    /// not half of a double chest.
+    fn jukebox_in_playlist(&self, p: P) -> bool {
+        let v = self.view();
+        let top = self.get(above(p));
+        self.tag_id(crate::tag_bits::TagId::JukeboxContainers, v.block(top))
+            && v.data.block_of(top).is_some_and(|b| super::entities::container_slots(&b.name).is_some())
+            && matches!(v.get(top, PropKey::Type), None | Some("single"))
+    }
+
+    /// Jukebox state `s` at `p` with the `playlist_mode` its container above gives it.
+    fn jukebox_with_playlist(&self, s: u32, p: P) -> u32 {
+        self.view().set_bool(s, PropKey::PlaylistMode, self.jukebox_in_playlist(p))
+    }
+
     /// "Snowable" block (grass, podzol, mycelium).
     fn snowy_block(&self, s: u32) -> bool {
         matches!(self.state_name(s), "minecraft:grass_block" | "minecraft:podzol" | "minecraft:mycelium")
@@ -397,6 +412,7 @@ pub(crate) trait ShapeRules: BlockReader {
                 }
             }
             Kind::NoteBlock if dir.axis() == 1 => self.note_with_instrument(s, p),
+            Kind::Jukebox => self.jukebox_with_playlist(s, p),
             Kind::Vine => self.vine_update_shape(s, p, dir),
             Kind::Multiface => self.multiface_update_shape(s, p, dir),
             Kind::Bell => self.bell_update_shape(s, p, dir, np, ns),
@@ -504,10 +520,7 @@ pub(crate) trait ShapeRules: BlockReader {
             }
             Kind::NetherWart => veg("minecraft:supports_nether_wart"),
             Kind::SweetBerryBush => veg("minecraft:supports_vegetation"),
-            Kind::Mushroom => {
-                veg("minecraft:overrides_mushroom_light_requirement")
-                    || (self.raw_brightness(p) < 13 && v.info(b).has(rc_data::flags::SOLID_RENDER))
-            }
+            Kind::Mushroom => v.center_up(self.support_state(bp)) && self.lid_bears(bp, Dir::Up),
             Kind::DoublePlant => {
                 if v.get(s, PropKey::Half) == Some("upper") {
                     bb == v.block(s) && v.get(b, PropKey::Half) == Some("lower")
@@ -657,7 +670,9 @@ pub(crate) trait ShapeRules: BlockReader {
     fn wall_shape(&self, s: u32, _top: P, top_s: u32, c: [bool; 4]) -> u32 {
         let v = self.view();
         let info = v.info(top_s);
-        let above_mask = self.table().face_masks.get(info.collision as usize).map_or([0; 4], |m| m[Dir::Down as usize]);
+        let by_outline = self.tag_id(crate::tag_bits::TagId::WallSideShapeOverride, v.block(top_s));
+        let above = if by_outline { info.outline } else { info.collision };
+        let above_mask = self.table().face_masks.get(above as usize).map_or([0; 4], |m| m[Dir::Down as usize]);
         let covered = |x0: usize, x1: usize, z0: usize, z1: usize| {
             (x0..x1).all(|x| {
                 (z0..z1).all(|z| {

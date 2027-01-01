@@ -21,7 +21,7 @@ use crate::bench_kit::{self, cmd};
 use crate::blocks::probe::Probe;
 use crate::commands::paths::CommandPaths;
 
-const MCMETA: &str = r#"{"pack":{"description":"bench","pack_format":121,"min_format":121,"max_format":121}}"#;
+const MCMETA: &str = r#"{"pack":{"description":"bench","pack_format":129,"min_format":129,"max_format":129}}"#;
 
 /// 20 plain lines working on the executing marker's score and a storage (no entity search).
 const WORK: &str = "scoreboard players add @s bw 1
@@ -231,7 +231,7 @@ fn parse_corpus() -> Vec<String> {
 }
 
 fn parse_case(no_alloc: bool) {
-    let data = rc_testdata::version_data().expect("26.3 version data missing");
+    let data = rc_testdata::version_data().expect("version data missing");
     let levels = crate::commands::load_levels(&rc_data::commands_path(&data.version));
     let d = rc_commands::Data::from_version(&data);
     let corpus = parse_corpus();
@@ -283,7 +283,7 @@ fn the_distinct_function_repeats_no_line() {
 /// ([`big_function_lines`]).
 fn memory_case(variant: &str, paths: CommandPaths, distinct: bool) {
     use crate::commands::functions::{ReadyLine, SharedLines, compile_with};
-    let data = rc_testdata::version_data().expect("26.3 version data missing");
+    let data = rc_testdata::version_data().expect("version data missing");
     let levels = crate::commands::load_levels(&rc_data::commands_path(&data.version));
     let d = rc_commands::Data::from_version(&data);
     let owned = big_function_lines(distinct);

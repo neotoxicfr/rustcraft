@@ -4,7 +4,7 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_data::PropKey;
-use rc_proto_v777::entity::{AddEntity, Meta};
+use rc_packets::entity::{AddEntity, Meta};
 
 use super::physics::{BlockHit, Hit, Target};
 use super::{DEG, PKind, Proj, ProjectilePaths, lerp_rotation};
@@ -51,7 +51,7 @@ pub struct Hook {
     pub open_water: bool,
     pub luck: i32,
     pub lure: i32,
-    /// Synchronised random (seed: low bits of the UUID ^ game time).
+    /// Synchronised random (seed of a bite's tick: low bits of the UUID ^ game time).
     sync: JRand,
     /// Told to the clients as burning.
     shown_burning: bool,
@@ -263,8 +263,6 @@ impl Server {
         h.p.common.count_down();
         h.p.tick_count += 1;
         h.p.old_pos = h.p.pos;
-        let seed = (h.p.uuid as u64 as i64) ^ self.time;
-        h.sync = JRand::new(seed);
         // A projectile's tick → base tick.
         self.proj_mark_shot(&mut h.p);
         self.check_left_owner(&mut h.p);
@@ -350,6 +348,7 @@ impl Server {
                 if in_water {
                     h.out_of_water = (h.out_of_water - 1).max(0);
                     if h.biting {
+                        h.sync = JRand::new((h.p.uuid as u64 as i64) ^ self.time);
                         h.p.vel[1] += -0.1 * f64::from(h.sync.next_float()) * f64::from(h.sync.next_float());
                     }
                     self.catching_fish(h, bp);
@@ -404,11 +403,12 @@ impl Server {
                 let velocity = crate::mobs::track::lp_quantize(p.vel);
                 self.tell_holders(p.track.observers, Event::Entity(EntityEvent::Motion { id: p.id, velocity }));
             }
-            let s = rc_proto_v777::entity::PositionSync {
+            let s = rc_packets::entity::PositionSync {
                 id: p.id,
-                path: rc_proto_v777::entity::PositionPath { linear: true, steps: vec![(p.pos, 0)] },
+                path: rc_packets::entity::PositionPath::straight(p.pos),
                 yaw: p.yaw,
                 pitch: p.pitch,
+                head_yaw: 0.0,
                 on_ground: p.on_ground,
             };
             self.tell_holders(p.track.observers, Event::Entity(EntityEvent::Sync(s)));
@@ -545,9 +545,7 @@ impl Server {
         if info.is_some_and(|i| i.has(rc_data::flags::AIR) || Some(i.block) == lily_pad) {
             return OpenWaterCell::Above;
         }
-        let source_water = info.is_some_and(|i| {
-            i.fluid != 0 && self.bs.t.fluid_water_source.get(usize::from(i.fluid)).copied().unwrap_or(false)
-        });
+        let source_water = info.is_some_and(|i| i.has(rc_data::flags::FLUID_SOURCE));
         let inside =
             self.phys.fluids.fluid(s) == rc_physics::Fluid::Water && source_water && self.phys.shape(s).is_empty();
         if inside { OpenWaterCell::Inside } else { OpenWaterCell::Invalid }
@@ -567,17 +565,18 @@ impl Server {
         if inside { OpenWaterCell::Inside } else { OpenWaterCell::Invalid }
     }
 
-    /// The block at `q` is `minecraft:water`.
+    /// The fluid at `q` is a source of water, in a water block or another one.
     fn water_block_at(&self, q: [i32; 3]) -> bool {
         self.water_block_state(self.st(q))
     }
 
-    /// The block of state `s` is `minecraft:water`: by its block index, or (old path) by its name.
+    /// The fluid of state `s` is a source of water: by its flags, or (old path) by its name.
     pub(super) fn water_block_state(&self, s: u32) -> bool {
         if ProjectilePaths::current().fishing_state_bits {
-            return self.data.state(s).is_some_and(|i| i.block == self.bs.t.id.water);
+            return self.phys.fluids.fluid(s) == rc_physics::Fluid::Water
+                && self.data.state(s).is_some_and(|i| i.has(rc_data::flags::FLUID_SOURCE));
         }
-        self.state_name(s) == "minecraft:water"
+        self.water_source(s)
     }
 
     /// Water source (full water, level-0 water block or waterlogged block).
@@ -649,6 +648,7 @@ impl Server {
                 self.particles("minecraft:fishing", [h.p.pos[0], y, h.p.pos[2]], [0.25, 0.0, 0.25], 0.2, n);
                 h.nibble = h.p.rng.int_between(20, 40);
                 h.biting = true;
+                h.p.vel[1] = f64::from(-0.4 * next_float_between(&mut h.sync, 0.6, 1.0));
             }
         } else if h.until_lured > 0 {
             h.until_lured -= speed;

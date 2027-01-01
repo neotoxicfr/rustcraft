@@ -10,7 +10,7 @@ use rc_proto::varint::write_varint;
 use crate::blocks::probe::Probe;
 
 fn open(tag: &str) -> (Probe, std::path::PathBuf) {
-    let data = Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-mode-selector-{tag}-{}", std::process::id())));
     let mut w = crate::newworld::NewWorld::new("mode-selector");
     w.preset = crate::newworld::Preset::Flat;

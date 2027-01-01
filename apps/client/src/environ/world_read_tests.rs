@@ -1,7 +1,6 @@
-//! Equivalence proofs of `RUSTCRAFT_OPT_BIOMEZOOMMEMO` and `RUSTCRAFT_OPT_LIGHTPAIRONCE`: over a
-//! test terrain (biome checkerboard, light layers present, missing or holed, columns absent), the
-//! biome after the blur zoom and the light reads give the same values on both paths, and their
-//! fingerprint is the stored one.
+//! Reads of the world over a test terrain (biome checkerboard, light layers present, missing or
+//! holed, columns absent): each block has its own biome, and the light reads of
+//! `RUSTCRAFT_OPT_LIGHTPAIRONCE` give the same values on both paths, of stored fingerprint.
 
 use std::sync::Arc;
 
@@ -52,33 +51,21 @@ fn blocks() -> impl Iterator<Item = [i32; 3]> {
     })
 }
 
-/// Expected fingerprints of the direct paths (any change to the zoom or the light reads makes
-/// them fail).
-const BIOME_FINGERPRINT: u64 = 0xbabc_7326_1af0_5006;
+/// Expected fingerprint of the direct path (any change to the light reads makes it fail).
 const LIGHT_FINGERPRINT: u64 = 0xd39a_589d_26a8_f97d;
 
+/// A block reads the biome stored for it, at the lowest or highest block of its column when it is
+/// outside the world; an absent column gives the asked default.
 #[test]
-fn zoomed_biome_same_with_and_without_memo() {
+fn each_block_reads_its_own_biome() {
     let Some(d) = rc_testdata::version_data() else { return };
     let grid = terrain(&d);
     let w = WorldView { grid: &grid, min_y: MIN_Y, height: HEIGHT };
-    let mut h = FNV_START;
-    for seed in [0x5eed_1234_abcd, -77] {
-        let direct: Vec<u32> = blocks().map(|b| w.zoomed_biome(false, seed, b, 99)).collect();
-        // Forward then backward through the memo: entries filled, hit, then evicted by collisions.
-        for (b, &want) in blocks().zip(&direct) {
-            assert_eq!(w.zoomed_biome(true, seed, b, 99), want, "seed {seed}, block {b:?}");
-        }
-        let all: Vec<[i32; 3]> = blocks().collect();
-        for (b, &want) in all.iter().zip(&direct).rev() {
-            assert_eq!(w.zoomed_biome(true, seed, *b, 99), want, "seed {seed}, block {b:?} (backward)");
-        }
-        direct.iter().for_each(|&v| fnv(&mut h, v));
-    }
-    assert!((0..4).all(|b| blocks().any(|p| w.zoomed_biome(false, -77, p, 99) == b)), "biomes missing");
-    // Frozen fingerprint: checked under Windows only; the two paths are compared everywhere.
-    if cfg!(windows) {
-        assert_eq!(h, BIOME_FINGERPRINT, "biome fingerprint changed: {h:#x}");
+    for [x, y, z] in blocks() {
+        let (cx, cz) = (x >> 4, z >> 4);
+        let loaded = (-2..=1).contains(&cx) && (-2..=1).contains(&cz);
+        let want = if loaded { super::cache_tests::biome(x, z, (cx + cz).rem_euclid(4) as u32) } else { 99 };
+        assert_eq!(w.biome(x, y, z, 99), want, "block {x} {y} {z}");
     }
 }
 
@@ -105,7 +92,7 @@ fn light_reads_same_with_one_column_lookup() {
 
 /// Micro-bench (loaded machine): `cargo test --release -p rc-app --bin rustcraft
 /// bench_main_thread_world_reads -- --ignored --nocapture`. The same 64 blocks read every frame
-/// (moving blocks, rain columns): zoom recomputed against the memo; two column lookups against one.
+/// (moving blocks, rain columns): two column lookups against one.
 #[test]
 #[ignore]
 fn bench_main_thread_world_reads() {
@@ -116,16 +103,6 @@ fn bench_main_thread_world_reads() {
     let w = WorldView { grid: &grid, min_y: MIN_Y, height: HEIGHT };
     let moving: Vec<[i32; 3]> = (0..64).map(|i| [i * 3 % 50 - 25, 60 + i % 7, i * 5 % 50 - 25]).collect();
     const FRAMES: u32 = 20_000;
-    for memo in [false, true, false, true] {
-        let t = Instant::now();
-        for _ in 0..FRAMES {
-            for &b in &moving {
-                black_box(w.zoomed_biome(memo, 0x5eed_1234_abcd, black_box(b), 0));
-            }
-        }
-        let ns = t.elapsed().as_nanos() as f64 / f64::from(FRAMES * 64);
-        println!("biome zoom memo={memo}: {ns:.1} ns per read");
-    }
     for once in [false, true, false, true] {
         let t = Instant::now();
         for _ in 0..FRAMES {

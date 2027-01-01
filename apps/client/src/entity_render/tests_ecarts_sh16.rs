@@ -18,8 +18,8 @@ use crate::pack_shaders::tests::{installed, witness_pack, write};
 use crate::pack_shaders::uniforms::FrameValues;
 use crate::pack_shaders::vertices::Vertex;
 use rc_assets::item::ItemModels;
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::Meta;
+use rc_packets::item::ItemStack;
 
 const SHINING: (&str, &[u8]) = ("minecraft:enchantment_glint_override", &[1]);
 
@@ -232,6 +232,30 @@ fn the_second_half_hides_the_water_in_a_boat() {
     assert!(pixels > 40 && hidden > 40, "{pixels} pixels, {hidden} hidden");
 }
 
+/// The boat of a pack hides our own water as ours does, while the terrain is ours: its depths are laid in the frame.
+#[test]
+fn the_boat_of_a_pack_hides_our_water() {
+    const DEPTHS: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+    let Some(install) = installed() else { return };
+    let Some(loaded) = accepted(&witness_pack(&install, "boat")) else { return };
+    let Some(mut k) = kit() else { return };
+    ready(&mut k, &loaded.1);
+    let mut packs = families_on_card(&k, &loaded, FORMAT, &[Family::Entities]);
+    let boat = spawn(&k, "oak_boat", 24, close);
+    let device = k.gpu.0.clone();
+    k.r.keep_water_mask_apart(&device, true);
+    k.draw(&boat);
+    let ours = by_us(&mut k, DEPTHS, Part::Water);
+    k.draw(&boat);
+    let (theirs, _) = by_the_packs(&mut k, &mut packs, DEPTHS, Part::Water);
+    let [ours, theirs] = [&ours, &theirs].map(|image| {
+        image.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect::<Vec<_>>()
+    });
+    let hidden = ours.iter().filter(|depth| **depth > 0.0).count();
+    let far = ours.iter().zip(&theirs).filter(|(a, b)| (*a - *b).abs() > 1e-4).count();
+    assert!(hidden > 40 && far <= 4, "{far} pixels of {hidden}");
+}
+
 /// Places of the glint on the needle side of a compass, by hand: the place in the model, divided by what the item is
 /// scaled by in the hand (0.75) or in a screen (0.5), over 128. The middle of the image is in the middle of the block.
 #[test]
@@ -425,7 +449,7 @@ fn a_head_waits_for_its_skin_in_that_of_its_id() {
 #[test]
 fn a_head_reads_the_whole_of_a_large_default_skin() {
     let pack = rc_testdata::scratch(std::env::temp_dir().join("rc-sh16-large-skin"));
-    write(&pack, &[("pack.mcmeta", r#"{"pack": {"description": "large", "min_format": 97, "max_format": 97}}"#)]);
+    write(&pack, &[("pack.mcmeta", r#"{"pack": {"description": "large", "min_format": 104, "max_format": 104}}"#)]);
     let image = rc_assets::texture::Image::missing(128);
     let file = pack.join("assets/minecraft/textures/entity/player/slim/sunny.png");
     std::fs::create_dir_all(file.parent().expect("parent")).expect("folder");
@@ -447,7 +471,7 @@ fn what_is_made_after_a_frame_without_faces_is_no_frame() {
     write(
         &pack,
         &[
-            ("pack.mcmeta", r#"{"pack": {"description": "bare", "min_format": 97, "max_format": 97}}"#),
+            ("pack.mcmeta", r#"{"pack": {"description": "bare", "min_format": 104, "max_format": 104}}"#),
             ("assets/minecraft/models/block/item_frame.json", bare),
             ("assets/minecraft/models/block/glow_item_frame.json", bare),
         ],

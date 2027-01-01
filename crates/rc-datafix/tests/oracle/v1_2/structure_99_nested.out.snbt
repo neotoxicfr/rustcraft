@@ -24,13 +24,13 @@
                         "minecraft:can_place_on": [{blocks: "minecraft:dirt"}],
                         "minecraft:custom_name": {text: "x"},
                         "minecraft:lore": [{text: "a"}],
-                        "minecraft:can_break": [{blocks: "minecraft:stone"}, {blocks: "minecraft:air"}],
                         "minecraft:custom_data": {
                             ChargedProjectiles: [{count: 1, id: "minecraft:cooked_cod"}],
                             Items: [{count: 1, id: "minecraft:cooked_cod"}],
                             pages: ["a"],
                             filtered_pages: {0: "a"}
-                        }
+                        },
+                        "minecraft:can_break": [{blocks: "minecraft:stone"}, {blocks: "minecraft:air"}]
                     },
                     id: "minecraft:stone"
                 },

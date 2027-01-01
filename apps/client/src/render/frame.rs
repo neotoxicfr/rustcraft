@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use rc_mesh::visibility::Graph;
 
+use super::backdrop::Reads;
 use super::capture::surface_state;
 use super::column_upload::walk_connectivity;
 use super::compiled_sections::ColumnSquare;
@@ -87,6 +88,7 @@ impl Renderer {
             shade: self.shade,
             fade_now: self.fade_ring.clock(frame_now),
             fade_len: (self.fade_secs * 1e6) as f32,
+            // What the terrain reads at its pixel is known, and sent, once everything is uploaded.
             eye: [local.x, local.y, local.z, 0.0],
             fog_color: env.fog.color,
             fog: [env.fog.env_start, env.fog.env_end, env.fog.render_start, env.fog.render_end],
@@ -95,7 +97,6 @@ impl Renderer {
             sky_color: env.sky,
             sky_view_proj: (proj * sky_view).to_cols_array_2d(),
         };
-        self.cameras.set(CAM_WORLD, bytemuck::bytes_of(&uniform));
         // Hand: own projection (hand field, without shake: it is in the hand's stack),
         // same frame, fog and lights as the world.
         if self.view.hand {
@@ -124,8 +125,8 @@ impl Renderer {
             let g = uniform.overlay(vp.to_cols_array_2d(), [0.0, 0.0, 1000.0, 0.0]);
             self.cameras.set(CAM_GUI, bytemuck::bytes_of(&g));
         }
-        self.cameras.flush(&mut self.up, &self.queue);
         let sky_vp = proj * sky_view;
+        self.sky.hide_bottom(&self.queue, sky_vp, env.occluder.map(|angles| (angles, env.fog.color)));
         self.sky.prepare(&self.device, &self.queue, &mut self.up, sky_vp, &env.bodies, env.dome, eye);
         if let Some(p) = self.panorama.as_mut().filter(|_| self.show_panorama) {
             p.prepare(&self.queue, &mut self.up, (self.config.width, self.config.height));
@@ -216,7 +217,6 @@ impl Renderer {
             packs.record_sky(sky_view, env);
             packs.record_light();
             let seen = fx::View { rotation: sky_view, eye: local, fog: &env.fog };
-            packs.record_terrain(&seen, &self.lightmap);
             packs.record_clouds((&self.device, &self.queue), &seen, &self.sky);
             packs.record_border(&seen, &self.weather.wall);
             packs.record_cracks(&seen, &self.cracks);
@@ -273,8 +273,30 @@ impl Renderer {
                 p.record(packs, size);
             }
             self.gui.record_game_faces(packs, &values);
+            // Last: its water stays out of the boats, if there is any.
+            packs.draws.set(Block::Projection(proj));
+            packs.record_terrain(&seen, &self.lightmap);
             packs.draws.upload(&self.queue, &mut self.up);
         }
+        // What the terrain reads at its pixel. The terrain of the packs has its own way for the boats, and none for the
+        // sky.
+        let our_terrain = !self.drawn_by_packs(Family::Terrain);
+        if let Some(e) = &mut self.entities {
+            e.keep_water_mask_apart(&self.device, oit_on || our_terrain);
+        }
+        let clouds = oit_on && self.sky.has_clouds() && !self.drawn_by_packs(Family::Clouds);
+        // Without a sky nor clouds, what is behind the terrain has the colour of the fog: nothing to draw apart.
+        let something_behind = env.dome || env.bodies.end.is_some() || clouds;
+        let reads = Reads {
+            sky: self.improved_fog && our_terrain && !self.show_panorama && something_behind,
+            clouds,
+            boats: !oit_on && our_terrain && self.hides_water(),
+        };
+        self.backdrop.prepare(&self.device, size, reads);
+        let [x, y, z, _] = uniform.eye;
+        let uniform = CameraUniform { eye: [x, y, z, reads.flags()], ..uniform };
+        self.cameras.set(CAM_WORLD, bytemuck::bytes_of(&uniform));
+        self.cameras.flush(&mut self.up, &self.queue);
         // Appearance fade: visibilities of the recent columns (0 → 1 over `fade_secs`), or
         // only births and ends of fade on the GPU (`RUSTCRAFT_OPT_FADEGPU`).
         match self.fade_ring.frame(frame_now, self.fade_secs) {
@@ -314,6 +336,7 @@ impl Renderer {
         }
         if let Some(packs) = &mut self.pack_shaders {
             packs.encode_light(&mut enc, &self.lightmap, self.lightmap_colors.as_ref());
+            packs.encode_apart(&mut enc);
         }
         // Last pass of the frame: that of the interface after the blur if there is one.
         let last_pass = blur_radius.is_none();
@@ -332,9 +355,33 @@ impl Renderer {
             HandPass::of_frame(PassMerges::from_switches(), oit_on, glow, post)
         };
         let full_viewport = PassViewport::full((self.config.width, self.config.height));
+        let hand_in_world_pass = hand_pass == HandPass::InWorldPass;
+        let world_viewport =
+            if hand_in_world_pass { full_viewport.with_depth(0.0, WORLD_DEPTH_SHARE) } else { full_viewport };
+        // Background: fog colour, like the game (§ 7.4).
+        let fog_color = {
+            let c = env.fog.color.map(f64::from);
+            wgpu::Color { r: c[0], g: c[1], b: c[2], a: 0.0 }
+        };
+        let sky_parts = SkyParts::of_frame(env);
+        if reads.boats {
+            let mut pass = self.backdrop.begin_boats(&mut enc, self.stamp("inside of the boats", Role::Inner));
+            // The depths of the world pass, that they are compared to.
+            world_viewport.set(&mut pass);
+            self.draw_water_mask(&mut pass);
+        }
+        if reads.clouds {
+            let mut pass = self.backdrop.begin_clouds(&mut enc, self.stamp("clouds", Role::Inner));
+            self.sky.draw_clouds(&mut pass);
+        }
+        if reads.sky {
+            let stamp = self.stamp("sky behind the terrain", Role::Inner);
+            let mut pass = self.backdrop.begin_sky(&mut enc, fog_color, &self.depth, stamp);
+            pass.set_bind_group(0, &self.bind, &[]);
+            self.draw_sky(&mut pass, WorldSky { parts: sky_parts, world_viewport: full_viewport, drawn: false });
+        }
         let drawn: (usize, u64);
         {
-            let hand_in_world_pass = hand_pass == HandPass::InWorldPass;
             let role = if hand_in_world_pass && last_pass { Role::WorldAndLast } else { Role::World };
             let timestamp_writes = self.stamp("world", role);
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -344,11 +391,7 @@ impl Renderer {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        // Background: fog colour, like the game (§ 7.4).
-                        load: wgpu::LoadOp::Clear({
-                            let c = env.fog.color.map(f64::from);
-                            wgpu::Color { r: c[0], g: c[1], b: c[2], a: 0.0 }
-                        }),
+                        load: wgpu::LoadOp::Clear(fog_color),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -368,14 +411,14 @@ impl Renderer {
                 t.stats_begin(&mut pass);
             }
             pass.set_bind_group(0, &self.bind, &[]);
-            let world_viewport =
-                if hand_in_world_pass { full_viewport.with_depth(0.0, WORLD_DEPTH_SHARE) } else { full_viewport };
+            pass.set_bind_group(2, &self.backdrop.bind, &[]);
             if hand_in_world_pass {
                 world_viewport.set(&mut pass);
             }
-            let sky = WorldSky { parts: SkyParts::of_frame(env), world_viewport };
+            let sky = WorldSky { parts: sky_parts, world_viewport, drawn: reads.sky };
             // The shaders of the packs draw the sky without testing the depth, like the game: before everything.
-            let sky_after_opaque = self.sky.order() == SkyOrder::AfterOpaque && !self.drawn_by_packs(Family::Sky);
+            let sky_after_opaque =
+                reads.sky || self.sky.order() == SkyOrder::AfterOpaque && !self.drawn_by_packs(Family::Sky);
             if !sky_after_opaque {
                 self.draw_sky(&mut pass, sky);
             }
@@ -794,6 +837,23 @@ impl Renderer {
         }
     }
 
+    /// Something hides the water of the frame: the inside of a boat, ours or of a pack.
+    pub(super) fn hides_water(&self) -> bool {
+        self.pack_shaders.as_ref().is_some_and(PackShaders::hides_our_water)
+            || self.entities.as_ref().is_some_and(|e| e.has_water_mask())
+    }
+
+    /// The inside of the boats, in the depth of a pass without colours. Leaves the camera of the world in group 0.
+    pub(super) fn draw_water_mask(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if let Some(packs) = &self.pack_shaders {
+            packs.hide_water(pass);
+        }
+        pass.set_bind_group(0, &self.bind, &[]);
+        if let Some(e) = &self.entities {
+            e.draw_water_mask(pass);
+        }
+    }
+
     fn improves_transparency(&self) -> bool {
         self.improved_transparency && self.oit_ok
     }
@@ -849,7 +909,7 @@ impl Renderer {
         true
     }
 
-    fn drawn_by_packs(&self, family: Family) -> bool {
+    pub(super) fn drawn_by_packs(&self, family: Family) -> bool {
         self.pack_shaders.as_ref().is_some_and(|packs| packs.family(family).is_some())
     }
 
@@ -1027,6 +1087,11 @@ impl Renderer {
     /// Sky of the frame at its place in the world pass ([`encode_sky`], [`encode_sky_behind_terrain`]);
     /// group 0 holds the world camera before and after.
     pub(super) fn draw_sky(&self, pass: &mut wgpu::RenderPass<'_>, sky: WorldSky) {
+        if sky.drawn {
+            pass.set_pipeline(&self.sky_image);
+            pass.draw(0..3, 0..1);
+            return;
+        }
         if self.pack_draws(Family::Sky, Layer::Solid, pass) {
             return;
         }
@@ -1352,13 +1417,13 @@ impl HandPass {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SkyParts {
     dome: bool,
-    dark_disc: bool,
+    occluder: bool,
     end: bool,
 }
 
 impl SkyParts {
     fn of_frame(env: &FrameEnv) -> Self {
-        SkyParts { dome: env.dome, dark_disc: env.disc, end: env.bodies.end.is_some() }
+        SkyParts { dome: env.dome, occluder: env.occluder.is_some(), end: env.bodies.end.is_some() }
     }
 }
 
@@ -1390,6 +1455,8 @@ impl PassViewport {
 pub(super) struct WorldSky {
     parts: SkyParts,
     world_viewport: PassViewport,
+    /// Already in its image, which the terrain reads (improved fog): to be put behind the terrain.
+    drawn: bool,
 }
 
 /// Sky drawn after the opaque terrain ([`SkyOrder::AfterOpaque`]). Through a viewport whose depth
@@ -1411,8 +1478,8 @@ fn encode_sky_behind_terrain(
     frame_sky.world_viewport.set(pass);
 }
 
-/// Sky (docs/specs/sky.md § 1): dome, glow, sun, moon, stars, then the dark disc below the horizon,
-/// then the End sky. `plain_sky`: pipeline of the dome and the disc; `camera`: group 0 of the world
+/// Sky (docs/specs/sky.md § 1): dome, glow, sun, moon, stars, then what hides the bottom of it,
+/// then the End sky. `plain_sky`: pipeline of the dome; `camera`: group 0 of the world
 /// camera, bound before the call and again after it.
 fn encode_sky(
     pass: &mut wgpu::RenderPass<'_>,
@@ -1425,11 +1492,10 @@ fn encode_sky(
         pass.set_pipeline(plain_sky);
         pass.draw(0..24, 0..1);
         sky.draw_bodies(pass);
+        if parts.occluder {
+            sky.draw_occluder(pass);
+        }
         pass.set_bind_group(0, camera, &[]);
-    }
-    if parts.dark_disc {
-        pass.set_pipeline(plain_sky);
-        pass.draw(0..24, 1..2);
     }
     if parts.end {
         sky.draw_end(pass);
@@ -1571,7 +1637,9 @@ mod tests {
                 }
             }
         }
-        assert_eq!(writers, ["oit_passes.wgsl"], "a shader writes its own depth: judge it against the depth shares");
+        writers.sort();
+        let of_transparency = ["clouds_oit.wgsl", "oit_bounds_compact.wgsl", "oit_bounds_rgba.wgsl", "oit_passes.wgsl"];
+        assert_eq!(writers, of_transparency, "a shader writes its own depth: judge it against the depth shares");
     }
 
     /// The world's depth share is a power of two: its depths scale without losing a bit.

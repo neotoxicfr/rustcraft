@@ -4,20 +4,20 @@
             Slot: 0b,
             id: "minecraft:banner",
             Count: 1b,
-            tag: {BlockEntityTag: {id: "minecraft:banner", Patterns: [], Base: 12}},
+            tag: {BlockEntityTag: {id: "minecraft:banner", Patterns: []}},
             Damage: 12s
         },
         {Slot: 1b, id: "minecraft:banner", Count: 1b, Damage: 4s},
         {
             Slot: 2b,
             id: "minecraft:banner",
-            tag: {BlockEntityTag: {id: "minecraft:banner", Base: 17}},
+            tag: {BlockEntityTag: {id: "minecraft:banner"}},
             Damage: 1s
         },
         {
             Slot: 3b,
             id: "minecraft:banner",
-            tag: {BlockEntityTag: {id: "minecraft:banner", Base: -1b}},
+            tag: {BlockEntityTag: {id: "minecraft:banner"}},
             Damage: 15s
         },
         {

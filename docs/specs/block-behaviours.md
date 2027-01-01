@@ -291,9 +291,9 @@ light alone. Propagation and values: `lighting.md`.
 
 ### 2.1 Fluids (server-side flow)
 
-Data: a fluid is `empty`, `water`/`lava` **source** (amount 8) or **flowing** (`level`
-1..8 = amount, `falling`). Water/lava block: property `level` 0..15 = 0 for a source,
-`8 − amount` for a flowing one, +8 if `falling` (see `fluids.md` § 0 for the inverse reading).
+Data: a fluid is `empty`, or `water`/`lava` with `source` (true: amount 8) and `level` 1..8 = amount; not a
+source and level 8 = **falling**. Water/lava block: property `level` 0..15 = 0 for a source,
+`8 − amount` for a flowing one, 8 if falling (see `fluids.md` § 0 for the inverse reading).
 Waterlogged blocks: fluid = source water if `waterlogged`.
 
 Constants per fluid:
@@ -1028,8 +1028,11 @@ and the cell is occupied by `moving_piston` during that time (non-conductor).
 - Rising edge (`triggered` false → true): tick in 4 and `triggered = true` (flag 2);
   falling edge: `triggered = false` (crafter: also `crafting = false`).
 - Tick: dispenser → picks a non-empty slot at random (`R`, uniform draw among the slots
-  that are non-empty, reservoir) and applies the item's behaviour (arrows, buckets, bone meal, fire…); dropper
-  → drops or inserts into the container in front. Nothing to dispense → "failure" sound (1001).
+  that are non-empty, reservoir) and tries in turn the behaviours of the stack's `dispense_behavior`
+  component (an entry of the registry, or a list written in place): each one passes, refuses or succeeds.
+  Success → its own sound or 1000, then smoke (2000); list exhausted → 1001 then 2000. The dropper reads
+  the `dropper` entry of the registry for every item (insert into the container in front, else drop).
+  No item at all → 1001 alone and a `block_activate` game event.
 - Crafter tick (`crafter.rs`): recipe of the grid (trimmed); none, or an empty result → event
   1050. Otherwise `crafting_ticks_remaining = 6` in the block entity, `crafting = true` (flag 2),
   a crafted map's enlarging/locking done, then the result and each non-empty remainder go out

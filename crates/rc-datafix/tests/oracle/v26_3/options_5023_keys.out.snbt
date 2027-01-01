@@ -1,0 +1,6 @@
+{
+    graphicsApi: "x",
+    preferredGraphicsBackend: "default",
+    key_key.otherPlayers: "key.keyboard.p",
+    version: "5023"
+}

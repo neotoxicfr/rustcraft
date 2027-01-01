@@ -150,7 +150,7 @@ fn creature_generation_chance_out_of_range_falls_back_on_the_default() {
     p.s.generator.as_mut().expect("the flat world's generator").mob_gen = true;
     cmd(&mut p, "gamerule minecraft:spawn_mobs true");
     let corner = [0, 64, 0];
-    let biome = p.s.stored_biome_str(corner).to_owned();
+    let biome = p.s.biome_str(corner).to_owned();
     let path = biome.strip_prefix("minecraft:").unwrap_or(&biome);
     let game_biome = (*p.s.life.pack.get("worldgen/biome", &biome).expect("the biome's file")).clone();
     let set_chance = |p: &mut Probe, chance: f64| {

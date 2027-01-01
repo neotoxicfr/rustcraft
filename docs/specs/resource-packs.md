@@ -217,9 +217,9 @@ file lists of the packs: a file whose name is no identifier (upper case…) is i
 any depth, is not the game's; an effect, when its file or one of its programs is. A pack that carries the
 game's files unchanged replaces nothing.
 
-**Verdict** (`Judge`): the pipelines that use a replaced program are compiled by the compiler of the installed game, with
-its settings, then linked by its rules. A refused pipeline makes the whole reload fail, except the optional ones
-(wireframe terrain): log line only. The passes of a screen effect are only compiled when the effect is first shown.
+**Verdict** (`Judge`): the pipelines that use a replaced program, among those that the game compiles while it loads with the
+options of the moment (improved transparency, clouds), are compiled by the compiler of the installed game, with its
+settings, then linked by its rules. A refused pipeline makes the whole reload fail. The passes of a screen effect are only compiled when the effect is first shown.
 
 - Compiler: the `shaderc` library that the launcher installs with the game. The archive must have the fingerprint of
   the launcher's list; the library is written next to the prepared data and compared with the archive each time. Missing
@@ -353,16 +353,16 @@ the first use of the effect, once per load of the resources.
 - `/posteffect` offers the effects of the stack, those of the game alone without a compiler: they are the ones drawn.
 
 **Full-screen copies, applied** (`pack_shaders/copies.rs`): one whose program is not the game's is drawn with it, three
-vertices without data (`screenquad`); the others stay ours. Built on the first frame that needs them; one that cannot be
+vertices without data (`screentriangle`); the others stay ours. Built on the first frame that needs them; one that cannot be
 stays ours, with a line in the log.
 
-- `blit_screen`: outlines of the glowing entities laid over the frame; in improved transparency, bounds of the depths copied
-  before their culling (four numbers a texel: our compact form of the bounds is left aside while a pack replaces one of
-  the copies of this option, or something drawn in its stages).
+- `blit_screen`: outlines of the glowing entities laid over the frame.
+- `blit_depth_bounds`: in improved transparency, bounds of the depths copied before their culling (four numbers a texel: our
+  compact form of the bounds is left aside while a pack replaces one of the copies of this option, or something drawn in
+  its stages).
 - `oit_depth_bounds_cull` and `oit_composite`: the last steps of improved transparency (`oit.md` § 3). The first one also
   reads the projection of the world.
 - `integrate_depth`: depth of the hand laid over the world's, only when an effect reads it.
-- `blit_depth`: in improved transparency, depth of the solids copied for the clouds and for the water hidden by the boats.
 
 ### 6.2 Atlases of two dimensions
 
@@ -423,7 +423,10 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way.
     the opaque particles, the leashes, the portals, the cores of the beams, both lines of the outline in high contrast:
     the wide black one, then the coloured one over it, as nothing shows through them. The hand, the screens and the icons
     never go through the stages.
-  - The inside of the boats hides the water by a depth of its own, drawn by `oit_water_mask`.
+- **Images drawn before the world** (`targets.rs`): the depths of the inside of the boats (`water_mask`, −1 where there is none),
+  that the terrain reads and leaves out its water behind (`_check_water_mask`), and, in improved transparency, the clouds,
+  drawn once with their own depth then laid at each stage by `blit_clouds`. When the terrain is ours, the depths of the
+  boats are laid in the depth that our water tests.
 - **Vertices** (`vertices.rs`): the elements of the pipeline, in its order. Colour: 4 unsigned bytes; normal: 3 signed bytes,
   limited to ±1, times 127, cut towards zero, the fourth byte is 0; light and overlay: 2 signed shorts each. A quad gives the
   triangles 0 1 2 and 2 3 0; a line is written twice at each end, 0 1 2 and 3 2 1; a fan starts each triangle with its
@@ -440,7 +443,7 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way.
     the snow from 4 times the number of columns of rain, a side of the world border from 4 times its number (south, west,
     north, east), the coloured lines of the 3D crosshair from 12, a section of the terrain from its place in a buffer that many share.
 - **Blocks** (`uniforms.rs`, std140): `Globals` 48 bytes, `Projection` 64, `DynamicTransforms` 156, `Fog` 40, `Lighting` 28,
-  `TerrainUniform` 72, `ChunkSection` 16, `CloudInfo` 44, `LightmapInfo` 92. Past the end of what the game gives, a program
+  `TerrainUniform` 72, `ChunkSection` 16, `CloudInfo` 44, `LightmapInfo` 92, `SkyOccluderInfo` 8. Past the end of what the game gives, a program
   reads zeros here. Without fog, the colour is 0 0 0 0 and the six distances are the largest number.
 - **Images**: without smaller levels, the level read stops at 0.25, which still tells an image seen smaller than it is from one
   seen larger.
@@ -462,11 +465,6 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way.
 - **Items and blocks out of the terrain** (same files): what is held, worn, dropped, framed or displayed, the blocks that an
   entity or a machine shows, those that fall or that a piston moves, the icons. The entities may be drawn by the pack without
   them, and the other way round.
-  - Two names of the game are each shared by several pipelines, the last of which hides the others: three are hidden, the plain cutout
-    items and both glints that follow the image, cutout and translucent (those that keep the names, for the compasses and the clock,
-    have a second place in their vertices). The
-    game makes them when an item asks for them, and never judges a pack on them. Here they are deduced from the others
-    (`pipelines::complete`): a failure there leaves the programs of the pack out like any other.
   - An image is looked for in the atlas of the items, then in that of the blocks, whose missing texture stands in for the rest.
   - A block shown by an entity (minecart, enderman, display, TNT) is an item for the programs. Only the falling and pushed ones have the
     programs `block`: atlas of the blocks with its smaller levels, light at each corner, whole translucent as soon as one face
@@ -477,13 +475,22 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way.
     in a white image and not in that of the world, like the models of the screens; no fog. `gl_FragCoord` counts from the
     bottom of the sheet, `ScreenSize` stays that of the frame. An icon that neither shines nor has an animated image
     stays as it was drawn the first time, even if the program follows `GameTime`.
-- **Terrain** (`terrain.rs`): the programs read a vertex per corner, 28 bytes: place from the lowest corner of the section, colour
-  (shade, occlusion and tint together), place in the atlas of the blocks, light. The mesh of a column is written out so on the
-  thread that made it, and goes in buffers that the columns share: 112 bytes per face, 24 more of indices for
-  a translucent one. Ours are not made then.
-  - A draw per section and layer, all sent at once. The second vertex buffer gives the block where the section starts and the share of its
-    fade gone by. The game has other pipelines for the cards that cannot send them at once, and for the wireframe: they are
-    made and judged, never drawn with.
+- **Terrain** (`terrain.rs`): the programs have no vertices of their own, they find each face in a buffer (`TerrainVertexBuffer`)
+  by the number of the vertex.
+  - A face, 32 bytes: place of its block from the lowest corner of the section, with what moves a plant aside, to the nearest
+    fifteenth of a block (7, and 15 for each block, on a byte per axis); tint; then for each corner what the tint is multiplied by
+    (shade and occlusion together, a byte) and its light (two bytes); rank of its shape.
+  - A shape, 128 bytes, shared by the faces that have the same: for each corner, its place from the block and in the atlas of
+    the blocks.
+  - The fluids and the blocks whose faces we send whole carry a colour per corner: the tint is that of the brightest corner.
+  - The mesh of a column is written out so on the thread that made it, its shapes then its faces, and goes in buffers that
+    the columns share; the translucent faces have 24 more bytes each, of indices. Ours are not made then.
+  - A draw per section and layer, all sent at once (`_multi_draw`). The only vertex buffer gives, for each one, the block where the
+    section starts, the share of its fade gone by, and where its faces and its shapes are, counted by 16 bytes. The game has
+    other pipelines for the cards that cannot send them at once, for its improved fog, for the clouds and for the
+    wireframe: never drawn with here.
+  - The game numbers the translucent faces from the first one of their section, ours from the first one of their column: only a program
+    that reads the number of the vertices for something else can tell.
   - Corners of a face: down from the south-west, up from the north-west, north from the top east, south and west from the top at
     the lowest coordinate, east from the top south; then around. The water has a second face the other way round.
   - Water and glass: indices by section, from the farthest face to the nearest, sorted again when the camera moves; the
@@ -504,7 +511,7 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way.
   - Drawn aside in an image of their place times the interface scale, one image for each, then shown as one face of
     `gui_textured_premultiplied_alpha` with its first row at the bottom: the models in the screens, the banner of the loom
     and the pie chart of the debug screen. The edges of the image cut them, without packs too. The slices of the pie chart
-    are fans (`debug_triangle_fan`) and quads (`debug_quads`) of the program `position_color`.
+    are fans (`debug_primitive_triangle_fan`) and quads (`debug_primitive_quads`) of the program `position_color`.
 - **Texts** (`text.rs`, `gui/game_text.rs`; program `text`): one face of four corners per glyph, line, background or object, with
   the depths and the pages of `text.md` § 6. The text of the interface and that of the world are two families: a pack that only
   replaces `gui` leaves both to us, one that replaces `text` leaves us the shapes.
@@ -515,31 +522,38 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way.
     through the walls, strictly in their order (`text.md` § 6: a draw per change of page or image); the traces of the debug screen, then those on top; the text of the map in the hand comes with the hand.
 - What the fog hides of the terrain is drawn all the same as soon as a family of the world is drawn this way
   (`visibility.md`): its programs may leave the fog out.
-- **Sky and light** (`sky.rs`): the light levels are drawn once a tick, into the image that everything reads, ours too.
+- **Sky and light** (`sky.rs`): the light levels are drawn once a tick, into the image that everything reads, ours too. What
+  hides the bottom of the sky (`sky_occluder`, in the dimensions that ask for it by `visual/has_sky_occluder`) covers the screen,
+  in the colour of the fog, between two angles over the horizon: −1 and −8 degrees, 40 and 20 in water, 15 and 10
+  under the world.
 - **Small things of the world** (`fx.rs`):
-  - Clouds: `clouds` or `flat_clouds`, four numbers a face and no vertex. `CloudFaces`, a buffer of signed bytes in the game, is
+  - Clouds: `clouds` or `clouds_flat`, four numbers a face and no vertex. `CloudFaces`, a buffer of signed bytes in the game, is
     an image 4096 wide: per face, half of its cell in x, half in z, then a byte: direction (bits 0 to 2: down, up, north, south, west,
     east), seen from inside (4), colour of the top (5), what the halves leave of z (6) and of x (7). Made again when the
     camera changes cell or side.
   - Border: a side per draw, with the scrolling in the matrix of the texture and the place of the wall in the offset.
-  - Lines: the outline (`lines_translucent`, or `secondary_block_outline` then `lines_depth_bias` in high contrast) gives a
+  - Lines: the outline (`lines_translucent`, or `lines_solid` then `lines_solid_with_depth_bias` in high contrast) gives a
     true direction, a fishing line too, away from the other end at its last two vertices; the debug displays give the whole way
-    from one end to the other (`debug-f3.md` § 8), under `lines`, or `lines_translucent_no_depth_write`. Everything that the game
+    from one end to the other (`debug-f3.md` § 8), under `lines_solid`, or `lines_translucent_no_depth_write`. Everything that the game
     draws "nearer" has 1 − 1/4096 in its model view.
   - 3D crosshair: three axes of length 1 from the origin; the place, the turn and the size are in the model view.
   - Leashes: a strip of 100 vertices and a draw per rope. Beams: per image, the cores then the halos. Cracks: a draw per stage, from
     the file of the stage and not from the atlas, at three moments (`interactions.md` § 2.2). Beams, cracks, lightning and
     faces of the debug displays go from the farthest to the nearest; the rays of a dying dragon, the leashes, the portals and the lines keep their order.
-  - Particles: `opaque_particle` with the solids, then `translucent_particle`; in each, a draw per atlas (`blocks`, `items`,
+  - Particles: `particles_opaque` with the solids, then `particles_translucent`; in each, a draw per atlas (`blocks`, `items`,
     `particles`), in the order they were born. The image of a block or of an item is looked for in `items`, then in `blocks`.
     Four corners per face (`particles.md` § 2.4), a shriek and a vibration being two faces; `UV0` is a place in the atlas, whose
     level 0 alone is read; colours of 8 bits, rounded down.
-  - Rain and snow: `weather`, from the files `environment/rain` and `environment/snow`, a draw each: per column, left and right at
+  - Rain and snow: `particles_weather`, from the files `environment/rain` and `environment/snow`, a draw each: per column, left and right at
     the top, right and left at the bottom; the scrolling is in `UV0`, the opacity in the colour (`weather-border.md` § 1.7).
     The column where the camera is has four vertices that show nothing in the game, and none here.
 
 ## 7. Known differences in Rustcraft
 
+- Improved fog (an option of the game, on by default) does not exist here: the shaders of packs are judged and drawn like in the
+  game with that option off.
+- The game also has the modules of a pack checked by its validator of SPIR-V when it makes them, which we cannot: a module
+  that only this check refuses is accepted here.
 - No merging between packs (languages, `sounds.json`, fonts, atlases): the first file found
   wins.
 - A pack placed below `vanilla` in the selected list is not stacked (the jar stays the last

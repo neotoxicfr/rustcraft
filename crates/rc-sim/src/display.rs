@@ -10,7 +10,7 @@
 //! fused multiply-add, the game's operation order: results identical to the bit.
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use crate::commands::ents::E;
 use crate::server::Server;

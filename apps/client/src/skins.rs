@@ -254,7 +254,7 @@ fn resolve_profile(agent: &ureq::Agent, cache: &std::path::Path, spec: &str) -> 
 /// Test: signed `textures` property of the public profile of `name` (Mojang API), given to the
 /// players that have none (except the local player).
 pub fn apply_test_profile(players: &mut PlayerList, name: &str, local: u128) {
-    static PROFILE: std::sync::OnceLock<Option<rc_proto_v777::players::Property>> = std::sync::OnceLock::new();
+    static PROFILE: std::sync::OnceLock<Option<rc_packets::players::Property>> = std::sync::OnceLock::new();
     let prop = PROFILE.get_or_init(|| {
         let by_name = rc_client::session::endpoint("profiles", "getByName")?;
         let mut r = skin_agent().get(&by_name.replace("{name}", &name.to_ascii_lowercase())).call().ok()?;

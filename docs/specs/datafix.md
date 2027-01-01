@@ -7,7 +7,9 @@ first brings it to its own version, then reads it as current data. Rustcraft doe
 
 ## Versions
 
-- Current data version: 5023 (26.3).
+- Current data version: 5141 (26.4.1), which is where the rules written here stop. While the rules lag
+  behind the game (between two updates of this crate), the game data of an older file are refused
+  (`rc_datafix::converts`) rather than read half converted and saved over.
 - A file without `DataVersion` takes the default of its reader: -1 for a chunk, an entity chunk,
   a player and `level.dat`; 1945 for a points of interest chunk; 1343 for the hotbars, statistics,
   advancements and the world's saved data; 500 for a structure template; 0 for the options; 4649
@@ -40,7 +42,7 @@ upgraded world beside it, in `<world> upgraded`. Then nothing is created or open
 A rule changes one kind of data from one version (with a step number for some versions: `4996.1`).
 The chain lists the rules in the game's order: by version, then step, then the order the game gives
 them within a step. Converting a file applies, one after the other, every rule newer than the file's
-version, then writes `DataVersion` = 5023. Each rule is applied everywhere its kind of data lies in
+version, then writes `DataVersion` = 5141. Each rule is applied everywhere its kind of data lies in
 the file, innermost first (a rule on item stacks reaches the stacks in a shulker box item in a chest
 minecart ridden by a zombie in a chunk): when a rule sees a value, those it holds are converted
 already, and what it creates or moves is not visited again by the same rule.
@@ -52,7 +54,7 @@ is then not visited by the others.
 A rule can fail where the game's does: the conversion of the whole file stops and the file stays as
 it was (`Outcome::Failed`).
 
-The registry has 416 rules up to 4899 and 16 above. Of the first, 335 change data in a world and are
+The registry has 416 rules up to 4899 and 23 above. Of the first, 335 change data in a world and are
 all written, in one file per range of versions and subject (`src/ranges`); 63 only add identifiers,
 which is the map's business; 18 concern the client's options and are not written, since nothing
 imports the official client's options file. The rules give the game's results on the reference
@@ -66,17 +68,23 @@ game (`rc_data::datafix_tables`). Without them, data of version 1451 or older is
 
 Rules above 4899, all written: 4996 pot decorations (list of four item ids to four sides, missing
 or non-text entry a brick, an empty id keeps the list), 4996.1 decorated pot sherds (same; a pot
-without sherds gets four bricks), 4997 terrain blending data (removed, then recreated in the
-overworld: sections -4 to 20 past the biome step, 0 to 16 for an under-zero regeneration towards
-such a step), 5001 debug profile entry renamed, 5002 signs and hanging signs allow operator
+without sherds gets four bricks), 5001 debug profile entry renamed, 5002 signs and hanging signs allow operator
 features, 5006 block state fields `Name` / `Properties` renamed `id` / `properties`, 5007 swing
-animation split into attack and interact animations, 5008 explorer maps become their own items
+animation split into attack and interact animations (among the components of a stack, those it
+removes and those its tooltip hides), 5008 explorer maps become their own items
 (their old name key dropped) and the map colour component goes, 5009 blending heights as floats
 (non-numbers and the largest double become the largest float), 5012 explorer map items renamed,
 5013 the old terrain steps merged (carvers to terrain, noise and surface back to biomes, with the
 blocks, heights and blending of a chunk stopped in between dropped), 5014 the inline block
 transformer component goes, 5016 an empty map named with the old buried treasure key takes the new
-item key.
+item key, 5116 the biomes of a chunk's sections renamed `noise_biomes` (`biomes` now holds one per block),
+its `Status` and `below_zero_retrogen` renamed `status` and `retrogen`, and any chunk past the step that
+gives each block its biome sent back before it: `retrogen.statuses_to_rerun` lists what runs again on the
+way to `target_status`, its old status, 5122 terrain blending data (removed, then recreated in the
+overworld: sections -4 to 20 past the biome step, 0 to 16 for an under-zero regeneration towards such a
+step), 5123 flowing water and lava named like the still ones where a chunk names a fluid, 5125 the default
+sounds of what is worn or eaten written out (none means silence from now on), 5138 the height maps of
+finished chunks dropped. 5117 and 5121 concern the client's options and are not written.
 
 ## The map of nested data
 
@@ -89,7 +97,8 @@ own step, a rule that only edits values with the map of its own step (what the s
 `src/tests/maps.rs` compares the map with the game's at every step. Differences above 4899: 4996
 (pot decorations as four item stacks; `can_break` and `can_place_on` back to the layout with a
 `predicates` list: the game's own map of the components starts again from an older one there),
-4996.1 (the pot's sherds), 4997 and 5000 (new entities).
+4996.1 (the pot's sherds), 4997, 5000 and 5121 (new entities), 5116 (`noise_biomes`), 5123 (the fluids of a
+chunk's ticks).
 
 ## Reading as the game reads
 
@@ -97,9 +106,9 @@ Before any rule, the data is read with the map of its own version, as the game's
 
 - typed identifiers (item, block, entity, biome, recipe, game event names, an entity's or block
   entity's `id`, typed keys of statistics, dimension names) get the `minecraft:` namespace when they
-  have none and are valid identifiers; block states inside are left as written;
+  have none, whatever their characters; block states inside are left as written;
 - an item stack written as a bare identifier becomes `{id, count: 1}`;
-- a scoreboard criterion `type:id` (dotted identifiers) is unpacked, its id visited, then packed
+- a scoreboard criterion `type:id` (any text with a `:`) is unpacked, its id visited, then packed
   again with the canonical dots;
 - an optional field whose value does not read as its kind is left out of the whole conversion,
   kept as it is. For example, one entity of unknown identifier in a chunk's `entities` list leaves
@@ -141,8 +150,7 @@ harm and is written like the game writes it.
   points of interest chunk of an older version is converted and rewritten ("converted"); one too
   old is "skipped".
 
-World generation settings are **not** converted when a world opens: the game reads them as they are,
-only the file moves of an old world bring them to this version. One reader too
+World generation settings are converted as they are read, like any other saved data. One reader too
 (`saved_data::world_gen_settings`), which reads them whole or not at all: the seed, and for each
 dimension its type, its generator and its biome source. A file that does not say whether structures
 generate lets them. When they cannot be read (missing or damaged file, a name no pack holds), the
@@ -155,7 +163,9 @@ checkerboard one some of its biomes, counts as read there, so the pack's takes i
 `multi_noise` one whose list of biomes lost any does not.
 
 The files other than chunks and players keep the version their content was last changed in, so an
-up-to-date world holds older ones.
+up-to-date world holds older ones: each file and each chunk is converted by its own version, never by
+that of `level.dat`. A file of the world that cannot be converted (too old without the tables below)
+makes the server refuse the world, naming the file, rather than take default values in its place.
 
 Two things the conversion leaves to the running game:
 
@@ -208,8 +218,6 @@ interest and a player waiting for entities (see "Known differences"). Where the 
 
 ## Known differences
 
-- The game draws at random the profession of a zombie villager from before 1.10 that has none (502).
-  Here it comes from the entity's identifier and place, so that a file converted twice gives the same.
 - At 2967, two dimensions of a world that fall in the same place of the game's hash table come in an
   order that changes from one run of the game to the next. It only shows when one of them does not
   read: the one that comes after it is lost, or not. Here the order is always the same.

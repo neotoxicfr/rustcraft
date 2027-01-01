@@ -273,17 +273,17 @@ fn orb_skips_first_tick_then_follows_player() {
     let mut b = Body::new([0.5, 0.0, 0.5], [0.0; 3], 0.5, 0.5, 0.425);
     b.on_ground = true;
     let p = [Follow { id: 7, pos: [4.5, 0.0, 0.5], eye: 1.62, spectator: false, dead: false }];
-    b.tick_orb(&w, &t, &p, [0.0; 4]);
+    b.tick_orb(&w, &t, &p, 0);
     assert_eq!(b.pos, [0.5, 0.0, 0.5]);
     for _ in 0..10 {
-        b.tick_orb(&w, &t, &p, [0.0; 4]);
+        b.tick_orb(&w, &t, &p, 0);
     }
     assert!(b.pos[0] > 1.0, "the orb approaches the player: {:?}", b.pos);
     // Spectator or too far: nothing attracts it.
     let mut c = Body::new([0.5, 0.0, 0.5], [0.0; 3], 0.5, 0.5, 0.425);
     let far = [Follow { id: 7, pos: [4.5, 0.0, 0.5], eye: 1.62, spectator: true, dead: false }];
     for _ in 0..10 {
-        c.tick_orb(&w, &t, &far, [0.0; 4]);
+        c.tick_orb(&w, &t, &far, 0);
     }
     close(c.pos[0], 0.5);
 }
@@ -350,7 +350,7 @@ fn orb_touching_solid_entity_is_colliding() {
     // Placed on the boat (simple contact): the orb is "stuck", without gravity.
     let mut b = Body::new([0.5, 0.5625, 0.5], [0.0; 3], 0.5, 0.5, 0.425);
     for _ in 0..5 {
-        b.tick_orb(&w, &t, &[], [0.0; 4]);
+        b.tick_orb(&w, &t, &[], 0);
     }
     close(b.pos[1], 0.5625);
     assert!(!b.on_ground);
@@ -366,18 +366,18 @@ fn orb_ignores_spectators_but_keeps_dying_target() {
     a.on_ground = true;
     let players = [p(1, 2.5, true, false), p(2, 4.5, false, false)];
     for _ in 0..6 {
-        a.tick_orb(&w, &t, &players, [0.0; 4]);
+        a.tick_orb(&w, &t, &players, 0);
     }
     assert!(a.pos[0] > 0.5);
     // A tracked player who dies stays tracked.
     let mut b = Body::new([0.5, 0.0, 0.5], [0.0; 3], 0.5, 0.5, 0.425);
     b.on_ground = true;
     let alive = [p(2, 4.5, false, false)];
-    b.tick_orb(&w, &t, &alive, [0.0; 4]);
-    b.tick_orb(&w, &t, &alive, [0.0; 4]);
+    b.tick_orb(&w, &t, &alive, 0);
+    b.tick_orb(&w, &t, &alive, 0);
     let x = b.pos[0];
     let dying = [p(2, 4.5, false, true)];
-    b.tick_orb(&w, &t, &dying, [0.0; 4]);
+    b.tick_orb(&w, &t, &dying, 0);
     assert!(b.pos[0] > x, "still attracted: {} -> {}", x, b.pos[0]);
 }
 
@@ -410,10 +410,32 @@ fn bobber_stops_on_ground_and_follows_hook() {
 fn bobber_bite_uses_synchronized_random() {
     // Seed 0: first draw of the Java randomness = 0.73096776 (known value of `new Random(0)`).
     let mut st = Bobber::default();
-    st.reseed(0);
     let v = st.bite_velocity();
     let r = 0.730_967_76f32;
     assert!((v - f64::from(-0.4f32 * (r * (1.0f32 - 0.6f32) + 0.6f32))).abs() < 1.0e-6, "{v}");
+}
+
+/// An orb in lava is tossed the same way on both sides: draws of the Java randomness of the tick's
+/// seed (seed 0: 0.73096776, 0.831441, 0.24053639, 0.6063452).
+#[test]
+fn lava_tosses_an_orb_alike_on_both_sides() {
+    let mut t = tables();
+    // State 4 as a lava source.
+    t.inside[4] = 0;
+    let kinds = vec![Fluid::None, Fluid::None, Fluid::None, Fluid::None, Fluid::Lava, Fluid::None];
+    t.fluids = FluidTables::from_parts(kinds, vec![0.0, 0.0, 0.0, 0.0, 8.0 / 9.0, 0.0]);
+    let w = Flat { t: &t, floor: STONE, extra: vec![([0, 1, 0], 4)] };
+    let orb = || Body::new([0.5, 1.4, 0.5], [0.0; 3], 0.5, 0.5, 0.425);
+    let (mut client, mut server) = (orb(), orb());
+    client.tick_orb(&w, &t, &[], 0);
+    client.tick_orb(&w, &t, &[], 0);
+    server.tick_orb_server(&w, &t, &[], 0, &mut || 0.5);
+    for b in [&client, &server] {
+        assert!(b.tossed);
+        close(b.moved[0], f64::from((0.730_967_76f32 - 0.831_441) * 0.2));
+        close(b.moved[1], f64::from(0.2f32));
+        close(b.moved[2], f64::from((0.240_536_39f32 - 0.606_345_2) * 0.2));
+    }
 }
 
 #[test]

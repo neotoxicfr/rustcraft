@@ -4,7 +4,7 @@
 //! an installed game and a GPU: skipped without them (`RUSTCRAFT_OPT_REQUIRE=1`: failure).
 
 use rc_client::ChatTag;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 use rc_text::Component;
 use winit::keyboard::{KeyCode, ModifiersState};
 
@@ -156,52 +156,53 @@ fn bounds(corners: &[[f32; 2]]) -> [(f32, f32); 2] {
     })
 }
 
-/// The text of a standing or wall sign is a little smaller than that of a hanging one, drawn at the
-/// size of the interface.
+/// The text of every sign is drawn at the size of the interface.
 #[test]
-fn sign_text_is_drawn_at_the_size_of_its_board() {
+fn sign_text_is_drawn_at_the_size_of_the_interface() {
     use crate::sign_edit::tests::sign_of;
     let Some(e) = tests_opt::env() else { return };
     let mut gui = tests_opt::gui(&e, tests_opt::ALL);
     let mut size = |hanging: bool| {
         gui.begin(1600, 900);
-        sign_of("WWWW", hanging).draw_frame(&mut gui, &e.queue, None, false, true);
+        sign_of("WWWW", hanging).draw(&mut gui, &e.queue, None);
         let [x, y] = bounds(&tests_opt::corners_of_colour(&gui, SIGN_TEXT)[1]);
         (x.1 - x.0, y.1 - y.0)
     };
     let (standing, hanging) = (size(false), size(true));
     assert!(hanging.0 > 20.0 && hanging.1 > 4.0, "{hanging:?}");
-    for (small, full) in [(standing.0, hanging.0), (standing.1, hanging.1)] {
-        assert!((small / full - 0.976_562_8).abs() < 1e-3, "{small} for {full}");
-    }
+    assert_eq!(standing, hanging);
 }
 
-/// Tab gives the focus to "Done", highlighted as under the mouse, and the space bar presses it
+/// Tab goes from line to line then to "Done", highlighted as under the mouse; the space bar presses it
 /// instead of typing.
 #[test]
 fn sign_done_button_takes_the_focus() {
     use crate::sign_edit::tests::sign_of;
+    let (stays, pressed) = ((false, false), (true, true));
     let mut sign = sign_of("ab", false);
-    assert!(!sign.key(None, KeyCode::Space, NONE, Some(" ")));
+    assert_eq!(sign.key(None, KeyCode::Space, NONE, Some(" ")), stays);
     assert_eq!(sign.lines()[0], "ab ");
-    assert!(!sign.key(None, KeyCode::Tab, NONE, None));
-    assert!(!sign.key(None, KeyCode::Tab, NONE, None), "the only thing to focus");
-    assert!(!sign.key(None, KeyCode::KeyC, NONE, Some("c")), "the lines still get what is typed");
-    assert!(!sign.key(None, KeyCode::Enter, NONE, None), "next line");
-    assert!(sign.key(None, KeyCode::Space, NONE, Some(" ")));
-    assert_eq!(sign.lines(), ["ab c", "", "", ""].map(str::to_owned));
+    for _ in 0..4 {
+        assert_eq!(sign.key(None, KeyCode::Tab, NONE, Some("\t")), stays);
+    }
+    assert_eq!(sign.key(None, KeyCode::KeyC, NONE, Some("c")), stays, "no line has the focus");
+    assert_eq!(sign.key(None, KeyCode::Space, NONE, Some(" ")), pressed);
+    assert_eq!(sign.lines(), ["ab ", "", "", ""].map(str::to_owned));
 
     let Some(e) = tests_opt::env() else { return };
     let mut gui = tests_opt::gui(&e, tests_opt::ALL);
     let mut drawn = |focused: bool, hovered: bool| {
         let mut sign = sign_of("ab", false);
-        if focused {
+        for _ in 0..if focused || hovered { 4 } else { 0 } {
             sign.key(None, KeyCode::Tab, NONE, None);
         }
+        if hovered {
+            sign.press(&gui, (1.0, 1.0), 0, false);
+        }
         gui.begin(1600, 900);
-        let done = (gui.width / 2.0, (gui.height / 4.0).floor() + 150.0);
+        let done = (gui.width / 2.0, gui.height - 15.0);
         take_cursor();
-        sign.draw_frame(&mut gui, &e.queue, hovered.then_some(done), false, true);
+        sign.draw(&mut gui, &e.queue, hovered.then_some(done));
         assert_eq!(take_cursor() == Cursor::Hand, hovered);
         tests_opt::layer_bytes(&gui)
     };
@@ -227,11 +228,12 @@ fn sign_cursor_is_measured_on_the_typed_line() {
     sign.key(None, KeyCode::Home, NONE, None);
     sign.key(None, KeyCode::ArrowRight, NONE, None);
     gui.begin(1600, 900);
-    sign.draw_frame(&mut gui, &e.queue, None, true, true);
+    sign.draw(&mut gui, &e.queue, None);
     let (first, second) = (rc_text::width(&gui, &typed[..1]), rc_text::width(&gui, &typed[1..]));
     assert_ne!(first, second, "letters of the same width");
     let [x, _] = bounds(&tests_opt::corners_of_colour(&gui, SIGN_TEXT)[0]);
-    let at = gui.width / 2.0 + (first - (first + second) / 2) as f32;
+    let left = gui.width as i32 / 2 - 30 + (60 - (first + second)) / 2;
+    let at = (left + first) as f32;
     assert_eq!(x, (at, at + 1.0));
 }
 
@@ -243,7 +245,7 @@ fn screen_button(options: &str, index: u8) -> (bool, Vec<i8>) {
     (binds.is(crate::keys::PICK, input), binds.screen_swaps(input))
 }
 
-/// A side button bound to hotbar keys swaps the hovered slot with each of them, the offhand key alone
+/// A side button bound to hotbar keys swaps the hovered slot with the first of them, the offhand key alone
 /// when it is bound to it; with an item held it puts nothing down, its release sends its own number,
 /// which the menu ignores.
 #[test]
@@ -251,7 +253,7 @@ fn side_buttons_do_what_their_screen_keys_do() {
     let side = 3;
     assert_eq!(screen_button("", side), (false, vec![]));
     let two = "key_key.hotbar.3:key.mouse.4\nkey_key.hotbar.7:key.mouse.4";
-    assert_eq!(screen_button(two, side), (false, vec![2, 6]));
+    assert_eq!(screen_button(two, side), (false, vec![2]));
     assert_eq!(screen_button(&format!("{two}\nkey_key.swapOffhand:key.mouse.4"), side), (false, vec![40]));
     assert_eq!(screen_button("key_key.pickItem:key.mouse.4", side), (true, vec![]));
 
@@ -259,10 +261,10 @@ fn side_buttons_do_what_their_screen_keys_do() {
     let mut inv = PlayerInventory::default();
     inv.menu[9] = stack(1);
     let mut screens = Screens::default();
-    let swaps = [2, 6];
+    let swaps = [2];
     let button = ScreenButton { index: side, picks: false, swaps: &swaps };
     let swapped = screens.press_at(&inv, button, Some(9), false, false, false);
-    assert_eq!(swapped, [2, 6].map(|to| Click { slot: 9, button: to, mode: 2 }));
+    assert_eq!(swapped, [Click { slot: 9, button: 2, mode: 2 }]);
     assert_eq!(screens.press_at(&inv, button, None, true, false, false), [], "outside the screen");
     let pick = ScreenButton { index: side, picks: true, swaps: &[] };
     let cloned = screens.press_at(&inv, pick, Some(9), false, false, true);
@@ -345,26 +347,26 @@ fn keys_still_click_with_an_item_held() {
     assert_eq!(outside, [Click { slot: -999, button: 2, mode: 3 }]);
 }
 
-/// A window resized makes the sign editor anew: "Done" has the focus if the last input was Tab or an
-/// arrow, whatever was typed since, and loses it if it was the mouse.
+/// A window resized only places the sign editor anew: the line with the focus keeps it, with its
+/// selection.
 #[test]
-fn resized_sign_editor_gives_the_focus_by_the_last_input() {
+fn resized_sign_editor_keeps_its_focus() {
     use crate::sign_edit::tests::sign_of;
-    let mut sign = sign_of("ab", false);
-    sign.key(None, KeyCode::KeyC, NONE, Some("c"));
-    sign.resized();
-    assert!(!sign.key_presses_done(KeyCode::Space), "typed only");
-    sign.key(None, KeyCode::ArrowDown, NONE, None);
-    sign.key(None, KeyCode::KeyC, NONE, Some("c"));
-    assert!(!sign.key_presses_done(KeyCode::Space), "not before the resize");
-    sign.resized();
-    assert!(sign.key_presses_done(KeyCode::Space));
     let Some(e) = tests_opt::env() else { return };
-    let gui = small_gui(&e);
-    assert!(!sign.press(&gui, (1.0, 1.0), 1));
-    assert!(sign.key_presses_done(KeyCode::Space), "a click elsewhere changes nothing yet");
-    sign.resized();
-    assert!(!sign.key_presses_done(KeyCode::Space));
+    let mut gui = tests_opt::gui(&e, tests_opt::ALL);
+    let mut sign = sign_of("ab", false);
+    sign.key(None, KeyCode::ArrowLeft, ModifiersState::SHIFT, None);
+    for size in [(1600, 900), (1000, 600)] {
+        gui.begin(size.0, size.1);
+        sign.draw(&mut gui, &e.queue, None);
+    }
+    assert!(sign.press(&gui, (gui.width / 2.0, gui.height - 15.0), 0, false), "button of the new size");
+    let mut sign = sign_of("ab", false);
+    sign.key(None, KeyCode::ArrowLeft, ModifiersState::SHIFT, None);
+    gui.begin(1600, 900);
+    sign.draw(&mut gui, &e.queue, None);
+    sign.key(None, KeyCode::KeyC, NONE, Some("c"));
+    assert_eq!(sign.lines()[0], "ac", "selection replaced");
 }
 
 /// A confirmation opened from the in-bed chat comes back to a chat laid out again: its field has the
@@ -399,6 +401,13 @@ fn suggestion_list_owns_its_edges() {
             right
         };
     }
+    // The right button takes nothing: the text stays, the list too.
+    let typed = |chat: &crate::chat::Chat| chat.input.as_ref().map(|i| i.text.iter().collect::<String>());
+    let before = typed(&chat);
+    let mut bed = Bed::default();
+    let clicked = click_in_chat(&mut cmd, &mut chat, &mut bed, &gui, (10.0, 220.0), false, false);
+    assert_eq!((clicked, typed(&chat)), (ChatClick::Done, before));
+    assert!(cmd.has_list());
     for (point, inside) in [
         ((right as f32 + 0.5, 210.0), true),
         ((right as f32 + 1.0, 210.0), false),
@@ -449,6 +458,22 @@ fn committed_text_is_typed_character_by_character() {
     let mut name = crate::widgets::TextField::new(Vec::new());
     name.set_value("x");
     assert_eq!(crate::screens_work::anvil_typed(&mut name, "\u{65e5}\u{672c}"), ["x\u{65e5}", "x\u{65e5}\u{672c}"]);
+}
+
+/// The forward arrow of the book and quill makes the pages up to the hundredth, where it goes away.
+#[test]
+fn the_forward_arrow_stops_at_the_hundredth_page() {
+    use crate::book::{Book, BookAction};
+    let Some(e) = tests_opt::env() else { return };
+    let mut gui = tests_opt::gui(&e, tests_opt::ALL);
+    gui.begin(1600, 900);
+    let arrow = ((gui.width - 192.0) / 2.0 + 120.0, 165.0);
+    let mut book = Book::edit(vec!["page".to_owned()], 0, "me".to_owned());
+    let turned = (0..150).filter(|_| {
+        let done = book.press(&gui, arrow, 0, false);
+        done.iter().any(|a| matches!(a, BookAction::PageTurn))
+    });
+    assert_eq!(turned.count(), 99);
 }
 
 /// The page of the book and quill gets the text of an input method the same way.
@@ -509,7 +534,7 @@ fn container_screens_shape_the_mouse() {
         (
             Sp::Loom,
             work::loom(&[0], false),
-            &[((60, 13), Hand), ((74, 13), Arrow), ((88, 13), Hand), ((119, 13), NotAllowed), ((119, 69), Arrow)],
+            &[((60, 13), Hand), ((74, 13), Hand), ((88, 13), Hand), ((119, 13), NotAllowed), ((119, 69), Arrow)],
         ),
         (Sp::Loom, work::full_loom(17, false), &[((130, 68), Hand)]),
         (Sp::Loom, work::full_loom(17, true), &[((130, 68), ResizeNs)]),
@@ -520,9 +545,9 @@ fn container_screens_shape_the_mouse() {
         ),
         (Sp::Stonecutter, work::stonecutter(13, false), &[((130, 68), Hand)]),
         (Sp::Stonecutter, work::stonecutter(13, true), &[((130, 68), ResizeNs)]),
-        (Sp::Merchant, offers(2), &[((5, 18), Hand), ((92, 57), Hand), ((5, 58), Arrow), ((94, 18), Arrow)]),
-        // The handle alone, down to its lower edge.
-        (Sp::Merchant, offers(8), &[((94, 18), Hand), ((99, 45), Hand), ((94, 46), Arrow)]),
+        (Sp::Merchant, offers(2), &[((5, 18), Hand), ((92, 57), Hand), ((5, 58), Arrow), ((94, 18), NotAllowed)]),
+        // The whole bar, its right edge included.
+        (Sp::Merchant, offers(8), &[((94, 18), Hand), ((100, 156), Hand), ((101, 46), Arrow), ((94, 157), Arrow)]),
         (
             Sp::Beacon,
             work::beacon(1, None),
@@ -557,7 +582,7 @@ fn container_screens_shape_the_mouse() {
     }
 }
 
-/// The creative inventory: the other tabs (inside their outline), the scroll bar and the search field.
+/// The creative inventory: the other tabs, the scroll bar and the search field.
 #[test]
 fn creative_inventory_shapes_the_mouse() {
     use crate::creative::{Params, Received};
@@ -585,8 +610,9 @@ fn creative_inventory_shapes_the_mouse() {
     let params = Params { features: vec!["minecraft:vanilla".to_owned()], permission: false, generation: 0 };
     screen.update_lists(&world.data, &Received::default(), params, &[], None);
     assert_eq!(at(&mut screen, (10, -20)), Cursor::Arrow, "the tab shown");
-    assert_eq!(at(&mut screen, (28, -27)), Cursor::Hand, "the next one");
-    assert_eq!(at(&mut screen, (27, -27)), Cursor::Arrow, "its outline");
+    assert_eq!(at(&mut screen, (27, -28)), Cursor::Hand, "the next one");
+    assert_eq!(at(&mut screen, (26, -27)), Cursor::Arrow, "between them");
+    assert_eq!(at(&mut screen, (27, -29)), Cursor::Arrow, "above");
     assert_eq!(at(&mut screen, (188, 129)), Cursor::Hand);
     screen.bar_drag = true;
     assert_eq!(at(&mut screen, (188, 129)), Cursor::ResizeNs);
@@ -595,8 +621,8 @@ fn creative_inventory_shapes_the_mouse() {
     assert_eq!(at(&mut screen, (82, 6)), Cursor::IBeam);
 }
 
-/// The recipe book: its button, its field, the filter, the other tabs and the page arrows; its
-/// recipes ask for nothing.
+/// The recipe book: its button, its field, the filter, the other tabs, the page arrows and its
+/// recipes.
 #[test]
 fn recipe_book_shapes_the_mouse() {
     use crate::recipe_book::{Ctx, RecipeBook};
@@ -647,7 +673,7 @@ fn recipe_book_shapes_the_mouse() {
         ((-28, 32), Cursor::Hand),
         ((93, 137), Cursor::Hand),
         ((38, 137), Cursor::Arrow),
-        ((20, 40), Cursor::Arrow),
+        ((20, 40), Cursor::Hand),
     ] {
         assert_eq!(at(false, point), expected, "{point:?}");
     }

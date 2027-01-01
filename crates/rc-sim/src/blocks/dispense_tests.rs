@@ -128,7 +128,7 @@ fn open_chest_menu_keeps_hopper_items() {
 }
 
 /// Ordinary item: thrown in front, 0.7 block from the center (lowered by 0.15625), click 1000 and
-/// smoke 2000 towards the east.
+/// smoke 2000 towards the east, the smoke first (26.4.1).
 #[test]
 fn dispenser_ejects_plain_items() {
     let Some((mut p, dir)) = probe("g5f01-eject") else { return };
@@ -138,7 +138,7 @@ fn dispenser_ejects_plain_items() {
     assert_eq!(count(&p, [114, -59, 114], "minecraft:stone"), 1);
     let d = p.s.life.drops.iter().find(|d| d.stack.id == "minecraft:stone").expect("stone thrown");
     assert!((d.pos[0] - 115.2).abs() < 1.0e-9 && (d.pos[1] - (-58.656_25)).abs() < 1.0e-9, "{:?}", d.pos);
-    assert_eq!(level_events(&evs), vec![(1000, 0), (2000, 5)]);
+    assert_eq!(level_events(&evs), vec![(2000, 5), (1000, 0)]);
     done(p, dir);
 }
 
@@ -169,7 +169,7 @@ fn dispenser_buckets_and_flint() {
     assert!(level_events(&evs).contains(&(2000, 5)), "smoke");
     let evs = dispense(&mut p, [118, -59, 114]);
     assert_eq!(count(&p, [118, -59, 114], "minecraft:water_bucket"), 1, "water taken back");
-    assert_eq!(level_events(&evs), vec![(1000, 0), (2000, 5)]);
+    assert_eq!(level_events(&evs), vec![(2000, 5), (1000, 0)]);
     p.run("setblock 119 -59 114 minecraft:tnt\n");
     put(&mut p, [118, -59, 114], &[(0, "minecraft:flint_and_steel", 1)]);
     dispense(&mut p, [118, -59, 114]);
@@ -192,8 +192,8 @@ fn dispenser_powder_snow_bucket_plays_its_own_sound() {
         .iter()
         .filter_map(|e| match e {
             rc_client::Event::Sound(s) => match s.sound {
-                rc_proto_v777::play::SoundRef::Id(i) => Some(i),
-                rc_proto_v777::play::SoundRef::Named(_) => None,
+                rc_packets::play::SoundRef::Id(i) => Some(i),
+                rc_packets::play::SoundRef::Named(_, _) => None,
             },
             _ => None,
         })
@@ -347,11 +347,153 @@ fn shulker_lid_updates_observer() {
     done(p, dir);
 }
 
-/// Dispenser projectiles: the wind charge is one, the trident is not (thrown).
+/// The dispenser at `at` with the item `text` describes, triggered.
+fn shoot(p: &mut Probe, at: P, text: &str, count: i32) -> Vec<rc_client::Event> {
+    let item = p.s.item_input(text, count).unwrap_or_else(|| panic!("{text}"));
+    let mut slots = p.s.slots(at);
+    slots.fill(None);
+    slots[0] = Some(item.to_nbt(None));
+    p.s.store_slots(at, &slots);
+    p.s.life.drops.clear();
+    p.s.proj.list.clear();
+    dispense(p, at)
+}
+
+fn sounds(evs: &[rc_client::Event]) -> Vec<(rc_packets::play::SoundRef, [f64; 3], f32, f32)> {
+    let of = |e: &rc_client::Event| match e {
+        rc_client::Event::Sound(s) => Some((s.sound.clone(), s.pos.expect("place"), s.volume, s.pitch)),
+        _ => None,
+    };
+    evs.iter().filter_map(of).collect()
+}
+
+/// The `dispense_behavior` component decides, not the item: a trident is thrown by its own
+/// behaviour and shot with the arrows', a stick shot like an arrow falls through to the next
+/// behaviour, and an item without the component stays, with the refusal click.
 #[test]
-fn dispensable_projectiles() {
-    assert!(crate::projectiles::dispense::dispensable("minecraft:wind_charge"));
-    assert!(!crate::projectiles::dispense::dispensable("minecraft:trident"));
+fn dispenser_follows_the_component_of_the_stack() {
+    let Some((mut p, dir)) = probe("dispense-component") else { return };
+    let at = [114, -59, 118];
+    p.run("setblock 114 -59 118 minecraft:dispenser[facing=east]\n");
+    shoot(&mut p, at, "minecraft:trident", 1);
+    assert_eq!((drops(&p, "minecraft:trident"), p.s.proj.list.len()), (1, 0), "thrown by default");
+    let evs = shoot(&mut p, at, "minecraft:trident[dispense_behavior=\"default_projectile\"]", 1);
+    assert_eq!((drops(&p, "minecraft:trident"), count(&p, at, "minecraft:trident")), (0, 0));
+    let shot = &p.s.proj.list[0];
+    assert_eq!((shot.kind, shot.pickup), (crate::projectiles::PKind::Trident, crate::projectiles::Pickup::Allowed));
+    assert_eq!(level_events(&evs), [(2000, 5)], "the launch replaces the click");
+    let launch = rc_packets::play::SoundRef::Id(p.s.sound_id("minecraft:block.dispenser.launch").expect("sound"));
+    assert_eq!(sounds(&evs), [(launch, [115.0, -58.5, 118.5], 1.0, 1.2)]);
+    let both = "minecraft:stick[dispense_behavior=[{type:\"shoot_projectile\",offset:[0,0,0],scale:1,uncertainty:0,power:1},\
+                {type:\"drop_item\"}]]";
+    let evs = shoot(&mut p, at, both, 2);
+    assert_eq!((drops(&p, "minecraft:stick"), count(&p, at, "minecraft:stick")), (1, 1), "not a projectile: thrown");
+    assert_eq!(level_events(&evs), [(2000, 5), (1000, 0)]);
+    let evs = shoot(&mut p, at, "minecraft:stick[!dispense_behavior]", 1);
+    assert_eq!((drops(&p, "minecraft:stick"), count(&p, at, "minecraft:stick")), (0, 1), "nothing to do with it");
+    assert_eq!(level_events(&evs), [(1001, 0), (2000, 5)]);
+    done(p, dir);
+}
+
+/// A shot written in place: where it starts, its power without spread, its sound (one of no
+/// registry, with a range) and the volume and pitch it gives.
+#[test]
+fn a_shot_written_in_place_is_followed() {
+    let Some((mut p, dir)) = probe("dispense-inline-shot") else { return };
+    let at = [114, -59, 118];
+    p.run("setblock 114 -59 118 minecraft:dispenser[facing=east]\n");
+    let text = "minecraft:snowball[dispense_behavior=[{type:\"minecraft:shoot_projectile\",offset:[0.0,0.25,0.5],scale:2.0,\
+                uncertainty:0.0,power:0.5,sound:{sound:{sound_id:\"test:pop\",range:20.0},volume:0.75,\
+                pitch:{type:\"minecraft:constant\",value:1.5}}}]]";
+    let evs = shoot(&mut p, at, text, 1);
+    let shot = &p.s.proj.list[0];
+    assert_eq!((shot.pos, shot.vel), ([116.5, -58.25, 119.0], [0.5, 0.0, 0.0]));
+    let own = rc_packets::play::SoundRef::Named("test:pop".into(), Some(20.0));
+    assert_eq!(sounds(&evs), [(own, [115.0, -58.5, 118.5], 0.75, 1.5)]);
+    // Out of its range, the sound is not sent at all.
+    p.run("player 136.5 -59 118.5 0 0\n");
+    assert_eq!(sounds(&shoot(&mut p, at, text, 1)), [], "21.5 blocks away");
+    done(p, dir);
+}
+
+/// Behaviours any item may be given: a block placed like the Shulker box, a boat of the type its
+/// entity data names, honeycomb that waxes, a full respawn anchor that refuses for good.
+#[test]
+fn dispenser_places_and_transforms_blocks() {
+    let Some((mut p, dir)) = probe("dispense-blocks") else { return };
+    let (at, front) = ([114, -59, 118], [115, -59, 118]);
+    p.run("setblock 114 -59 118 minecraft:dispenser[facing=east]\n");
+    let place = |id: &str| format!("minecraft:{id}[dispense_behavior=[{{type:\"minecraft:place_block\"}}]]");
+    for (item, state) in [
+        ("oak_log", "minecraft:oak_log[axis=y]"),
+        ("furnace", "minecraft:furnace[facing=west,lit=false]"),
+        ("observer", "minecraft:observer[facing=down,powered=false]"),
+        ("oak_slab", "minecraft:oak_slab[type=bottom,waterlogged=false]"),
+    ] {
+        p.run("setblock 115 -59 118 minecraft:air\n");
+        let evs = shoot(&mut p, at, &place(item), 2);
+        assert_eq!((name_at(&p, front), count(&p, at, &format!("minecraft:{item}"))), (state.to_owned(), 1));
+        assert_eq!(level_events(&evs), [(2000, 5), (1000, 0)]);
+        assert_eq!(sounds(&evs).len(), 1, "{item}: placement sound");
+    }
+    shoot(&mut p, at, &place("oak_slab"), 1);
+    assert_eq!(name_at(&p, front), "minecraft:oak_slab[type=double,waterlogged=false]");
+    assert_eq!(level_events(&shoot(&mut p, at, &place("oak_slab"), 1)), [(1001, 0), (2000, 5)], "full");
+    p.run("setblock 115 -59 118 minecraft:copper_block\n");
+    let evs = shoot(&mut p, at, "minecraft:honeycomb", 2);
+    assert_eq!((name_at(&p, front).as_str(), count(&p, at, "minecraft:honeycomb")), ("minecraft:waxed_copper_block", 1));
+    assert_eq!(level_events(&evs), [(3003, 0), (2000, 5), (1000, 0)]);
+    shoot(&mut p, at, "minecraft:honeycomb", 1);
+    assert_eq!(drops(&p, "minecraft:honeycomb"), 1, "already waxed: thrown");
+    p.run("setblock 115 -59 118 minecraft:respawn_anchor[charges=3]\n");
+    shoot(&mut p, at, "minecraft:glowstone", 1);
+    assert_eq!(name_at(&p, front), "minecraft:respawn_anchor[charges=4]");
+    let evs = shoot(&mut p, at, "minecraft:glowstone", 1);
+    assert_eq!((drops(&p, "minecraft:glowstone"), count(&p, at, "minecraft:glowstone")), (0, 1), "full: kept");
+    assert_eq!(level_events(&evs), [(2000, 5), (1001, 0)]);
+    done(p, dir);
+}
+
+/// A bottle filled by a dispenser makes its own sound at the mouth instead of the click; without
+/// honey nor water it is thrown with the click of any item (26.3: of the failure).
+#[test]
+fn dispenser_fills_a_bottle() {
+    let Some((mut p, dir)) = probe("dispense-bottle") else { return };
+    let at = [114, -59, 118];
+    p.run("setblock 114 -59 118 minecraft:dispenser[facing=east]\nsetblock 115 -59 118 minecraft:water\n");
+    let evs = shoot(&mut p, at, "minecraft:glass_bottle", 1);
+    assert_eq!(count(&p, at, "minecraft:potion"), 1);
+    assert_eq!(level_events(&evs), [(2000, 5)]);
+    let fill = rc_packets::play::SoundRef::Id(p.s.sound_id("minecraft:item.bottle.fill").expect("sound"));
+    assert_eq!(sounds(&evs), [(fill, [115.0, -58.5, 118.5], 1.0, 1.0)]);
+    p.run("fill 115 -59 118 116 -59 118 minecraft:air\n");
+    let evs = shoot(&mut p, at, "minecraft:glass_bottle", 1);
+    assert_eq!(drops(&p, "minecraft:glass_bottle"), 1);
+    assert_eq!(level_events(&evs), [(2000, 5), (1000, 0)]);
+    // Flint and steel in front of a block it cannot light: neither worn nor thrown.
+    p.run("setblock 115 -59 118 minecraft:stone\n");
+    let evs = shoot(&mut p, at, "minecraft:flint_and_steel", 1);
+    let left = p.s.slots(at)[0].as_ref().and_then(Stack::from_nbt).expect("kept");
+    assert_eq!((left.components, level_events(&evs)), (None, vec![(1001, 0), (2000, 5)]));
+    done(p, dir);
+}
+
+/// The boat or minecart placed is the one the entity data names, whatever the item; without any,
+/// the item is thrown.
+#[test]
+fn a_dispensed_vehicle_is_the_one_its_entity_data_names() {
+    let Some((mut p, dir)) = probe("dispense-vehicle") else { return };
+    let at = [114, -59, 118];
+    p.run("setblock 114 -59 118 minecraft:dispenser[facing=east]\nsetblock 115 -59 118 minecraft:rail[shape=east_west]\n");
+    let last = |p: &Probe| p.s.carts.list.iter().flatten().rfind(|c| !c.removed).map(|c| c.kind.name().to_owned());
+    shoot(&mut p, at, "minecraft:minecart[entity_data={id:\"minecraft:hopper_minecart\"}]", 1);
+    assert_eq!(last(&p).as_deref(), Some("minecraft:hopper_minecart"));
+    shoot(&mut p, at, "minecraft:minecart[!entity_data]", 1);
+    assert_eq!(drops(&p, "minecraft:minecart"), 1, "names no minecart");
+    p.run("setblock 115 -59 118 minecraft:water\n");
+    shoot(&mut p, at, "minecraft:oak_boat[entity_data={id:\"minecraft:birch_boat\"}]", 1);
+    assert_eq!(last(&p).as_deref(), Some("minecraft:birch_boat"));
+    done(p, dir);
 }
 
 /// Mob that lands on a honey block: event 54 (jump particles).
@@ -363,6 +505,7 @@ fn mob_landing_on_honey_sends_event() {
     m.fall_distance = 3.0;
     let _ = p.take_events();
     p.s.mob_move(&mut m, [0.0, -1.0, 0.0]);
+    p.s.inside_blocks(&mut crate::inside_blocks::Who::Mob(&mut m));
     let id = m.id;
     let hit = p.take_events().iter().any(|e| {
         matches!(e, rc_client::Event::Entity(rc_client::EntityEvent::Event { id: i, event: 54 }) if *i == id)

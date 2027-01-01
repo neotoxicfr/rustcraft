@@ -4,7 +4,7 @@
 //! rockets (elytra), item cooldowns (`use_cooldown`).
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::{PKind, Pickup, Proj};
 use crate::items::{component, remove_component, set_component};
@@ -152,6 +152,7 @@ impl Server {
                 | "crossbow"
                 | "trident"
                 | "snowball"
+                | "ice_ball"
                 | "egg"
                 | "blue_egg"
                 | "brown_egg"
@@ -819,6 +820,7 @@ impl Server {
     fn proj_throw(&mut self, hand: i32, s: &Stack) -> bool {
         let (kind, sound, cat, y_off, pow) = match s.id.trim_start_matches("minecraft:") {
             "snowball" => (PKind::Snowball, "minecraft:entity.snowball.throw", 6, 0.0, 1.5),
+            "ice_ball" => (PKind::IceBall, "minecraft:entity.ice_ball.throw", 7, 0.0, 1.5),
             "egg" | "blue_egg" | "brown_egg" => (PKind::Egg, "minecraft:entity.egg.throw", 7, 0.0, 1.5),
             "ender_pearl" => (PKind::EnderPearl, "minecraft:entity.ender_pearl.throw", 6, 0.0, 1.5),
             "splash_potion" => (PKind::SplashPotion, "minecraft:entity.splash_potion.throw", 7, -20.0, 0.5),

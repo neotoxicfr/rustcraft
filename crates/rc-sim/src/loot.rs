@@ -1001,10 +1001,10 @@ impl Loot<'_> {
                         let (a, b) = two(self, rng)?;
                         a.checked_sub(b).ok_or_else(|| OVERFLOW.to_owned())
                     }
-                    // Plain 32-bit division and remainder: the minimum divided by -1 wraps.
+                    // The minimum divided by -1 overflows; its remainder wraps to 0.
                     "div" => {
                         let (a, b) = two(self, rng)?;
-                        Ok(a.wrapping_div(nonzero(b)?))
+                        a.checked_div(nonzero(b)?).ok_or_else(|| OVERFLOW.to_owned())
                     }
                     "mod" => {
                         let (a, b) = two(self, rng)?;
@@ -1173,7 +1173,7 @@ impl Loot<'_> {
         self.apply(f, s, ctx, rng)
     }
 
-    /// Item functions (one, a list, or an `item_modifier` reference).
+    /// Item functions (one, a list, or a reference to an `item_modifier` or to a `#tag` of them).
     pub(crate) fn apply(&self, f: &Value, mut s: Stack, ctx: &Ctx<'_>, rng: &mut dyn Rand) -> Stack {
         match f {
             Value::Null => s,
@@ -1181,6 +1181,14 @@ impl Loot<'_> {
                 for x in a {
                     s = self.apply(x, s, ctx, rng);
                 }
+                s
+            }
+            Value::String(id) if id.starts_with('#') => {
+                self.pack.every_holder("item_modifier", f, &mut |x| {
+                    let taken = std::mem::replace(&mut s, Stack { id: String::new(), count: 0, components: None });
+                    s = self.apply(x, taken, ctx, rng);
+                    true
+                });
                 s
             }
             Value::String(id) => match self.pack.enter("item_modifier", id) {
@@ -1239,12 +1247,10 @@ impl Loot<'_> {
                     }
                     "limit_count" => {
                         let lim = &f["limit"];
-                        if let Some(min) = lim.get("min").filter(|m| !m.is_null()) {
-                            s.count = s.count.max(self.int(min, ctx, rng));
-                        }
-                        if let Some(max) = lim.get("max").filter(|m| !m.is_null()) {
-                            s.count = s.count.min(self.int(max, ctx, rng));
-                        }
+                        let mut bound = |key: &str| lim.get(key).filter(|m| !m.is_null()).map(|m| self.int(m, ctx, rng));
+                        let (min, max) = (bound("min"), bound("max"));
+                        // Bounds the wrong way round give the minimum.
+                        s.count = s.count.min(max.unwrap_or(i32::MAX)).max(min.unwrap_or(i32::MIN));
                     }
                     "copy_components" => s = self.copy_components(f, s, ctx),
                     "copy_state" => {
@@ -1292,13 +1298,7 @@ impl Loot<'_> {
                             }
                         }
                     }
-                    "sequence" => {
-                        self.pack.every_holder("item_modifier", &f["functions"], &mut |x| {
-                            let taken = std::mem::replace(&mut s, Stack { id: String::new(), count: 0, components: None });
-                            s = self.apply(x, taken, ctx, rng);
-                            true
-                        });
-                    }
+                    "sequence" => s = self.apply(&f["functions"], s, ctx, rng),
                     // Final empty stack: a following function does not revive it.
                     "discard" => {
                         s.id = DISCARDED.to_owned();
@@ -1475,9 +1475,8 @@ impl Loot<'_> {
         let r = match ty {
             "alternatives" => children.iter().any(|c| self.expand(c, ctx, rng, all, mods, out)),
             "sequence" => children.iter().all(|c| self.expand(c, ctx, rng, all, mods, out)),
-            // A group of one stands for its child, whose failure it passes on; any other group
-            // always succeeds.
-            _ if children.len() == 1 => self.expand(&children[0], ctx, rng, all, mods, out),
+            // A group always succeeds, whatever its children did (a group of one included, since
+            // 26.4.1).
             _ => {
                 for c in children {
                     self.expand(c, ctx, rng, all, mods, out);
@@ -1925,7 +1924,7 @@ mod tests {
     /// `type_specific/fishing_hook` without `in_open_water` is true for any entity (old: false).
     #[test]
     fn raider_and_hook_entity_conditions_defaults() {
-        let data = std::sync::Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+        let data = std::sync::Arc::new(rc_testdata::version_data().expect("version data missing"));
         let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-loot-g1f07-{}", std::process::id())));
         let mut w = crate::newworld::NewWorld::new("g1f07");
         w.preset = crate::newworld::Preset::Flat;

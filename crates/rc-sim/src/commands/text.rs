@@ -390,7 +390,7 @@ mod tests {
     #[test]
     fn world_border_center_is_single_precision() {
         use rc_client::Event;
-        use rc_proto_v777::border::BorderPacket;
+        use rc_packets::border::BorderPacket;
         let (mut p, _dir) = crate::other_dimension_send_tests::new_world("border-center");
         for (x, z, want) in [
             ("1.125", "-1.125", ["1.13", "-1.13"]),

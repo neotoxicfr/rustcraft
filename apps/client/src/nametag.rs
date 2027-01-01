@@ -25,7 +25,7 @@ use rc_text::StyledChar;
 use crate::glyph_pool::{
     DrawSplitter, GlyphPool, PoolUpload, PooledRun, RefDraw, SeenText, Through, draw_refs, turns, turns_of_glyphs,
 };
-use crate::gui::{GREY_PAGE, Gui};
+use crate::gui::Gui;
 use crate::pack_shaders::text::{Face, Kept, Mode, Part, is_live};
 use crate::render::upload::Uploader;
 use crate::small_layers::SmallLayerOptions;
@@ -497,9 +497,8 @@ pub(crate) fn glyphs(verts: &[crate::gui::Vertex]) -> Vec<Glyph> {
         .collect()
 }
 
-/// The same, with what `marks` keeps of what the interface says of each glyph: [`GREY_PAGE`] for the "see-through" mode,
-/// where the game does not blend these glyphs (TrueType fonts: their edges are dark), [`SECOND_STROKE`] and [`LINE`] where
-/// the depth of a glyph shows.
+/// The same, with what `marks` keeps of what the interface says of each glyph: [`SECOND_STROKE`] and [`LINE`], where the
+/// depth of a glyph shows.
 ///
 /// [`SECOND_STROKE`]: crate::gui::SECOND_STROKE
 /// [`LINE`]: crate::gui::LINE
@@ -732,7 +731,7 @@ impl NameTags {
             } else {
                 (
                     glyphs(&gui.text_quads(queue, &chars, 0xffff_ffff, 0)),
-                    marked_glyphs(&gui.text_quads(queue, &chars, text, background), GREY_PAGE),
+                    glyphs(&gui.text_quads(queue, &chars, text, background)),
                 )
             };
             (normal, see, is_live(&chars))

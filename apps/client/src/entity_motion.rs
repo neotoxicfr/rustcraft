@@ -87,21 +87,14 @@ pub(crate) fn shulker_push(
     }
 }
 
-/// Pseudo-random draw in [0, 1) (orbs in lava: the exact value is specific to
-/// each client in the game too).
-fn rand01(seed: &mut u64) -> f32 {
-    *seed ^= *seed << 13;
-    *seed ^= *seed >> 7;
-    *seed ^= *seed << 17;
-    (*seed >> 40) as f32 / (1u64 << 24) as f32
-}
-
 /// What a client tick of the simulated bodies reads and reports besides the entities and the world.
 pub(crate) struct MotionContext<'a> {
     /// Local player (id, feet, eye height, alive and not spectator).
     pub me: Follow,
     /// Fast lava in this dimension.
     pub fast_lava: bool,
+    /// Game time, which seeds the randomness an entity shares with the server.
+    pub game_time: i64,
     /// The player of a UUID is a spectator.
     pub spectator: &'a dyn Fn(u128) -> bool,
     /// Particles, for the smoke of a burning TNT fuse.
@@ -120,8 +113,6 @@ thread_local! {
 
 /// One client tick of the simulated bodies.
 pub(crate) fn tick(ents: &mut Entities, w: &dyn rc_physics::World, t: &rc_physics::Tables, cx: MotionContext) {
-    static SEED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0x9e37_79b9_7f4a_7c15);
-    let mut seed = SEED.load(std::sync::atomic::Ordering::Relaxed);
     // Players that orbs can follow (the nearest-player search ignores spectators,
     // a dying follow stays followed).
     // Only orbs read the list: it stays empty (and the kept buffer untouched) without any.
@@ -167,7 +158,7 @@ pub(crate) fn tick(ents: &mut Entities, w: &dyn rc_physics::World, t: &rc_physic
             "tnt" => {
                 let mut fuse = fuse0;
                 let alive = body.tick_tnt(w, t, &mut fuse);
-                e.meta.insert(8, rc_proto_v777::entity::Meta::Int(fuse));
+                e.meta.insert(8, rc_packets::entity::Meta::Int(fuse));
                 if alive {
                     // Burning fuse: one smoke per tick above the center.
                     let at = [body.pos[0], body.pos[1] + 0.5, body.pos[2]];
@@ -178,8 +169,7 @@ pub(crate) fn tick(ents: &mut Entities, w: &dyn rc_physics::World, t: &rc_physic
                 }
             }
             _ => {
-                let r = [rand01(&mut seed), rand01(&mut seed), rand01(&mut seed), rand01(&mut seed)];
-                body.tick_orb(w, t, &players, r);
+                body.tick_orb(w, t, &players, e.uuid as u64 as i64 ^ cx.game_time);
             }
         }
         if let Some((p, s)) = body.stepped_on {
@@ -199,7 +189,6 @@ pub(crate) fn tick(ents: &mut Entities, w: &dyn rc_physics::World, t: &rc_physic
         e.velocity = vel;
         e.on_ground = ground;
     }
-    SEED.store(seed, std::sync::atomic::Ordering::Relaxed);
     PLAYERS.set(players);
     for id in gone {
         ents.map.remove(&id);
@@ -282,7 +271,7 @@ impl Drop for Colliders {
 mod tests {
     use super::*;
     use rc_client::EntityEvent;
-    use rc_proto_v777::entity::{AddEntity, Meta};
+    use rc_packets::entity::{AddEntity, Meta};
 
     /// Empty world (air everywhere).
     struct Air;
@@ -301,7 +290,7 @@ mod tests {
     /// beside it stays. Before: the client only moved the opening.
     #[test]
     fn opening_shulker_lifts_the_local_player_and_bodies() {
-        let d = rc_data::load_or_prepare("26.3", |_| {}).expect("26.3 data missing");
+        let d = rc_data::load_or_prepare(rc_data::game::VERSION, |_| {}).expect("game data missing");
         let t = rc_physics::Tables::new(&d);
         let mut ents = Entities {
             type_names: vec!["minecraft:shulker".into(), "minecraft:item".into()],
@@ -376,7 +365,7 @@ mod tests {
     /// per tick, even without any orb), and an orb still finds the local player in it.
     #[test]
     fn tick_keeps_the_player_list_for_orbs() {
-        let d = rc_data::load_or_prepare("26.3", |_| {}).expect("26.3 data missing");
+        let d = rc_data::load_or_prepare(rc_data::game::VERSION, |_| {}).expect("game data missing");
         let t = rc_physics::Tables::new(&d);
         let mut ents = Entities { type_names: vec!["minecraft:experience_orb".into()], ..Default::default() };
         let add = AddEntity { id: 7, uuid: 7, kind: 0, pos: [0.5, 66.0, 0.5], velocity: [0.0; 3], pitch: 0.0, yaw: 0.0, head_yaw: 0.0, data: 0 };
@@ -388,7 +377,14 @@ mod tests {
         PLAYERS.set(Vec::new());
         // The first tick of an orb only registers it: the second one moves it.
         for _ in 0..2 {
-            let cx = MotionContext { me, fast_lava: false, spectator: &spectator, particles: &mut particles, stepped_on: &mut stepped };
+            let cx = MotionContext {
+                me,
+                fast_lava: false,
+                game_time: 0,
+                spectator: &spectator,
+                particles: &mut particles,
+                stepped_on: &mut stepped,
+            };
             tick(&mut ents, &Air, &t, cx);
         }
         assert!(PLAYERS.with_borrow(Vec::capacity) >= 1, "list dropped after the tick");

@@ -93,8 +93,9 @@ pub(crate) fn kind_of(n: &str) -> Option<Kind> {
         "sea_pickle" => return Some(Kind::Support(SeaPickle)),
         "hanging_roots" => return Some(Kind::Support(HangingRoots)),
         "spore_blossom" => return Some(Kind::Support(SporeBlossom)),
-        // Bracket fungus: holds on the full face behind it, like amethysts.
-        "amethyst_cluster" | "large_amethyst_bud" | "medium_amethyst_bud" | "small_amethyst_bud" | "shelf_mushroom" => {
+        // Bracket fungus: holds on the full face behind it, like amethysts and ice crystals.
+        "amethyst_cluster" | "large_amethyst_bud" | "medium_amethyst_bud" | "small_amethyst_bud" | "ice_crystal"
+        | "shelf_mushroom" => {
             return Some(Kind::Support(FacingSturdy));
         }
         _ => {}
@@ -788,8 +789,8 @@ pub(crate) trait AttachRules: BlockReader {
                 let bp = below(p);
                 let tag =
                     if sup == Sup::LilyPad { "minecraft:supports_lily_pad" } else { "minecraft:supports_frogspawn" };
-                // The fluid tag holds still water only: flowing water carries neither.
-                (self.fluid_at(bp).type_id() == 1 || self.tag(tag, v.block(b))) && self.fluid_at(p).is_empty()
+                // A source only: flowing water carries neither.
+                (self.fluid_at(bp).is_still_water() || self.tag(tag, v.block(b))) && self.fluid_at(p).is_empty()
             }
             Sup::SeaPickle => !self.collision_face_empty(b, Dir::Up) || v.sturdy(b, Dir::Up),
             Sup::Seagrass => {

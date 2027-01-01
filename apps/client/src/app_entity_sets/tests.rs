@@ -7,9 +7,9 @@ use crate::debug_render::tests::test_entity;
 use crate::entities::{Entities, EntitySubsets};
 use rc_client::EntityEvent;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::players::{InfoEntry, InfoUpdate};
-use rc_proto_v777::scores::{ScoreEvent, TeamParams};
+use rc_packets::entity::Meta;
+use rc_packets::players::{InfoEntry, InfoUpdate};
+use rc_packets::scores::{ScoreEvent, TeamParams};
 
 /// Fixed generator (xorshift 64): the scene depends only on the seed.
 struct Rng(u64);
@@ -225,7 +225,7 @@ impl Scene {
     fn spawn(&mut self, id: i32, kind: usize) {
         let uuid = 0x1234_5678_9abc_def0_0000_0000_0000_0000u128 | (id as u128) << 20 | self.rng.below(1000) as u128;
         let pos = [self.rng.coord(50.0), 64.0 + self.rng.coord(6.0), self.rng.coord(50.0)];
-        let add = rc_proto_v777::entity::AddEntity {
+        let add = rc_packets::entity::AddEntity {
             id,
             uuid,
             kind: kind as i32,
@@ -285,8 +285,8 @@ impl Scene {
     }
 
     /// A stack named in two cases out of three (the frame then shows the item's name).
-    fn named_stack(&mut self, id: i32) -> rc_proto_v777::item::ItemStack {
-        let mut stack = rc_proto_v777::item::ItemStack { item: 1, count: 1, added: Vec::new(), removed: Vec::new() };
+    fn named_stack(&mut self, id: i32) -> rc_packets::item::ItemStack {
+        let mut stack = rc_packets::item::ItemStack { item: 1, count: 1, added: Vec::new(), removed: Vec::new() };
         if let Some(ty) = self.custom_name.filter(|_| !self.rng.chance(3)) {
             let mut bytes = Vec::new();
             rc_proto::nbt::write(&mut bytes, Some(&Nbt::String(format!("Map {id}"))));
@@ -534,6 +534,13 @@ fn below_line_keys_are_kept_while_their_stamp_holds() {
     place(&mut s, [3.5, 64.0, 2.5]);
     frame(&s, &mut keys, &other_lang);
     assert_eq!(keys.built, 7, "forgotten while away");
+    // Name distance under the line's: the line alone in between, at the place of the name.
+    s.ents.map.get_mut(&20).expect("player").tag_dist = 2.0;
+    assert_eq!(frame(&s, &mut keys, &other_lang), 1, "line only");
+    place(&mut s, [1.5, 64.0, 0.0]);
+    assert_eq!(frame(&s, &mut keys, &other_lang), 2, "both");
+    place(&mut s, [23.5, 64.0, 0.0]);
+    assert_eq!(frame(&s, &mut keys, &other_lang), 0, "neither");
 }
 
 /// The glowing outlines, the ghosts (spectator or not) and the rare kinds read from the kept
@@ -691,7 +698,11 @@ fn name_tag_distance_comes_from_attribute() {
     assert!(shown(&zombie, 63.9 * 63.9, CTX) && !shown(&zombie, 64.0 * 64.0, CTX));
     zombie.tag_dist = 100.0;
     assert!(shown(&zombie, 90.0 * 90.0, CTX));
+    // Under the distance of the line below (10 by default): the line alone from 8 to 10, then nothing.
     zombie.tag_dist = 8.0;
+    assert_eq!((name_reach(&zombie), zombie.below_dist), (8.0, 10.0));
+    assert!(shown(&zombie, 9.0 * 9.0, CTX) && !shown(&zombie, 10.0 * 10.0, CTX));
+    zombie.below_dist = 4.0;
     assert!(!shown(&zombie, 9.0 * 9.0, CTX));
     // Invisible living entity without a team: hidden (except spectator); hidden interface: hidden.
     zombie.tag_dist = 64.0;
@@ -719,7 +730,7 @@ fn measure(n: u32, mut f: impl FnMut()) -> (f64, u64) {
 /// Entity `id` of type `kind` at a fixed place of a 40-wide grid, with `values`.
 fn add_at_grid_place(s: &mut Scene, id: i32, kind: usize, values: Vec<(u8, Meta)>) {
     let pos = [f64::from(id % 40) - 20.25, 64.0, f64::from(id / 40 % 40) - 12.5];
-    let add = rc_proto_v777::entity::AddEntity {
+    let add = rc_packets::entity::AddEntity {
         id,
         uuid: 0x5000 + id as u128,
         kind: kind as i32,

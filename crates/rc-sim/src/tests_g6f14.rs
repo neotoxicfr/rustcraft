@@ -9,7 +9,7 @@ use std::sync::Arc;
 use rc_client::Event;
 use rc_proto::nbt::Nbt;
 use rc_proto::{BlockPos, Reader};
-use rc_proto_v777::special::{StructureBlock, write_set_jigsaw_block, write_set_structure_block, write_set_test_block};
+use rc_packets::special::{StructureBlock, write_set_jigsaw_block, write_set_structure_block, write_set_test_block};
 
 use crate::blocks::rules::*;
 use crate::blocks::probe::{Probe, state_string};
@@ -23,8 +23,8 @@ struct W {
 }
 
 fn world(tag: &str) -> W {
-    let data = Arc::new(rc_testdata::version_data().expect("G6-F14: 26.3 data cache missing"));
-    assert!(crate::registries::client_jar(&data).is_some(), "G6-F14: 26.3 client jar missing");
+    let data = Arc::new(rc_testdata::version_data().expect("G6-F14: game data cache missing"));
+    assert!(crate::registries::client_jar(&data).is_some(), "G6-F14: client jar missing");
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-g6f14-{tag}-{}", std::process::id())));
     let mut nw = crate::newworld::NewWorld::new(tag);
     nw.seed = 7;
@@ -429,7 +429,7 @@ fn default_border_warning_time_is_300() {
     assert_eq!(w.p.s.cmd.border.warn_time, 300);
     w.p.s.send_border();
     let init = w.p.take_events().into_iter().find_map(|e| match e {
-        Event::Border(rc_proto_v777::border::BorderPacket::Init { warn_ticks, .. }) => Some(warn_ticks),
+        Event::Border(rc_packets::border::BorderPacket::Init { warn_ticks, .. }) => Some(warn_ticks),
         _ => None,
     });
     assert_eq!(init, Some(300));
@@ -707,7 +707,7 @@ fn jigsaw_block_generates_its_pool() {
     let (lo, hi) = ([-24, Y - 4, 24], [24, Y + 8, 40]);
     let before = count_non_air(&w, lo, hi);
     let mut buf = Vec::new();
-    rc_proto_v777::special::write_jigsaw_generate(&mut buf, at, 1, false);
+    rc_packets::special::write_jigsaw_generate(&mut buf, at, 1, false);
     let id = w.p.s.peer.ids().jigsaw_generate;
     w.p.s.tech_packet(id, &mut Reader::new(&buf));
     let after = count_non_air(&w, lo, hi);

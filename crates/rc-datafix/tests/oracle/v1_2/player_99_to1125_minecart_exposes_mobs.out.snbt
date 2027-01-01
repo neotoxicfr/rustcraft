@@ -30,8 +30,7 @@
                                             tag: {
                                                 EntityTag: {
                                                     SaddleItem: {Damage: 0s, Count: 1b, id: "minecraft:saddle"},
-                                                    id: "minecraft:donkey",
-                                                    Saddle: 1b
+                                                    id: "minecraft:donkey"
                                                 }
                                             }
                                         },
@@ -63,7 +62,7 @@
                                             Count: 1b,
                                             tag: {
                                                 EntityTag: {
-                                                    Profession: 2,
+                                                    Profession: 3,
                                                     VillagerProfession: 3,
                                                     id: "minecraft:zombie_villager"
                                                 }

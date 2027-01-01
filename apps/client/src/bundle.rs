@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use rc_proto::Reader;
 use rc_proto::varint::{read_varint, write_varint};
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 use rc_text::{Component, StyledChar};
 
 use crate::gui::{Blend, Gui};
@@ -15,6 +15,7 @@ use crate::hud::HotbarItems;
 use crate::kept_text::Kept;
 use crate::screens::{Cached, decorate, refresh};
 use crate::stack::{ComponentIds, StackRef};
+use crate::tooltips::shared_cache::ItemTooltip;
 
 /// Reduced fraction `n / d` (d > 0).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -550,7 +551,7 @@ fn draw_image(
     if let Some(name) = chosen {
         let anchor = selected_anchor(x, y, w, name.width);
         let lines = std::slice::from_ref(&name.chars);
-        crate::screens::draw_tooltip_ex(gui, queue, lines, name.width, anchor, true, name.style.as_deref());
+        crate::screens::draw_tooltip_ex(gui, queue, lines, name.width, anchor, 1, name.style.as_deref());
     }
 }
 
@@ -574,22 +575,21 @@ fn progress(gui: &mut Gui, queue: &wgpu::Queue, x: i32, y: i32, w: Frac, label: 
     }
 }
 
-/// Full tooltip of a container: first line, image, other lines.
+/// Full tooltip of a container: lines of the name, image, other lines.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_tooltip(
     gui: &mut Gui,
     queue: &wgpu::Queue,
     it: &HotbarItems<'_>,
     ctx: &Ctx<'_>,
-    lines: &[Vec<StyledChar>],
+    tooltip: &ItemTooltip,
     items: &[ItemStack],
     selected: i32,
     (mx, my): (i32, i32),
-    style: Option<&str>,
 ) {
     // `=0`: weight and texts of the tooltip rebuilt on every frame (old path).
     let keep = rc_data::opt_switch!("RUSTCRAFT_OPT_BUNDLE_TOOLTIP_CACHE");
-    draw_tooltip_with(gui, queue, it, ctx, lines, items, selected, (mx, my), style, keep);
+    draw_tooltip_with(gui, queue, it, ctx, tooltip, items, selected, (mx, my), keep);
 }
 
 /// [`draw_tooltip`]; `keep`: weight and texts kept between frames ([`tooltip_texts`]).
@@ -599,31 +599,32 @@ fn draw_tooltip_with(
     queue: &wgpu::Queue,
     it: &HotbarItems<'_>,
     ctx: &Ctx<'_>,
-    lines: &[Vec<StyledChar>],
+    tooltip: &ItemTooltip,
     items: &[ItemStack],
     selected: i32,
     (mx, my): (i32, i32),
-    style: Option<&str>,
     keep: bool,
 ) {
     let (texts, chosen) = tooltip_texts(gui, ctx, items, selected, keep);
+    let (lines, style) = (&tooltip.lines, tooltip.style.as_deref());
+    let (title, others) = lines.split_at(tooltip.title_lines.clamp(1, lines.len().max(1)).min(lines.len()));
     let tw = lines.iter().map(|l| rc_text::width(gui, l)).max().unwrap_or(0).max(96);
     let img = image_height(items, &texts);
-    // Name (10) + image + 10 per remaining line; the 2 px gap under the name is not in h.
-    let h = 10 + img + 10 * lines.len().saturating_sub(1) as i32;
+    // Name + image + 10 per remaining line; the 2 px gap under the name is not in h.
+    let h = img + 10 * lines.len().max(1) as i32;
     let (x, y) = crate::screens::tooltip_origin((mx, my), (tw, h), (gui.width as i32, gui.height as i32));
     let r = |v: i32| v as f32;
     gui.tooltip_layer();
     let (bg, frame) = crate::screens::tooltip_sprites(style);
     gui.sprite(&bg, r(x - 12), r(y - 12), r(tw + 24), r(h + 24), 0xffff_ffff);
     gui.sprite(&frame, r(x - 12), r(y - 12), r(tw + 24), r(h + 24), 0xffff_ffff);
-    if let Some(first) = lines.first() {
-        gui.text(queue, first, r(x), r(y), 0xffff_ffff, true, 0);
+    for (k, l) in title.iter().enumerate() {
+        gui.text(queue, l, r(x), r(y + 10 * k as i32), 0xffff_ffff, true, 0);
     }
-    let iy = y + 12;
+    let iy = y + 10 * title.len().max(1) as i32 + 2;
     draw_image(gui, queue, it, items, selected, (x, iy, tw), &texts, chosen.as_deref());
     let mut ty = iy + img;
-    for l in lines.iter().skip(1) {
+    for l in others {
         gui.text(queue, l, r(x), r(ty), 0xffff_ffff, true, 0);
         ty += 10;
     }
@@ -763,7 +764,8 @@ impl crate::App {
     /// container screen; creative screen: menu slot, or grid slot `CREATIVE_GRID + i`.
     fn hovered_key(&self) -> Option<usize> {
         let gui = self.renderer.as_ref().map(|r| &r.gui)?;
-        let m = self.gui_mouse()?;
+        // Under the keyboard no slot is hovered.
+        let m = self.gui_mouse().filter(|_| !crate::input_mode::keyboard())?;
         if self.creative_ui.open {
             return match self.creative_ui.hovered(gui, &self.data, m)? {
                 crate::creative_screen::Hit::Trash => None,
@@ -856,9 +858,9 @@ mod tests {
     #[test]
     fn quick_move_and_swap_unselect_bundle() {
         use super::unselect_before_click as u;
-        let st = |item| Some(rc_proto_v777::item::ItemStack { item, count: 1, added: Vec::new(), removed: Vec::new() });
+        let st = |item| Some(rc_packets::item::ItemStack { item, count: 1, added: Vec::new(), removed: Vec::new() });
         let slots = vec![st(7), None, st(3)];
-        let is_bundle = |s: &rc_proto_v777::item::ItemStack| s.item == 7;
+        let is_bundle = |s: &rc_packets::item::ItemStack| s.item == 7;
         assert_eq!(u(1, 0, &slots, is_bundle), Some(0));
         assert_eq!(u(2, 0, &slots, is_bundle), Some(0));
         for mode in [0, 3, 4, 5, 6] {
@@ -1105,6 +1107,7 @@ mod tests {
         let (it, ctx, cases) = (game.items(), game.ctx(), game.cases());
         let lines = vec![crate::gui::plain("Bundle"), crate::gui::plain("§7A line of lore")];
         let mut guis = [false, true].map(|_| tests_opt::gui(&e, tests_opt::ALL));
+        let lines = super::ItemTooltip::of_texts(lines, false, None, &guis[0]);
         let base = e.assets.read("assets/minecraft/lang/en_us.json").unwrap_or_default();
         let french = r#"{"item.minecraft.bundle.full": "Plein", "item.minecraft.bundle.empty": "Vide",
             "item.minecraft.bundle.empty.description": "Peut contenir un ensemble d'objets différents", "item.minecraft.bundle": "Sac"}"#;
@@ -1125,7 +1128,7 @@ mod tests {
                 }
                 gui.begin(1600, 900);
                 let mouse = (120 + (frame % 4) as i32 * 40, 90);
-                super::draw_tooltip_with(gui, &e.queue, &it, &ctx, &lines, items, *selected, mouse, None, keep == 1);
+                super::draw_tooltip_with(gui, &e.queue, &it, &ctx, &lines, items, *selected, mouse, keep == 1);
                 layers.push(tests_opt::layer_bytes(gui));
             }
             let first = layers[0].iter().zip(&layers[1]).position(|(a, b)| a != b);
@@ -1156,13 +1159,14 @@ mod tests {
         let (it, ctx, cases) = (game.items(), game.ctx(), game.cases());
         let lines = vec![crate::gui::plain("Bundle")];
         let mut gui = tests_opt::gui(&e, tests_opt::ALL);
+        let lines = super::ItemTooltip::of_texts(lines, false, None, &gui);
         for pass in 0..2 {
             for (label, case) in [("full, item chosen", 1), ("partly filled", 3), ("empty", 4)] {
                 let (items, selected) = &cases[case];
                 for (name, keep) in [("rebuilt", false), ("kept", true)] {
                     let once = |gui: &mut crate::gui::Gui| {
                         gui.begin(1600, 900);
-                        super::draw_tooltip_with(gui, &e.queue, &it, &ctx, &lines, items, *selected, (200, 100), None, keep);
+                        super::draw_tooltip_with(gui, &e.queue, &it, &ctx, &lines, items, *selected, (200, 100), keep);
                     };
                     (0..200).for_each(|_| once(&mut gui));
                     let frames = 10_000;

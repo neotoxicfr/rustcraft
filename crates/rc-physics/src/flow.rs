@@ -39,8 +39,8 @@ impl FluidTables {
             .fluids
             .iter()
             .map(|n| match n.as_str() {
-                "minecraft:water" | "minecraft:flowing_water" => Fluid::Water,
-                "minecraft:lava" | "minecraft:flowing_lava" => Fluid::Lava,
+                "minecraft:water" => Fluid::Water,
+                "minecraft:lava" => Fluid::Lava,
                 _ => Fluid::None,
             })
             .collect();

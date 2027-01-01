@@ -17,7 +17,7 @@ pub mod sniffer;
 mod tests;
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::env::Fluid;
 use super::mob::{Ent, Mob};
@@ -1352,7 +1352,9 @@ impl Server {
                 "minecraft:item.golden_dandelion.unuse"
             };
             let p = m.block_pos().map(|v| f64::from(v) + 0.5);
-            self.world_sound(snd, 7, p, 1.0, 1.0);
+            if !m.x.silent {
+                self.world_sound(snd, 7, p, 1.0, 1.0);
+            }
             return Some(true);
         }
         None

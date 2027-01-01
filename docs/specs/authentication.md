@@ -1,4 +1,4 @@
-# Online login: account, session, chat keys (26.3)
+# Online login: account, session, chat keys (26.4.1)
 
 Sources: reading of the decompiled official client and server and of the authentication
 library shipped with the game (kept outside the repository, reworded); community wiki
@@ -302,22 +302,29 @@ Survey of game 26.3 and its authentication library 10.0.77 (decompiled outside t
 Continuation of `connection.md` § "Handshake and login". Differences from offline:
 
 1. Client `hello`: username (≤ 16) and **profile UUID** (the one from § 1.6).
-2. The `online-mode=true` server answers with the **encryption request** (server `hello`):
-   - server identifier: string ≤ 20, **empty** in vanilla since 1.7;
-   - public key: byte array (VarInt + bytes), 1,024-bit RSA encoded as X.509
-     "SubjectPublicKeyInfo" DER;
-   - verification token (challenge): byte array, 4 random bytes in vanilla;
+2. The `online-mode=true` server opens the encryption with its **key** packet:
+   - salt: 64 bits, random;
+   - server name: string ≤ 20, `server` in vanilla;
+   - public key: byte array (≤ 384), an X25519 key in its DER form ("SubjectPublicKeyInfo",
+     44 bytes);
    - "should authenticate": boolean (true if the server verifies the session; false for a
-     server that encrypts without verifying, the case of in-memory connections / proxies).
+     server that encrypts without verifying).
 3. The client:
-   - draws a 16-byte **shared secret** (cryptographic generator);
-   - computes the **"Minecraft-style" digest**: SHA-1 of (server identifier in
-     ISO-8859-1) ‖ secret ‖ (public key DER as received); the 20 bytes are read as a
-     **signed two's-complement** big-endian integer and written in lowercase hexadecimal
-     without leading zeros, preceded by `-` if negative. Wiki vectors (SHA-1 of the text
-     alone): `Notch` → `4ed1f46bbe04bc756bcb17c0c7ce3e4632f06a48`, `jeb_` →
-     `-7c9d5b0044c130109a5d7b5fb5c317c02b4e28c1`, `simon` →
-     `88e16a1019277b15d58faf0541e11910eb756f6`;
+   - draws its own X25519 pair, good for this login only, and computes the **shared secret** of
+     the two pairs;
+   - derives everything from it with HKDF-SHA256. Salt of the extraction: the salt received, then
+     the integers 3195254534265565831, 8302438179253405948, 6794457759077931664 (64 bits each, high
+     byte first). Below, `N` stands for `a=<server name>;b=<player name>`. Expansions:
+     - `a_to_b;N;protocol=<protocol>` → 16 bytes, AES key from the server to the client;
+     - `b_to_a;N;protocol=<protocol>` → 16 bytes, AES key from the client to the server;
+     - `authenticate;N` → 32 bytes, key of a HMAC-SHA256 over the server's then the client's public
+       key, joined by a `+` byte. Its first 25 bytes written in base 32 (extended hexadecimal
+       alphabet) are the **digest** the session services compare;
+     - `verify;N` → 32 bytes, key of a HMAC-SHA256 over, joined by `+` bytes: protocol (32 bits),
+       salt (64 bits), 1 if the server authenticates otherwise 2 (one byte), server name, server key,
+       player name, client key. It is the **signature** (32 bytes);
+     - the two initialization vectors come from Java's generator seeded with Java's hash of the
+       signature: 16 bytes for the server's direction, then 16 for the client's;
    - if "should authenticate": calls **session/join** (off the network thread):
      `POST https://sessionserver.mojang.com/session/minecraft/join`,
      `Content-Type: application/json` (otherwise 415/403), body
@@ -339,12 +346,10 @@ Continuation of `connection.md` § "Handshake and login". Differences from offli
 
      Failure → the client **cuts the connection** with this message, **except** for a LAN
      server (opened local world): a simple warning and it carries on.
-   - sends the **encryption response** (`key`): secret encrypted with RSA (PKCS#1 v1.5,
-     128 bytes), then the challenge encrypted the same way (128 bytes), each as a byte array;
-   - **enables AES-128 CFB8 in both directions right after sending** this packet (the packet
-     itself goes out in the clear): key = IV = secret; continuous state (`transport.md`).
-4. The server decrypts, compares the challenge (otherwise protocol error), recomputes the digest
-   and calls `GET …/session/minecraft/hasJoined?username=<username>&serverId=<digest>[&ip=<address>]`.
+   - sends its **key** packet: its public key (byte array), then the signature (32 bytes, no
+     length). Nothing is encrypted yet: `transport.md` says when it starts.
+4. The server derives the same values from its own pair, compares the signature (otherwise the login
+   fails) and calls `GET …/session/minecraft/hasJoined?username=<username>&serverId=<digest>[&ip=<address>]`.
    `ip` is only sent if `prevent-proxy-connections=true`: the services then refuse if
    the address seen by the server differs from the one that did `join` (partial VPN, proxy,
    IPv4/IPv6 dual stack). Response 200 `{id, name, properties}`; only a player's **last**
@@ -353,8 +358,8 @@ Continuation of `connection.md` § "Handshake and login". Differences from offli
      verify username!");
    - services unreachable → `multiplayer.disconnect.authservers_down`;
    - (integrated singleplayer server: offline profile accepted in both cases).
-5. The rest is unchanged: compression threshold, end of login (**signed** profile with the
-   `textures` property), acknowledgement, configuration.
+5. Then compression threshold, options to apply (`transport.md`), end of login (**signed** profile
+   with the `textures` property), acknowledgement, configuration.
 
 Frequent online disconnect messages: `unverified_username`, `authservers_down`,
 `duplicate_login` (logged in elsewhere), `name_taken`, `expired_public_key`,

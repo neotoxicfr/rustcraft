@@ -1,0 +1,9 @@
+{DataVersion: 5023, __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"}, Status: "minecraft:full", block_entities: [{id: "minecraft:chest", x: 0, y: 64, z: 0, Items: [
+    {Slot: 0b, id: "minecraft:iron_helmet", count: 1, components: {"minecraft:equippable": {slot: "head"}}},
+    {Slot: 1b, id: "minecraft:iron_helmet", count: 1, components: {"minecraft:equippable": {slot: "head", equip_sound: "minecraft:block.stone.break", shearing_sound: {sound_id: "x:y"}}}},
+    {Slot: 2b, id: "minecraft:apple", count: 1, components: {"minecraft:consumable": {}}},
+    {Slot: 3b, id: "minecraft:apple", count: 1, components: {"minecraft:consumable": {sound: "minecraft:entity.generic.drink", consume_seconds: 1.0f}}},
+    {Slot: 4b, id: "minecraft:apple", count: 1, components: {"minecraft:consumable": 5, "minecraft:equippable": "x"}},
+    {Slot: 5b, id: "minecraft:apple", count: 1, components: {"!minecraft:consumable": {}, "equippable": {slot: "head"}, "consumable": {}}},
+    {Slot: 6b, id: "minecraft:bundle", count: 1, components: {"minecraft:bundle_contents": [{id: "minecraft:elytra", count: 1, components: {"minecraft:equippable": {slot: "chest"}}}]}},
+    {Slot: 7b, id: "minecraft:apple", count: 1}]}]}

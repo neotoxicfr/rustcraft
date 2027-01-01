@@ -13,7 +13,7 @@ mod mounts;
 #[cfg(test)]
 mod tests;
 
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use crate::mobs::species::Kind;
 
@@ -97,7 +97,8 @@ pub trait SeenEntity {
     fn data(&self, index: u8) -> Option<&Meta>;
     /// Item worn in network slot `slot` (see [`slot`]), `None` when empty.
     fn worn(&self, slot: usize) -> Option<&str>;
-    /// The item worn in `slot` comes off with shears (`equippable.can_be_sheared`).
+    /// The item worn in `slot` comes off with shears (`equippable.can_be_sheared`), being in the slot
+    /// its component names.
     fn worn_comes_off_with_shears(&self, slot: usize) -> bool;
     /// Maximum health (synced attribute).
     fn max_health(&self) -> f32;
@@ -261,11 +262,12 @@ impl Click<'_> {
         }
     }
 
-    /// Shears on a mob: something it wears comes off (its owner only for a wolf, never while
-    /// it carries a passenger).
+    /// Shears on a mob: something it wears comes off (its owner only for a wolf, nobody for a
+    /// villager or a wandering trader, never while it carries a passenger).
     fn shears_take_equipment(&self) -> bool {
         let may = match self.kind {
             Some(Kind::Wolf) => self.owned_by_player(),
+            Some(Kind::Villager | Kind::WanderingTrader) => false,
             _ => self.seen.passengers() == 0,
         };
         may && (0..8).any(|s| self.seen.worn(s).is_some() && self.seen.worn_comes_off_with_shears(s))
@@ -292,7 +294,7 @@ impl Click<'_> {
     }
 
     /// The held item's own reaction on a living entity, after the entity did nothing: put on
-    /// (saddle, harness), a dye on a sheep, a name tag.
+    /// (saddle, harness), a name tag.
     fn held_item_on_living(&mut self) -> Res {
         if let Some(e) = self.item.equippable
             && e.on_interact
@@ -300,14 +302,6 @@ impl Click<'_> {
             && self.seen.worn(e.slot).is_none()
             && self.alive()
         {
-            return SUCCESS;
-        }
-        if self.kind == Some(Kind::Sheep)
-            && self.alive()
-            && !self.sheep_sheared()
-            && self.item.dye.is_some_and(|c| c != self.sheep_colour())
-        {
-            self.entity_sound("minecraft:item.dye.use", SoundCategory::Players, 1.0, 1.0, 0.0);
             return SUCCESS;
         }
         // Dead or alive: only the server's renaming looks at that.

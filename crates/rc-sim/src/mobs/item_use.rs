@@ -8,9 +8,6 @@ use super::species::Kind;
 use crate::items::component;
 use crate::server::Server;
 
-/// Source of the neutral creatures' sounds.
-const NEUTRAL: i32 = 6;
-
 impl Server {
     /// The mob starts using the item of `hand` (0 main, 1 off): nothing with an empty hand or
     /// while another use runs.
@@ -96,13 +93,18 @@ impl Server {
             Kind::WanderingTrader => "minecraft:entity.wandering_trader.drink_potion".to_owned(),
             _ => rules.sound.clone(),
         };
-        let eat_volume = if m.rng.next_bool() { 0.5 } else { 1.0 };
-        let eat_pitch = 1.0 + 0.2 * (m.rng.next_float() - m.rng.next_float());
-        let drink_pitch = m.rng.next_float() * 0.1 + 0.9;
         for _ in 0..crumbs * 4 {
             let _ = m.rng.next_float();
         }
-        let (volume, pitch) = if drink { (0.5, drink_pitch) } else { (eat_volume, eat_pitch) };
+        if sound.is_empty() {
+            return;
+        }
+        let (volume, pitch) = if drink {
+            (0.5, m.rng.next_float() * 0.1 + 0.9)
+        } else {
+            let volume = if m.rng.next_bool() { 0.5 } else { 1.0 };
+            (volume, 1.0 + 0.2 * (m.rng.next_float() - m.rng.next_float()))
+        };
         self.mob_sound(m, &sound, volume, pitch);
     }
 
@@ -115,9 +117,9 @@ impl Server {
         let Some(rules) = self.stack_consumable(&stack) else { return };
         let (drink, sound) = (rules.is_drink(), rules.sound.clone());
         self.mob_consume_sound(m, hand, 16);
-        if self.life.items.food(&stack).is_some() {
+        if !sound.is_empty() && self.life.items.food(&stack).is_some() {
             let pitch = 1.0 + 0.4 * (m.rng.next_float() - m.rng.next_float());
-            self.world_sound(&sound, NEUTRAL, m.pos(), 1.0, pitch);
+            self.mob_sound(m, &sound, 1.0, pitch);
         }
         for e in self.drunk_potion_effects(&stack) {
             match e.id.as_str() {

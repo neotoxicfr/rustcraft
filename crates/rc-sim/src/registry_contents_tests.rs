@@ -14,7 +14,7 @@ use rc_proto::nbt::Nbt;
 use crate::blocks::probe::Probe;
 use crate::newworld::{NewWorld, Preset, create_world};
 
-const PACK_META: &str = r#"{"pack":{"description":"registry contents tests","min_format":121,"max_format":121}}"#;
+const PACK_META: &str = r#"{"pack":{"description":"registry contents tests","min_format":129,"max_format":129}}"#;
 const BIG_PAINTING: &str = r#"{"asset_id":"p:big","width":4,"height":3,"title":{"text":"Big"}}"#;
 const WIDE_KEBAB: &str = r#"{"asset_id":"minecraft:kebab","width":2,"height":1}"#;
 
@@ -26,8 +26,8 @@ fn write_pack_file(world: &Path, path: &str, text: &str) {
 
 /// Fresh flat world whose data pack adds painting `p:big` (4 × 3) and widens `kebab` to 2 × 1.
 fn world_with_paintings(tag: &str) -> (Probe, PathBuf) {
-    let data = Arc::new(rc_testdata::version_data().expect("registry contents tests: 26.3 data cache missing"));
-    assert!(crate::registries::client_jar(&data).is_some(), "registry contents tests: 26.3 client jar missing");
+    let data = Arc::new(rc_testdata::version_data().expect("registry contents tests: game data cache missing"));
+    assert!(crate::registries::client_jar(&data).is_some(), "registry contents tests: client jar missing");
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-registry-contents-{tag}-{}", std::process::id())));
     let mut w = NewWorld::new(tag);
     w.seed = 1;
@@ -95,15 +95,15 @@ fn lan_registry_data_carries_pack_contents() {
     let (r, big) = painting(&p, "p:big");
     let (_, alban) = painting(&p, "minecraft:alban");
     let asked = vec!["core".to_owned(), "trade_rebalance".to_owned()];
-    let same = [("minecraft".into(), "core".into(), "26.3".into()), ("minecraft".into(), "trade_rebalance".into(), "26.3".into())];
-    assert_eq!(negotiated_known_packs(&asked, "26.3", &same), asked.as_slice());
-    assert!(negotiated_known_packs(&asked, "26.3", &same[..1]).is_empty(), "a partial answer agrees on nothing");
+    let same = [("minecraft".into(), "core".into(), rc_data::game::VERSION.into()), ("minecraft".into(), "trade_rebalance".into(), rc_data::game::VERSION.into())];
+    assert_eq!(negotiated_known_packs(&asked, rc_data::game::VERSION, &same), asked.as_slice());
+    assert!(negotiated_known_packs(&asked, rc_data::game::VERSION, &same[..1]).is_empty(), "a partial answer agrees on nothing");
     let read = |known: &[String]| {
         let (name, entries) = &p.s.regs.synced[r];
         let mut w = Vec::new();
         write_registry_data(&mut w, name, entries, &p.s.regs.contents, r, known);
         let mut rd = rc_proto::Reader::new(&w);
-        let data = rc_proto_v777::config::read_registry_data(&mut rd).expect("registry data read back");
+        let data = rc_packets::config::read_registry_data(&mut rd).expect("registry data read back");
         assert!(rd.is_empty(), "nothing left after the entries");
         data.entries
     };

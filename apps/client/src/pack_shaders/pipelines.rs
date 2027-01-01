@@ -20,6 +20,7 @@ use super::images::Images;
 use super::oit::{self, StageImages};
 use super::post_chain::{Compiler, guarded};
 use super::sky::LightImage;
+use super::targets::Targets;
 use super::terrain::Terrain;
 use super::uniforms::FrameValues;
 use super::vertices::{Layout, Order};
@@ -96,25 +97,24 @@ pub(crate) const DRAWN: &[Family] = &[
 /// Family of a pipeline of the game; `None`: whole-screen passes, which belong to no family.
 pub(super) fn family(pipeline: &Pipeline) -> Option<Family> {
     let name = short(pipeline);
-    let on_screen = || pipeline.defines.iter().any(|(name, _)| name == "IS_GUI");
     let [vertex, fragment] =
         [&pipeline.vertex, &pipeline.fragment].map(|p| p.strip_prefix("minecraft:core/").unwrap_or_default());
     Some(match (vertex, fragment) {
         ("position_tex_color", _) => match name {
             "end_sky" => Family::Sky,
-            "block_screen_effect" | "fire_screen_effect" => Family::ScreenEffects,
+            "screen_effect" => Family::ScreenEffects,
             _ => Family::Interface,
         },
         ("position_color", _) if name == "sunrise_sunset" => Family::Sky,
         ("position_color" | "debug_point", _) => Family::Debug,
         ("particle", _) if name.ends_with("weather") => Family::Weather,
         ("particle", _) => Family::Particles,
-        ("text", _) if on_screen() => Family::InterfaceText,
+        ("text", _) if name.starts_with("text_gui") => Family::InterfaceText,
         ("text", _) => Family::WorldText,
         ("gui", _) => Family::Interface,
         ("panorama", _) => Family::Panorama,
-        ("sky" | "stars" | "position_tex", _) => Family::Sky,
-        ("clouds", _) => Family::Clouds,
+        ("sky" | "sky_occluder" | "stars" | "position_tex", _) => Family::Sky,
+        ("clouds", _) | (_, "blit_clouds") => Family::Clouds,
         ("world_border", _) => Family::WorldBorder,
         ("rendertype_lines", _) => Family::Lines,
         ("rendertype_lightning", _) => Family::Lightning,
@@ -126,10 +126,9 @@ pub(super) fn family(pipeline: &Pipeline) -> Option<Family> {
             Family::Entities
         }
         ("item" | "block", _) => Family::Items,
-        // Over the whole frame: `copies.rs`.
-        (_, "oit_composite" | "oit_depth_bounds_cull") => return None,
         ("terrain", _) => Family::Terrain,
         (_, "lightmap") => Family::Light,
+        // Over the whole frame: `copies.rs`.
         _ => return None,
     })
 }
@@ -139,15 +138,18 @@ fn short(pipeline: &Pipeline) -> &str {
     pipeline.name.rsplit('/').next().unwrap_or_default()
 }
 
+/// Images that the frame draws for its other passes, read texel by texel: depths, sums of floats, clouds.
+const EXACT: &[&str] =
+    &["Bins0", "Bins1", "DepthBoundsSampler", "AccumulateSampler", "InSampler", "InDepthSampler", "WaterMaskSampler"];
+
 /// Images that a pipeline reads and that the frame has drawn: like its own, their first row is the one at the top.
 /// `None`: everything is laid out like in the game, first row at the bottom.
 pub(super) fn drawn_images(pipeline: &Pipeline) -> Option<&'static [&'static str]> {
-    const TRANSPARENCY: &[&str] = &["Coeff0", "Coeff1", "Coeff2", "Coeff3", "DepthBoundsSampler", "InSampler"];
     match pipeline.fragment.as_str() {
         // Icons of the items and models of the screens.
         _ if short(pipeline) == "gui_textured_premultiplied_alpha" => Some(&["Sampler0"]),
         "minecraft:core/lightmap" => None,
-        _ => Some(TRANSPARENCY),
+        _ => Some(EXACT),
     }
 }
 
@@ -164,6 +166,7 @@ pub(crate) struct PackShaders {
     pub(super) made: Made,
     /// With the family of the terrain only: see [`PackShaders::load_terrain`].
     pub terrain: Option<Terrain>,
+    pub(super) targets: Targets,
     /// Of the frame.
     values: FrameValues,
     /// Colours of the light levels, and their view.
@@ -233,6 +236,7 @@ impl PackShaders {
             light: None,
             made: Made::default(),
             terrain: None,
+            targets: Targets::new(frame),
             values: FrameValues::default(),
             light_seen: None,
         };
@@ -290,6 +294,9 @@ impl PackShaders {
     /// Starts a frame: nothing is recorded yet. `stages`: what the stages of improved transparency read, if it is on.
     pub fn begin(&mut self, values: &FrameValues, stages: Option<StageImages>) {
         self.values = *values;
+        let boats = self.families.contains_key(&Family::Entities);
+        let clouds = stages.is_some() && self.families.contains_key(&Family::Clouds);
+        self.targets.prepare(self.draws.device(), values.size, [boats, clouds]);
         self.draws.begin(values, stages);
     }
 
@@ -354,47 +361,22 @@ impl Pencils<'_> {
 }
 
 pub(super) fn table() -> Option<ShaderTable> {
-    rc_data::shader_table("26.3").map(complete).map_err(|e| eprintln!("shaders of packs: {e}")).ok()
+    rc_data::shader_table(rc_data::game::VERSION).map_err(|e| eprintln!("shaders of packs: {e}")).ok()
 }
 
-/// Adds the pipelines of the items that the table lacks. The game gives the same name to two or three of them and only
-/// knows the last by it: the one with the glint of the compasses. It makes the others when an item asks for them, after
-/// the packs were judged: the table stays as it is for that. Ours get a name each.
-pub(super) fn complete(mut table: ShaderTable) -> ShaderTable {
-    let find = |name: &str| table.pipelines.iter().find(|p| short(p) == name).cloned();
-    let (Some(plain), Some(cutout), Some(translucent)) =
-        (find("item_translucent"), find("item_cutout"), find("item_translucent_glint"))
-    else {
-        return table;
-    };
-    let special = |p: &Pipeline| p.defines.iter().any(|(name, _)| name == "GLINT_SPECIAL");
-    if special(&plain) || !special(&cutout) || !special(&translucent) {
-        return table;
-    }
-    let named = |p: Pipeline, name: &str| Pipeline { name: format!("minecraft:pipeline/{name}"), ..p };
-    // The same glint for all the places of the item: no second place in the vertices.
-    let everywhere = |p: &Pipeline| {
-        let mut p = Pipeline { vertex_buffers: plain.vertex_buffers.clone(), ..p.clone() };
-        p.defines.retain(|(name, _)| name != "GLINT_SPECIAL");
-        p
-    };
-    let made = [
-        named(Pipeline { targets: cutout.targets.clone(), ..plain.clone() }, "item_cutout"),
-        named(everywhere(&cutout), "item_cutout_glint"),
-        named(everywhere(&translucent), "item_translucent_glint"),
-        named(cutout.clone(), "item_cutout_glint_special"),
-        named(translucent.clone(), "item_translucent_glint_special"),
-    ];
-    table.pipelines.retain(|p| !matches!(short(p), "item_cutout" | "item_translucent_glint"));
-    table.pipelines.extend(made);
-    table
+/// One of those that we draw with. The terrain has one for each set of options of the game: ours goes by several sections
+/// at a time, without its improved fog, and the game draws it so too when that one is off.
+fn is_ours(pipeline: &Pipeline) -> bool {
+    let name = short(pipeline);
+    let other = ["_improved_fog", "_with_clouds", "_wireframe"].iter().any(|option| name.contains(option));
+    pipeline.vertex != "minecraft:core/terrain" || name.contains("_multi_draw") && !other
 }
 
-/// Families of `drawn` with a program that the packs replace, and all their pipelines.
+/// Families of `drawn` with a program that the packs replace, and all their pipelines that we use.
 fn replaced<'a>(table: &'a ShaderTable, packs: &Replaced, drawn: &[Family]) -> BTreeMap<Family, Vec<&'a Pipeline>> {
     let mut families: BTreeMap<Family, Vec<&Pipeline>> = BTreeMap::new();
     for pipeline in &table.pipelines {
-        if let Some(family) = family(pipeline).filter(|family| drawn.contains(family)) {
+        if let Some(family) = family(pipeline).filter(|family| drawn.contains(family) && is_ours(pipeline)) {
             families.entry(family).or_default().push(pipeline);
         }
     }
@@ -435,9 +417,9 @@ fn programs(pipeline: &Pipeline) -> [&str; 2] {
     [&pipeline.vertex, &pipeline.fragment]
 }
 
-/// What `make` gives for each of `pipelines`, all from the same family, by the last part of their names; an optional one
-/// may be missing, like in the game. Two programs that work together and that `packs` spoils are taken from `game`
-/// instead, for all their pipelines, and are listed. `Err`: not even then.
+/// What `make` gives for each of `pipelines`, all from the same family, by the last part of their names. Two programs that
+/// work together and that `packs` spoils are taken from `game` instead, for all their pipelines in improved transparency or
+/// for all the others, and are listed. `Err`: not even then.
 pub(super) fn whole<'p, 'g, T>(
     pipelines: &[&'p Pipeline],
     packs: &Sources,
@@ -446,15 +428,16 @@ pub(super) fn whole<'p, 'g, T>(
 ) -> Result<(BTreeMap<String, T>, BTreeSet<&'p str>), String> {
     let mut made: Vec<Result<T, String>> = make(pipelines, packs);
     let mut fallen = BTreeSet::new();
+    let group = |pipeline: &'p Pipeline| (programs(pipeline), pipeline.defines.iter().any(|(name, _)| name == "OIT"));
     for (pipeline, made) in pipelines.iter().zip(&made) {
-        if let (true, Err(why)) = (pipeline.required, made)
-            && fallen.insert(programs(pipeline))
+        if let Err(why) = made
+            && fallen.insert(group(pipeline))
         {
             eprintln!("shaders of packs: {} drawn with the game's own: {why}", pipeline.name);
         }
     }
     if !fallen.is_empty() {
-        let again: Vec<usize> = (0..pipelines.len()).filter(|i| fallen.contains(&programs(pipelines[*i]))).collect();
+        let again: Vec<usize> = (0..pipelines.len()).filter(|i| fallen.contains(&group(pipelines[*i]))).collect();
         let from_the_game = make(&again.iter().map(|i| pipelines[*i]).collect::<Vec<_>>(), game());
         for (i, one) in again.into_iter().zip(from_the_game) {
             made[i] = one;
@@ -464,11 +447,10 @@ pub(super) fn whole<'p, 'g, T>(
     for (pipeline, made) in pipelines.iter().zip(made) {
         match made {
             Ok(made) => _ = whole.insert(short(pipeline).to_owned(), made),
-            Err(why) if pipeline.required => return Err(format!("{}: {why}", pipeline.name)),
-            Err(_) => {}
+            Err(why) => return Err(format!("{}: {why}", pipeline.name)),
         }
     }
-    Ok((whole, fallen.into_iter().flatten().collect()))
+    Ok((whole, fallen.into_iter().flat_map(|(programs, _)| programs).collect()))
 }
 
 fn translated(
@@ -493,14 +475,17 @@ fn translated(
     answers.into_values().collect()
 }
 
-/// A card without these features does without the wireframe, and without the improved transparency.
+/// A card that cannot blend floats does without the improved transparency.
 fn within_reach(features: wgpu::Features, pipeline: &Pipeline) -> bool {
     let blends_floats = pipeline.targets.iter().flatten().any(|target| {
         target.blend.is_some() && target.write_mask != 0 && target.format.component == Component::Float32
     });
-    (!pipeline.wireframe || features.contains(wgpu::Features::POLYGON_MODE_LINE))
-        && (!blends_floats || features.contains(wgpu::Features::FLOAT32_BLENDABLE))
+    !blends_floats || pipeline.fragment == WATER_MASK || features.contains(wgpu::Features::FLOAT32_BLENDABLE)
 }
+
+/// Writes the depths of the inside of the boats, the nearest one where there are several; the last one on a card that
+/// cannot blend floats.
+const WATER_MASK: &str = "minecraft:core/rendertype_water_mask";
 
 /// A pipeline of the game on the card.
 #[derive(Debug)]
@@ -526,6 +511,8 @@ pub(super) enum Given {
     Image(String),
     /// Of the image of this name.
     Sampler(String),
+    /// Faces of the terrain.
+    Buffer,
 }
 
 impl PackPipeline {
@@ -556,7 +543,7 @@ impl PackPipeline {
                 _ => frame,
             },
             depth: match pipeline.fragment.as_str() {
-                "minecraft:core/lightmap" | "minecraft:core/rendertype_outline" => None,
+                "minecraft:core/lightmap" | "minecraft:core/rendertype_outline" | WATER_MASK => None,
                 _ => Some(wgpu::TextureFormat::Depth32Float),
             },
             orientation: drawn_images(pipeline).map_or(Orientation::Game, |images| Orientation::Screen { images }),
@@ -595,8 +582,7 @@ fn binding(pipeline: &Pipeline, slot: &Slot) -> Result<(wgpu::BindingType, Given
         let ty = wgpu::BindingType::Texture { sample_type, view_dimension, multisampled: false };
         (ty, Given::Image(name.to_owned()))
     };
-    // Depths and sums of floats: read texel by texel.
-    let exact = matches!(name, "DepthBoundsSampler" | "InSampler");
+    let exact = EXACT.contains(&name);
     let six_faces = pipeline.fragment == "minecraft:core/panorama";
     Ok(match slot.kind {
         SlotKind::Block { size } => block(size),
@@ -609,6 +595,14 @@ fn binding(pipeline: &Pipeline, slot: &Slot) -> Result<(wgpu::BindingType, Given
             Component::Uint8 | Component::Uint16 | Component::Uint32 => image(false, wgpu::TextureSampleType::Uint),
             _ => image(false, wgpu::TextureSampleType::Float { filterable: false }),
         },
+        SlotKind::Storage => {
+            let ty = wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            };
+            (ty, Given::Buffer)
+        }
         SlotKind::Sampler { comparison: false } => {
             use wgpu::SamplerBindingType::{Filtering, NonFiltering};
             let ty = wgpu::BindingType::Sampler(if exact { NonFiltering } else { Filtering });
@@ -673,9 +667,12 @@ pub(super) fn render_pipeline(
             (Component::Unorm8, 4) => target.color,
             (Component::Float16, 4) => wgpu::TextureFormat::Rgba16Float,
             (Component::Float32, 4) => wgpu::TextureFormat::Rgba32Float,
+            (Component::Float32, 1) => wgpu::TextureFormat::R32Float,
             _ => return Err(format!("image of {:?}", output.format)),
         };
-        let blend = output.blend.map(|blend| {
+        let blends = output.format.component != Component::Float32
+            || device.features().contains(wgpu::Features::FLOAT32_BLENDABLE);
+        let blend = output.blend.filter(|_| blends).map(|blend| {
             Ok::<_, String>(wgpu::BlendState { color: equation(blend.color)?, alpha: equation(blend.alpha)? })
         });
         // An output the program does not write keeps what it held.
@@ -743,6 +740,7 @@ fn vertex_format(format: Format) -> Option<wgpu::VertexFormat> {
         (Component::Unorm8, 4) => To::Unorm8x4,
         (Component::Snorm8, 4) => To::Snorm8x4,
         (Component::Sint16, 2) => To::Sint16x2,
+        (Component::Sint32, 2) => To::Sint32x2,
         (Component::Sint32, 3) => To::Sint32x3,
         _ => return None,
     })

@@ -232,6 +232,8 @@ pub(super) struct TerrainPipelines {
     pub(super) fluids: [wgpu::RenderPipeline; 3],
     pub(super) sorted: wgpu::RenderPipeline,
     pub(super) sky: wgpu::RenderPipeline,
+    /// The image of the sky, behind the opaque terrain (improved fog).
+    pub(super) sky_image: wgpu::RenderPipeline,
 }
 
 /// Builds the terrain shader module and every terrain pipeline for a surface of `format`; the sky is
@@ -241,6 +243,7 @@ pub(super) fn terrain_pipelines(
     device: &wgpu::Device,
     camera_layout: &wgpu::BindGroupLayout,
     column_layout: &wgpu::BindGroupLayout,
+    backdrop_layout: &wgpu::BindGroupLayout,
     format: wgpu::TextureFormat,
     wire_mode: bool,
     shader_opts: ShaderOpts,
@@ -254,7 +257,7 @@ pub(super) fn terrain_pipelines(
     crate::boot::mark("renderer: terrain shader module");
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: None,
-        bind_group_layouts: &[Some(camera_layout), Some(column_layout)],
+        bind_group_layouts: &[Some(camera_layout), Some(column_layout), Some(backdrop_layout)],
         ..Default::default()
     });
     let make = |label: &str, vs: &str, fs: &str, blend: Option<wgpu::BlendState>, depth_write: bool| {
@@ -303,8 +306,13 @@ pub(super) fn terrain_pipelines(
         make("cutout fluid", vs_fluid, "fs_cutout", None, true),
         make("translucent fluid", vs_fluid, "fs_translucent", Some(wgpu::BlendState::ALPHA_BLENDING), true),
     ];
-    let sky_pipeline = plain_sky_pipeline(device, &shader, camera_layout, format, sky_order.depth_compare());
-    TerrainPipelines { blocks: pipelines, fluids: fluid_pipelines, sorted: sorted_pipeline, sky: sky_pipeline }
+    TerrainPipelines {
+        blocks: pipelines,
+        fluids: fluid_pipelines,
+        sorted: sorted_pipeline,
+        sky: plain_sky_pipeline(device, &shader, camera_layout, format, sky_order.depth_compare()),
+        sky_image: sky_image_pipeline(device, &shader, backdrop_layout, format),
+    }
 }
 
 /// Depth state of every terrain pipeline: ties accepted, written also for translucent, like the game
@@ -320,7 +328,7 @@ pub(super) fn terrain_depth_state(depth_write: bool) -> wgpu::DepthStencilState 
     }
 }
 
-/// Plain sky (dome and dark disc): fans generated in the shader, no buffer, depth never written;
+/// Plain sky (dome): a fan generated in the shader, no buffer, depth never written;
 /// `depth_compare`: the test of the sky's place in the pass ([`SkyOrder::depth_compare`]).
 pub(super) fn plain_sky_pipeline(
     device: &wgpu::Device,
@@ -329,23 +337,45 @@ pub(super) fn plain_sky_pipeline(
     format: wgpu::TextureFormat,
     depth_compare: wgpu::CompareFunction,
 ) -> wgpu::RenderPipeline {
+    sky_pipeline(device, shader, ("sky", "vs_sky", "fs_sky"), &[Some(camera_layout)], format, depth_compare)
+}
+
+/// The image of the sky (`backdrop.rs`), where nothing was drawn in front of it.
+pub(super) fn sky_image_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    backdrop_layout: &wgpu::BindGroupLayout,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let of = ("image of the sky", "vs_backdrop", "fs_backdrop");
+    sky_pipeline(device, shader, of, &[None, None, Some(backdrop_layout)], format, DEPTH_NEARER)
+}
+
+fn sky_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    (label, vs, fs): (&str, &str, &str),
+    groups: &[Option<&wgpu::BindGroupLayout>],
+    format: wgpu::TextureFormat,
+    depth_compare: wgpu::CompareFunction,
+) -> wgpu::RenderPipeline {
     let sky_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: None,
-        bind_group_layouts: &[Some(camera_layout)],
+        bind_group_layouts: groups,
         ..Default::default()
     });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("sky"),
+        label: Some(label),
         layout: Some(&sky_layout),
         vertex: wgpu::VertexState {
             module: shader,
-            entry_point: Some("vs_sky"),
+            entry_point: Some(vs),
             compilation_options: Default::default(),
             buffers: &[],
         },
         fragment: Some(wgpu::FragmentState {
             module: shader,
-            entry_point: Some("fs_sky"),
+            entry_point: Some(fs),
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
         }),

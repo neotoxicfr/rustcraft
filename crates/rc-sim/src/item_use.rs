@@ -8,6 +8,7 @@ use serde_json::Value;
 use crate::mobs::brains::InteractSwing;
 use crate::player::Stack;
 use crate::server::Server;
+use crate::sound_word::sound_word;
 
 /// Source of the damage in progress on the player, set by the caller just before `hurt` and
 /// consumed by it: position of the direct entity (shield angle), living direct
@@ -28,6 +29,9 @@ pub struct DmgSrc {
     /// Direction the default knockback comes from (the game's `xd`, `zd`: origin minus player, or the
     /// opposite of a projectile's velocity); drawn at random without one.
     pub push: Option<(f64, f64)>,
+    /// A hit of nothing still lands on a player: what struck is of the tag
+    /// `knocks_back_players_even_with_zero_damage` (a snowball).
+    pub lands_at_zero: bool,
 }
 
 /// Use duration of an item that blocks (shield): one game hour.
@@ -305,17 +309,15 @@ impl Server {
     }
 
     /// Damage parried by the raised item: horizontal angle between the gaze
-    /// and the source, component's reductions, wear, retaliation and disabling.
-    pub(crate) fn apply_item_blocking(&mut self, ty: &str, damage: f32, src: &DmgSrc) -> f32 {
-        if damage <= 0.0 {
-            return 0.0;
-        }
-        let Some((slot, _hand, ba)) = self.blocking_item() else { return 0.0 };
+    /// and the source, component's reductions, wear, retaliation and disabling. `None`: nothing was
+    /// parried; `Some(0.0)`: a hit of nothing was, whole.
+    pub(crate) fn apply_item_blocking(&mut self, ty: &str, damage: f32, src: &DmgSrc) -> Option<f32> {
+        let (slot, _hand, ba) = self.blocking_item()?;
         if ba.get("bypassed_by").is_some_and(|b| damage_set_has(self, b, ty)) {
-            return 0.0;
+            return None;
         }
-        if src.piercing_arrow {
-            return 0.0;
+        if src.piercing_arrow || (damage <= 0.0 && !src.lands_at_zero) {
+            return None;
         }
         let angle = match src.pos {
             Some(p) => {
@@ -328,6 +330,9 @@ impl Server {
         };
         let default_red = [serde_json::json!({ "base": 0.0, "factor": 1.0 })];
         let reds = ba.get("damage_reductions").and_then(Value::as_array).map_or(&default_red[..], Vec::as_slice);
+        // A hit of nothing that lands is parried as a hit of one would be, at no cost.
+        let nothing = damage <= 0.0;
+        let damage = if nothing { 1.0 } else { damage };
         let mut blocked = 0.0f32;
         for r in reds {
             let limit =
@@ -343,6 +348,9 @@ impl Server {
             blocked += (base + factor * damage).clamp(0.0, damage);
         }
         let blocked = blocked.clamp(0.0, damage);
+        if nothing {
+            return (blocked > 0.0).then_some(0.0);
+        }
         // Wear: statistic at each hit received with the shield raised.
         let s = self.slots[slot].clone();
         if let Some(s) = &s {
@@ -384,13 +392,13 @@ impl Server {
                     self.add_cooldown(&group, ticks);
                 }
                 self.stop_using();
-                if let Some(snd) = ba["disabled_sound"].as_str() {
+                if let Some(snd) = sound_word(&ba["disabled_sound"]) {
                     let pitch = 0.8 + self.life.rng.next_float() * 0.4;
-                    self.play_sound(snd, 7, self.pos, 0.8, pitch);
+                    self.play_sound(&snd, 7, self.pos, 0.8, pitch);
                 }
             }
         }
-        blocked
+        (blocked > 0.0).then_some(blocked)
     }
 
     /// The block by an item from the attacker `a` against the player. Adult hoglin and non-baby zoglin
@@ -438,9 +446,9 @@ impl Server {
 
     /// Sound of the parried hit.
     pub(crate) fn blocked_sound(&mut self, ba: &Value) {
-        if let Some(snd) = ba["block_sound"].as_str() {
+        if let Some(snd) = sound_word(&ba["block_sound"]) {
             let pitch = 0.8 + self.life.rng.next_float() * 0.4;
-            self.play_sound(snd, 7, self.pos, 1.0, pitch);
+            self.play_sound(&snd, 7, self.pos, 1.0, pitch);
         }
     }
 
@@ -465,7 +473,7 @@ impl Server {
     /// goat after the damage)? True if a part is blocked.
     pub(crate) fn reapply_blocking(&mut self, ty: &str, damage: f32, from: [f64; 3]) -> bool {
         let src = DmgSrc { pos: Some(from), direct_living: true, attacker_pos: Some(from), ..DmgSrc::default() };
-        self.apply_item_blocking(ty, damage, &src) > 0.0
+        self.apply_item_blocking(ty, damage, &src).is_some()
     }
 
     // ---------- Item use (`use_item`) ----------
@@ -745,10 +753,7 @@ impl Server {
         let duration = def["use_duration"].as_f64().unwrap_or(0.0) as f32;
         let ticks = (duration * 20.0).floor() as i32;
         self.start_using(hand, ticks);
-        let sound = match &def["sound_event"] {
-            Value::String(t) => Some(t.clone()),
-            o => o["sound_id"].as_str().map(str::to_owned),
-        };
+        let sound = sound_word(&def["sound_event"]);
         let volume = def["range"].as_f64().unwrap_or(0.0) as f32 / 16.0;
         // The blowing player's client plays this sound itself (ours too): the others only.
         let pos = self.pos;
@@ -884,8 +889,8 @@ impl Server {
         let eq = new.and_then(|n| self.comp_json(n, "minecraft:equippable"));
         if let Some(eq) = &eq
             && eq["slot"].as_str() == Some(name)
+            && let Some(snd) = sound_word(&eq["equip_sound"])
         {
-            let snd = eq["equip_sound"].as_str().unwrap_or("minecraft:item.armor.equip_generic").to_owned();
             self.play_sound(&snd, 7, self.pos, 1.0, 1.0);
         }
         if (5..9).contains(&slot) {
@@ -986,7 +991,8 @@ impl Server {
 
     /// Shears on a mob (before its own interaction): the first worn piece
     /// whose equipment can be sheared (saddle, wolf armor, harness…) falls off, except for a curse
-    /// of binding outside creative. Wolf: only by its owner; the others: without a passenger.
+    /// of binding outside creative; a piece held, or in another slot than its own, stays. Wolf: only
+    /// by its owner; villagers and wandering traders: never; the others: without a passenger.
     /// Wear of the shears, `shear` event, item dropped at the passengers' mean point,
     /// `player_sheared_equipment` trigger, equipment shearing sound.
     pub(crate) fn shear_equipment(&mut self, m: &mut crate::mobs::mob::Mob, slot: usize) -> bool {
@@ -996,6 +1002,7 @@ impl Server {
         }
         let allowed = match m.kind {
             Kind::Wolf => m.owner == Some(self.uuid),
+            Kind::Villager | Kind::WanderingTrader => false,
             _ => m.mount.passengers.is_empty(),
         };
         if !allowed {
@@ -1005,22 +1012,25 @@ impl Server {
             let Some(worn) = m.equipment[i].clone() else { continue };
             let Some(eq) = self.comp_json(&worn, "minecraft:equippable") else { continue };
             let locked = self.game_mode != 1 && self.ench_has(&worn, "minecraft:prevent_armor_change");
-            if !eq["can_be_sheared"].as_bool().unwrap_or(false) || locked {
+            let in_its_slot = eq["slot"].as_str().and_then(crate::mobs::mob::slot_index) == Some(i);
+            if !eq["can_be_sheared"].as_bool().unwrap_or(false) || !in_its_slot || locked {
                 continue;
             }
             self.hurt_item(slot, 1);
             let off = crate::mobs::mounts::riding::passenger_average(m);
             self.mount_set_slot(m, i, None);
             self.sheared_by_player(m);
-            let r = &mut self.mobs.rng;
-            let vel = [r.next_double() * 0.2 - 0.1, 0.2, r.next_double() * 0.2 - 0.1];
-            self.spawn_item([m.pos()[0] + off[0], m.pos()[1] + off[1], m.pos()[2] + off[2]], vel, worn.clone(), 10);
-            self.trig_sheared_equipment(&worn, crate::progress::pred::Who::Mob(m));
-            let sound = match &eq["shearing_sound"] {
-                Value::String(t) => t.clone(),
-                o => o["sound_id"].as_str().unwrap_or("minecraft:item.shears.snip").to_owned(),
-            };
-            self.mob_sound(m, &sound, 1.0, 1.0);
+            // Worn to its end, it is lost.
+            if !self.life.items.broken(&worn) {
+                let r = &mut self.mobs.rng;
+                let vel = [r.next_double() * 0.2 - 0.1, 0.2, r.next_double() * 0.2 - 0.1];
+                self.spawn_item([m.pos()[0] + off[0], m.pos()[1] + off[1], m.pos()[2] + off[2]], vel, worn.clone(), 10);
+                self.trig_sheared_equipment(&worn, crate::progress::pred::Who::Mob(m));
+            }
+            // Without a sound of its own (optional since 26.4.1), it comes off in silence.
+            if let Some(sound) = sound_word(&eq["shearing_sound"]) {
+                self.mob_sound(m, &sound, 1.0, 1.0);
+            }
             return true;
         }
         false

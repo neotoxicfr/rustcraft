@@ -88,12 +88,12 @@ mod tests {
     /// same bytes each time. Skipped without the 26.3 installation or its Java.
     #[test]
     fn tables_of_the_installed_game() {
-        let Ok(install) = locate("26.3") else {
-            eprintln!("26.3 installation not found: test skipped");
+        let Ok(install) = locate(crate::game::VERSION) else {
+            eprintln!("game installation not found: test skipped");
             return;
         };
         let (Some(java), Some(client)) = (install.java.as_deref(), client_classpath(&install)) else {
-            eprintln!("files of the 26.3 installation missing: test skipped");
+            eprintln!("files of the game installation missing: test skipped");
             return;
         };
         let dir = Path::new("../../target").join(format!("rc-data-tables-{}", std::process::id()));
@@ -103,8 +103,8 @@ mod tests {
         assert!(tables.starts_with(&[10, 0, 0]) && tables.len() > 500_000, "{} bytes", tables.len());
         // Nothing but the answer stays.
         assert_eq!(std::fs::read_dir(&dir).expect("folder").count(), 0);
-        let server = cache_root().join("26.3");
-        match server_classpath(&server, "26.3") {
+        let server = cache_root().join(crate::game::VERSION);
+        match server_classpath(&server, crate::game::VERSION) {
             Ok(cp) => assert!(run(&cp) == tables, "other tables from the server jar"),
             Err(_) => eprintln!("no server jar in the cache: only the installed game checked"),
         }

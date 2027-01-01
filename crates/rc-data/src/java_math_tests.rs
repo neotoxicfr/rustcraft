@@ -26,10 +26,9 @@ fn table_hash(table: &SinTable) -> u64 {
     h
 }
 
-/// Hash of the table of the game's virtual machine: the double sine of `i / 10430.378350470453`
-/// rounded to a float, dumped by Java 25.0.1 (the launcher's runtime); the same with the virtual
-/// machine's own sine code turned off (`-XX:-UseLibmIntrinsic`).
-const GAME_TABLE_HASH: u64 = 0x115b_15b6_ad9d_2006;
+/// Hash of the table of the 26.4.1 game: the double sine of `i / 10430.378350470453` rounded to a
+/// float, the four quarter turns exact, dumped by Java 25.0.1 (the launcher's runtime).
+const GAME_TABLE_HASH: u64 = 0x388c_e805_0209_c0fd;
 
 /// First index where two tables differ, bit for bit.
 fn first_difference(a: &SinTable, b: impl Fn(usize) -> f32) -> Option<usize> {
@@ -52,6 +51,34 @@ fn old_entry_pi_times_two(i: usize) -> f32 {
     (i as f64 * PI * 2.0 / 65_536.0).sin() as f32
 }
 
+/// Bits of the sine and of the cosine the 26.4.1 game gives: the nearest entry for both signs, the
+/// quarter turns exact.
+#[test]
+fn sine_and_cosine_of_the_game() {
+    for (x, sine, cosine) in [
+        (0.0, 0x0000_0000, 0x3f80_0000),
+        (-0.0, 0x0000_0000, 0x3f80_0000),
+        (1.0, 0x3f57_695c, 0x3f0a_5341),
+        (-1.0, 0xbf57_695c, 0x3f0a_5341),
+        (2.5, 0x3f19_3533, 0xbf4d_17f4),
+        (-2.5, 0xbf19_3533, 0xbf4d_17f4),
+        (PI, 0x0000_0000, 0xbf80_0000),
+        (-PI, 0x8000_0000, 0xbf80_0000),
+        (PI / 2.0, 0x3f80_0000, 0x0000_0000),
+        (-PI / 2.0, 0xbf80_0000, 0x0000_0000),
+        (0.000_05, 0x38c9_0fdb, 0x3f80_0000),
+        (-0.000_05, 0xb8c9_0fdb, 0x3f80_0000),
+        (1234.567, 0x3da1_6d94, 0xbf7f_3419),
+        (-1234.567, 0xbda1_6d94, 0xbf7f_3419),
+        (1e14, 0xbe60_5c13, 0xbf79_c79d),
+        (f64::NAN, 0x8000_0000, 0x0000_0000),
+        (f64::INFINITY, 0xb8c9_0fdb, 0xb8c9_0fdb),
+        (f64::NEG_INFINITY, 0x38c9_0fdb, 0xb8c9_0fdb),
+    ] {
+        assert_eq!((sin(x).to_bits(), cos(x).to_bits()), (sine, cosine), "{x}");
+    }
+}
+
 #[test]
 fn frozen_table_is_the_game_table() {
     assert_eq!(table_hash(&FROZEN_SIN_TABLE), GAME_TABLE_HASH);
@@ -64,8 +91,9 @@ fn frozen_table_is_the_game_table() {
 /// Entry `i` of a sine table.
 type EntryFormula = fn(usize) -> f32;
 
-/// The C library tables, as every old copy computed them. Bit for bit on Windows; the C library
-/// of other systems is only reported (known gap between the libraries' sines).
+/// The C library tables, as every old copy computed them, but for the quarter turns the game has
+/// since made exact. Bit for bit on Windows; the C library of other systems is only reported (known
+/// gap between the libraries' sines).
 #[test]
 fn frozen_table_equals_every_old_formula() {
     let formulas: [(&str, EntryFormula); 4] = [
@@ -75,6 +103,7 @@ fn frozen_table_equals_every_old_formula() {
         ("i * pi * 2 / 65536", old_entry_pi_times_two),
     ];
     for (name, formula) in formulas {
+        let formula = |i: usize| if i.is_multiple_of(0x4000) { FROZEN_SIN_TABLE[i] } else { formula(i) };
         let differences = (0..SIN_TABLE_LEN).filter(|&i| FROZEN_SIN_TABLE[i].to_bits() != formula(i).to_bits()).count();
         if cfg!(windows) {
             assert_eq!(first_difference(&FROZEN_SIN_TABLE, formula), None, "{name}");
@@ -121,11 +150,16 @@ fn source_entry(source: SinSource, i: usize) -> f32 {
 
 /// Index and value as the game reads them: the long conversion saturates (NaN gives 0).
 fn game_sin(x: f64, source: SinSource) -> f32 {
-    source_entry(source, ((x * 10_430.378_350_470_453) as i64 & 65_535) as usize)
+    if x >= 0.0 {
+        source_entry(source, ((x * 10_430.378_350_470_453 + 0.5) as i64 & 65_535) as usize)
+    } else {
+        -source_entry(source, ((-x * 10_430.378_350_470_453 + 0.5) as i64 & 65_535) as usize)
+    }
 }
 
 fn game_cos(x: f64, source: SinSource) -> f32 {
-    source_entry(source, ((x * 10_430.378_350_470_453 + 16_384.0) as i64 & 65_535) as usize)
+    let x = if x >= 0.0 { x } else { -x };
+    source_entry(source, ((x * 10_430.378_350_470_453 + 16_384.0 + 0.5) as i64 & 65_535) as usize)
 }
 
 #[test]
@@ -141,15 +175,15 @@ fn every_source_reads_the_same_entries() {
     }
     assert_eq!(sin(f64::NAN), 0.0);
     assert_eq!(sin(f64::INFINITY), source_entry(selected, 65_535));
-    assert_eq!(sin(f64::NEG_INFINITY), 0.0);
+    assert_eq!(sin(f64::NEG_INFINITY), -source_entry(selected, 65_535));
 }
 
 /// The fluid mesh multiplied in single precision before the shared table; the game widens its
 /// float angle and multiplies in double. Some angles of the fluid flows land on another entry.
 #[test]
 fn float_angles_are_widened_before_the_product() {
-    let single = |a: f32| ((a * 10_430.378) as i64 & 0xffff) as usize;
-    let double = |a: f32| table_index(f64::from(a) * SIN_TABLE_SCALE);
+    let single = |a: f32| ((a.abs() * 10_430.378 + 0.5) as i64 & 0xffff) as usize;
+    let double = |a: f32| table_index(f64::from(a.abs()) * SIN_TABLE_SCALE);
     let moved = (0..=u32::MAX / 97)
         .into_par_iter()
         .map(|k| f32::from_bits(k * 97))
@@ -157,7 +191,7 @@ fn float_angles_are_widened_before_the_product() {
         .count();
     eprintln!("float angles in [-7, 7] (1 in 97 sampled) on another entry with a single product: {moved}");
     assert!(moved > 0, "the two products never differ: this test proves nothing");
-    let a = -1.570_796_4f32;
+    let a = 1.570_796_4f32;
     assert_eq!(sin(f64::from(a)).to_bits(), FROZEN_SIN_TABLE[double(a)].to_bits());
 }
 

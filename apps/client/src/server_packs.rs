@@ -224,11 +224,11 @@ fn headers(name: &str, uuid: u128) -> Vec<(&'static str, String)> {
     vec![
         ("X-Minecraft-Username", name.to_owned()),
         ("X-Minecraft-UUID", format!("{uuid:032x}")),
-        ("X-Minecraft-Version", "26.3".into()),
-        ("X-Minecraft-Version-ID", "26.3".into()),
-        // Format written "major.minor", like the game ("97.1").
+        ("X-Minecraft-Version", rc_data::game::VERSION.into()),
+        ("X-Minecraft-Version-ID", rc_data::game::VERSION.into()),
+        // Format written "major.minor", like the game.
         ("X-Minecraft-Pack-Format", format!("{}.{}", rc_assets::packs::RESOURCE_FORMAT.0, rc_assets::packs::RESOURCE_FORMAT.1)),
-        ("User-Agent", "Minecraft Java/26.3".into()),
+        ("User-Agent", format!("Minecraft Java/{}", rc_data::game::VERSION)),
     ]
 }
 
@@ -1283,7 +1283,7 @@ mod tests {
     fn pack_format_header_has_minor() {
         let h = headers("Steve", 1);
         let f = h.iter().find(|(k, _)| *k == "X-Minecraft-Pack-Format").map(|(_, v)| v.as_str());
-        assert_eq!(f, Some("97.1"));
+        assert_eq!(f, Some(&*format!("{}.{}", rc_data::game::RESOURCE_PACK.0, rc_data::game::RESOURCE_PACK.1)));
     }
 
     /// Readable bytes like the game, rounded half up (1.25 KB → "1.3 KB").

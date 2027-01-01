@@ -82,7 +82,7 @@ fn open(tag: &str, pack: &[(&str, &str)]) -> Option<Server> {
     if !pack.is_empty() {
         std::fs::write(
             dir.join("datapacks").join("t").join("pack.mcmeta"),
-            r#"{"pack":{"pack_format":121,"description":"t"}}"#,
+            r#"{"pack":{"pack_format":129,"description":"t"}}"#,
         )
         .unwrap();
     }

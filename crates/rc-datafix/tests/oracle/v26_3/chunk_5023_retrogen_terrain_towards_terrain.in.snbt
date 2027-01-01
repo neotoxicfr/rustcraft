@@ -1,0 +1,1 @@
+{DataVersion: 5023, __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"}, Status: "minecraft:terrain", below_zero_retrogen: {target_status: "minecraft:terrain", missing_bedrock: [L; 1, 0]}, sections: [{Y: 0b, biomes: {palette: ["minecraft:plains"]}}]}

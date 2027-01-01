@@ -265,6 +265,11 @@ impl Sequences {
         }
     }
 
+    /// Names of the sequences drawn so far.
+    pub(crate) fn names(&self) -> impl Iterator<Item = &String> {
+        self.seqs.keys()
+    }
+
     /// Generator of a sequence (created on first use).
     pub fn get(&mut self, key: &str) -> &mut Rng {
         if !sequence_looked_up_before_insert() {

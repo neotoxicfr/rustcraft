@@ -20,7 +20,7 @@ fn model_dir() -> Option<std::path::PathBuf> {
 /// (explicit failure with `RUSTCRAFT_OPT_REQUIRE=1`).
 fn open(tag: &str, c: P) -> Option<Server> {
     let model = rc_testdata::need(model_dir(), "bench model world")?;
-    let data = std::sync::Arc::new(rc_testdata::need(rc_testdata::version_data(), "26.3 data cache")?);
+    let data = std::sync::Arc::new(rc_testdata::need(rc_testdata::version_data(), "game data cache")?);
     let dir = crate::tests::plain_copy(&model, tag);
     let mut s = crate::portal_tests::open_world(&dir, data);
     let (cx, cz) = (c[0] >> 4, c[2] >> 4);

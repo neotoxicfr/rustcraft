@@ -56,7 +56,7 @@ impl Known {
 static KNOWN: RwLock<Known> = RwLock::new(Known { order: Vec::new(), curses: Vec::new(), received: false });
 
 /// Tags of the `minecraft:enchantment` registry (`tooltip_order`, `curse`).
-pub fn set_tags(tags: &rc_proto_v777::play::Tags) {
+pub fn set_tags(tags: &rc_packets::play::Tags) {
     let Some((_, list)) = tags.iter().find(|(r, _)| r == "minecraft:enchantment") else { return };
     let find = |name: &str| {
         list.iter().find(|(n, _)| n.strip_prefix("minecraft:").unwrap_or(n) == name).map(|(_, v)| v.clone())
@@ -93,10 +93,18 @@ fn arg(c: Component) -> Arg {
     Arg::Component(c)
 }
 
+/// `tooltip_display.split_lines` (true without the component): the item components of the screens
+/// fold the lines longer than 170 px.
+pub(crate) fn splits_lines(view: &StackRef<'_>) -> bool {
+    view.patch_of(DataComponent::TooltipDisplay).and_then(|b| b.first()).is_none_or(|&b| b != 0)
+}
+
 /// Components hidden by `tooltip_display`: (whole tooltip hidden, types hidden).
 fn display(view: &StackRef<'_>) -> (bool, Vec<u16>) {
     let Some(b) = view.patch_of(DataComponent::TooltipDisplay) else { return (false, Vec::new()) };
     let mut r = Reader::new(b);
+    // Whether long lines are split, first (`splits_lines`).
+    let _ = r.u8();
     let hide = r.u8().is_ok_and(|v| v != 0);
     let n = read_varint(&mut r).unwrap_or(0).max(0);
     (hide, (0..n).filter_map(|_| read_varint(&mut r).ok().map(|v| v as u16)).collect())
@@ -553,6 +561,14 @@ fn default_component(view: &StackRef<'_>, component: DataComponent) -> bool {
     !view.stack.removed.contains(&id) && view.info.is_none_or(|i| i.components.contains(&id))
 }
 
+/// A jukebox takes this stack as a disc.
+pub(crate) fn plays_in_a_jukebox(stack: &rc_packets::item::ItemStack, it: &crate::hud::HotbarItems<'_>) -> bool {
+    let info = usize::try_from(stack.item).ok().and_then(|i| it.infos.get(i));
+    let view = StackRef { stack, info, ids: it.ids, data: it.data, hold: crate::stack::Hold::NONE };
+    let playable = DataComponent::JukeboxPlayable;
+    view.patch_of(playable).is_some() || default_component(&view, playable)
+}
+
 /// Lines of the tooltip after the name (excluded), in the game's order.
 pub(crate) fn details(
     view: &StackRef<'_>,
@@ -795,7 +811,7 @@ mod tests {
     /// Eggs in peaceful and operator warning, from the game's data.
     #[test]
     fn peaceful_and_operator_lines() {
-        use rc_proto_v777::item::ItemStack;
+        use rc_packets::item::ItemStack;
         let data = rc_testdata::version_data().expect("version data missing (extraction)");
         let ids = crate::stack::ComponentIds::new(&data);
         let reg = |r: &str, n: &str| -> usize {
@@ -866,7 +882,7 @@ mod tests {
     /// A music disc shows its song; not when the stack removes `jukebox_playable`.
     #[test]
     fn disc_description_follows_the_jukebox_component() {
-        use rc_proto_v777::item::ItemStack;
+        use rc_packets::item::ItemStack;
         let data = rc_testdata::version_data().expect("version data missing (extraction)");
         let ids = crate::stack::ComponentIds::new(&data);
         let item = data

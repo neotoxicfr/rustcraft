@@ -4,12 +4,12 @@
             generator: {
                 biome_source: {
                     biomes: [
-                        "Hell",
+                        "minecraft:Hell",
                         "minecraft:nether_wastes",
                         "othermod:hell",
                         "minecraft:nether_wastes",
                         "minecraft:",
-                        "hell[a=b]",
+                        "minecraft:hell[a=b]",
                         "minecraft:nether_wastes"
                     ],
                     type: "minecraft:checkerboard"

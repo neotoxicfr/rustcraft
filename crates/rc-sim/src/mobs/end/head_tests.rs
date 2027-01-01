@@ -55,8 +55,8 @@ fn dragon_head_turns_only_while_moving() {
 
 /// New flat world, chunks around the origin generated, player at (0.5, −60, 0.5).
 fn open(tag: &str) -> (Probe, PathBuf) {
-    let data = Arc::new(rc_testdata::version_data().expect("26.3 version data missing"));
-    assert!(crate::registries::client_jar(&data).is_some(), "26.3 client jar missing");
+    let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
+    assert!(crate::registries::client_jar(&data).is_some(), "client jar missing");
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-dragonhead-{tag}-{}", std::process::id())));
     let mut w = NewWorld::new(tag);
     w.seed = 1;

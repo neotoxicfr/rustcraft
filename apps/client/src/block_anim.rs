@@ -193,6 +193,11 @@ enum A {
     LightningRod,
     FireflyBush,
     PointedDripstone,
+    /// Icicle: snow dust under a hanging tip.
+    Icicle,
+    /// Ice of a frozen lake: ambient sound.
+    Ice,
+    IceCrystal,
     RedstoneWire,
     Repeater,
     RedstoneOre,
@@ -272,6 +277,9 @@ fn classify(name: &str) -> A {
         "wither_rose" => A::WitherRose,
         "firefly_bush" => A::FireflyBush,
         "pointed_dripstone" => A::PointedDripstone,
+        "icicle" => A::Icicle,
+        "ice" | "frosted_ice" | "brittle_ice" => A::Ice,
+        "ice_crystal" => A::IceCrystal,
         "redstone_wire" => A::RedstoneWire,
         "repeater" => A::Repeater,
         "redstone_ore" | "deepslate_redstone_ore" => A::RedstoneOre,
@@ -309,9 +317,11 @@ const T_IMPERMEABLE: u16 = 1 << 9;
 const T_NO_LEAVES_HEIGHT: u16 = 1 << 10;
 /// Not a tag: non-zero ignite chances (fire table).
 const T_FLAMMABLE: u16 = 1 << 11;
+const T_AMBIENT_ICE: u16 = 1 << 12;
+const T_AMBIENT_CRYSTAL: u16 = 1 << 13;
 
 /// Tags read, in bit order.
-const TAGS: [(&str, u16); 11] = [
+const TAGS: [(&str, u16); 13] = [
     ("minecraft:fire", T_FIRE),
     ("minecraft:terracotta", T_TERRACOTTA),
     ("minecraft:pale_oak_logs", T_PALE_OAK_LOGS),
@@ -323,6 +333,8 @@ const TAGS: [(&str, u16); 11] = [
     ("minecraft:required_for_poplar_leaf_ambience", T_POPLAR_LOGS),
     ("minecraft:impermeable", T_IMPERMEABLE),
     ("minecraft:blocks_motion_in_heightmap_no_leaves", T_NO_LEAVES_HEIGHT),
+    ("minecraft:triggers_ambient_ice_block_sounds", T_AMBIENT_ICE),
+    ("minecraft:triggers_ambient_ice_crystal_sounds", T_AMBIENT_CRYSTAL),
 ];
 
 /// Contents of the base game's tags, until the server's arrive.
@@ -346,6 +358,12 @@ fn default_tags(name: &str) -> u16 {
     }
     if matches!(n, "soul_sand" | "soul_soil") {
         t |= T_DRIED_GHAST;
+    }
+    if n == "ice" {
+        t |= T_AMBIENT_ICE;
+    }
+    if n == "packed_ice" {
+        t |= T_AMBIENT_CRYSTAL;
     }
     let logs = ["acacia", "birch", "oak", "jungle", "spruce", "dark_oak", "pale_oak", "mangrove", "cherry", "poplar"];
     if n.strip_suffix("_log").is_some_and(|w| logs.contains(&w)) {
@@ -523,13 +541,16 @@ pub struct BlockAnim {
     anim_rng: Rand,
     /// Sounds requested since the last `take_sounds`.
     sounds: Vec<Sound>,
-    /// Particular blocks (indices): air, pale moss, mud, red sand, pale oak leaves.
+    /// Particular blocks (indices): air, water, pale moss, mud, red sand, pale oak leaves.
     air_block: u16,
+    water_block: u16,
     pale_moss: u16,
     mud: u16,
     red_sand: u16,
     pale_oak_leaves: u16,
     nether_portal: u16,
+    /// Default state of snow (dust of the icicles).
+    snow: u32,
     /// Items that show the markers in creative (barrier, light) and their block.
     pub marker_items: Vec<(i32, u16)>,
 }
@@ -555,11 +576,13 @@ impl BlockAnim {
             anim_rng: Rand::new(seed ^ 0x000a_11ce_5eed),
             sounds: Vec::new(),
             air_block: index("minecraft:air"),
+            water_block: index("minecraft:water"),
             pale_moss: index("minecraft:pale_moss_block"),
             mud: index("minecraft:mud"),
             red_sand: index("minecraft:red_sand"),
             pale_oak_leaves: index("minecraft:pale_oak_leaves"),
             nether_portal: index("minecraft:nether_portal"),
+            snow: data.default_state_of("minecraft:snow").unwrap_or(0),
             marker_items: ["minecraft:barrier", "minecraft:light"]
                 .iter()
                 .filter_map(|n| {
@@ -1130,13 +1153,15 @@ impl BlockAnim {
                 let r = &mut self.anim_rng;
                 let (name, v, pitch);
                 if c.is(s, "drag", "true") {
-                    ps.spawn_visible(K::CurrentDown, &o, [b[0] + 0.5, b[1] + 0.8, b[2]], none);
+                    let swirl = Options { scale: 0.5, ..o };
+                    ps.spawn_visible(K::CurrentDown, &swirl, [b[0] + 0.5, b[1] + 0.8, b[2]], none);
                     if r.int(200) != 0 {
                         return;
                     }
                     name = "minecraft:block.bubble_column.whirlpool_ambient";
                 } else {
-                    let up = [0.0, 0.04, 0.0];
+                    // One bubble in two pops on leaving the water.
+                    let (o, up) = (Options { scale: 0.5, ..o }, [0.0, 0.04, 0.0]);
                     ps.spawn_visible(K::BubbleColumnUp, &o, [b[0] + 0.5, b[1], b[2] + 0.5], up);
                     let at = [b[0] + f64::from(r.f()), b[1] + f64::from(r.f()), b[2] + f64::from(r.f())];
                     ps.spawn_visible(K::BubbleColumnUp, &o, at, up);
@@ -1213,6 +1238,26 @@ impl BlockAnim {
                     let off = crate::crack::model_offset(c.data, s, p);
                     let at = [b[0] + 0.5 + f64::from(off.x), b[1] + 0.25, b[2] + 0.5 + f64::from(off.z)];
                     ps.spawn(kind, &o, at, none);
+                }
+            }
+            A::Icicle => {
+                let hanging = c.is(s, "vertical_direction", "down")
+                    && c.is(s, "thickness", "tip")
+                    && !c.is(s, "waterlogged", "true");
+                if hanging && self.anim_rng.f() <= 0.02 {
+                    let off = crate::crack::model_offset(c.data, s, p);
+                    let at = [b[0] + 0.5 + f64::from(off.x), b[1] + 0.25, b[2] + 0.5 + f64::from(off.z)];
+                    ps.spawn(K::FallingDust, &Options { state: self.snow, ..o }, at, none);
+                }
+            }
+            A::Ice => {
+                if self.anim_rng.int(10_000) == 0 && self.in_frozen_lake(c, p) {
+                    self.sound("minecraft:block.ice.ambient", b, Category::Ambient, 1.0, 1.0);
+                }
+            }
+            A::IceCrystal => {
+                if self.anim_rng.int(250) == 0 && self.tag(c, c.state(add(p, DOWN)), T_AMBIENT_CRYSTAL) {
+                    self.sound("minecraft:block.ice_crystal.ambient", b, Category::Ambient, 1.0, 1.0);
                 }
             }
             A::RedstoneWire => {
@@ -1477,7 +1522,20 @@ impl BlockAnim {
         stalactite_fluid(c.data, &|q| c.state(q), c.w.phys, c.w.min_y + c.w.height, self.mud, p, s, evaporates)
     }
 
-    /// Sand sounds (desert): air block above, 1/2100, sand in the four columns 8 blocks away.
+    /// Ice between water and air, with ice on the 8 blocks of each side.
+    fn in_frozen_lake(&self, c: &Ctx<'_>, p: [i32; 3]) -> bool {
+        c.block(c.state(add(p, DOWN))) == self.water_block
+            && c.air(c.state(add(p, UP)))
+            && HORIZONTAL.iter().all(|&h| {
+                (1..=8).all(|i| {
+                    let q = [p[0] + DIRS[h][0] * i, p[1], p[2] + DIRS[h][2] * i];
+                    self.tag(c, c.state(q), T_AMBIENT_ICE)
+                })
+            })
+    }
+
+    /// Sand sounds (desert): air block above, 1/2100, sand in three of the four columns 8 blocks
+    /// away.
     fn sand_sound(&mut self, c: &Ctx<'_>, p: [i32; 3]) {
         if c.block(c.state(add(p, UP))) != self.air_block {
             return;
@@ -1489,23 +1547,8 @@ impl BlockAnim {
     }
 
     fn sand_columns(&self, c: &Ctx<'_>, p: [i32; 3]) -> bool {
-        let mut found = 0;
-        for (checked, &h) in HORIZONTAL.iter().enumerate() {
-            let q = [p[0] + DIRS[h][0] * 8, p[1], p[2] + DIRS[h][2] * 8];
-            if self.column_has_sand(c, q) {
-                found += 1;
-                // Like the game: its threshold of three is compared with the count of the
-                // columns found before this one, so only the fourth passes it.
-                if found > 3 {
-                    return true;
-                }
-            }
-            let remaining = 4 - (checked as i32 + 1);
-            if remaining + found < 3 {
-                return false;
-            }
-        }
-        false
+        let column = |h: usize| [p[0] + DIRS[h][0] * 8, p[1], p[2] + DIRS[h][2] * 8];
+        HORIZONTAL.iter().filter(|&&h| self.column_has_sand(c, column(h))).nth(2).is_some()
     }
 
     fn column_has_sand(&self, c: &Ctx<'_>, q: [i32; 3]) -> bool {
@@ -1682,8 +1725,8 @@ pub(crate) mod tests {
     /// that sounds does not allocate it again (it was handed over whole before).
     #[test]
     fn taken_sounds_keep_the_buffer_room() {
-        let Ok(d) = rc_data::load_or_prepare("26.3", |_| {}) else {
-            eprintln!("26.3 data missing: test skipped");
+        let Ok(d) = rc_data::load_or_prepare(rc_data::game::VERSION, |_| {}) else {
+            eprintln!("game data missing: test skipped");
             return;
         };
         let mut a = BlockAnim::new(&d);
@@ -1723,11 +1766,11 @@ pub(crate) mod tests {
 
     #[test]
     fn stalactite_reads_fluid_above_root() {
-        let Ok(d) = rc_data::load_or_prepare("26.3", |_| {}) else {
-            eprintln!("26.3 data missing: test skipped");
+        let Ok(d) = rc_data::load_or_prepare(rc_data::game::VERSION, |_| {}) else {
+            eprintln!("game data missing: test skipped");
             return;
         };
-        eprintln!("26.3 data: {} blocks", d.blocks.len());
+        eprintln!("game data: {} blocks", d.blocks.len());
         let phys = rc_physics::Tables::new(&d);
         let tip = state_of(&d, "minecraft:pointed_dripstone", &[("vertical_direction", "down"), ("thickness", "tip")]);
         let base =
@@ -1765,6 +1808,113 @@ pub(crate) mod tests {
         // Tip pointing up: nothing.
         let up = state_of(&d, "minecraft:pointed_dripstone", &[("vertical_direction", "up"), ("thickness", "tip")]);
         assert_eq!(fluid(water, up, false, &|_| false), None);
+    }
+
+    /// What the animation asks for from `n` draws of the block at `at`, among the blocks given (`y` 0
+    /// to 15, chunks (0, 0) to (1, 1)): names of the sounds, and number of particles.
+    fn drawn(d: &VersionData, blocks: &[([usize; 3], u32)], at: [i32; 3], n: u32) -> (Vec<&'static str>, usize) {
+        let mut grid = rc_world::ChunkGrid::new(2);
+        for (x, z) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let here = blocks.iter().filter(|(q, _)| (q[0] / 16, q[2] / 16) == (x, z));
+            let here: Vec<_> = here.map(|&(q, s)| ([q[0] % 16, q[1], q[2] % 16], s)).collect();
+            let column = crate::particles::tests::column(0, &here, 15);
+            grid.insert(rc_world::Column { x: x as i32, z: z as i32, ..column });
+        }
+        let phys = rc_physics::Tables::new(d);
+        let w = TickWorld { grid: &grid, min_y: 0, height: 16, phys: &phys, player: None, scope: None };
+        let c = Ctx {
+            w: &w,
+            data: d,
+            player: at,
+            player_pos: f3(at),
+            marker: None,
+            raining_at: &|_| false,
+            thundering: false,
+            game_time: 0,
+            night: false,
+            brightness: &|_| 15,
+            biome: &|_| 0,
+            foliage: &|_| 0,
+            evaporates: false,
+            evaporates_at: &|_| false,
+        };
+        let mut a = BlockAnim::new(d);
+        a.anim_rng = Rand::new(11);
+        let mut ps = crate::particles::tests::engine(d);
+        let s = c.state(at);
+        let kind = a.anim[usize::from(c.block(s))];
+        for _ in 0..n {
+            a.animate(&c, &mut ps, at, s, kind);
+        }
+        // Admitted at the end of the tick.
+        ps.tick(&w, f3(at));
+        (a.sounds.iter().map(|s| s.name).collect(), ps.len())
+    }
+
+    /// A frozen lake is heard from an ice block over water, under air, with ice on 8 blocks of each
+    /// side: one draw in 10 000. A single other block on one of the sides silences it.
+    #[test]
+    fn a_frozen_lake_is_heard() {
+        let Some(d) = rc_testdata::version_data() else { return };
+        let [ice, packed, water] = ["ice", "packed_ice", "water"]
+            .map(|n| d.default_state_of(&format!("minecraft:{n}")).expect("known block"));
+        let lake = || {
+            let sides = (4..=20).filter(|&i| i != 12).flat_map(|i| [([i, 2, 12], ice), ([12, 2, i], ice)]);
+            sides.chain([([12, 1, 12], water), ([12, 2, 12], ice)]).collect::<Vec<_>>()
+        };
+        let heard = |blocks: &[([usize; 3], u32)]| drawn(&d, blocks, [12, 2, 12], 100_000).0;
+        let sounds = heard(&lake());
+        assert!((3..25).contains(&sounds.len()), "{}", sounds.len());
+        assert!(sounds.iter().all(|&s| s == "minecraft:block.ice.ambient"));
+        for (at, other, why) in [
+            ([20, 2, 12], packed, "the last block to the east"),
+            ([12, 1, 12], ice, "no water below"),
+            ([12, 3, 12], ice, "no air above"),
+        ] {
+            let mut lake = lake();
+            lake.retain(|b| b.0 != at);
+            lake.push((at, other));
+            assert!(heard(&lake).is_empty(), "{why}");
+        }
+    }
+
+    /// Sand is heard with sand 8 blocks away on three of its four sides, not on two. Before 26.4.1 it
+    /// took the four.
+    #[test]
+    fn sand_is_heard_with_three_sides_of_sand() {
+        let Some(d) = rc_testdata::version_data() else { return };
+        let sand = d.default_state_of("minecraft:sand").expect("sand");
+        let sides = [[20, 2, 12], [4, 2, 12], [12, 2, 20], [12, 2, 4]].map(|at| (at, sand));
+        for (n, heard) in [(4, true), (3, true), (2, false)] {
+            let mut blocks = vec![([12, 1, 12], sand), ([12, 2, 12], sand)];
+            blocks.extend(&sides[..n]);
+            let sounds = drawn(&d, &blocks, [12, 2, 12], 40_000).0;
+            assert_eq!(!sounds.is_empty(), heard, "{n} sides");
+        }
+    }
+
+    /// The ice crystal is heard on packed ice only, one draw in 250; a hanging icicle sheds snow dust
+    /// one draw in 50, a standing or waterlogged one none.
+    #[test]
+    fn ice_crystals_and_icicles_animate() {
+        let Some(d) = rc_testdata::version_data() else { return };
+        let crystal = d.default_state_of("minecraft:ice_crystal").expect("ice crystal");
+        for (below, heard) in [("minecraft:packed_ice", true), ("minecraft:ice", false)] {
+            let floor = d.default_state_of(below).expect("ice");
+            let sounds = drawn(&d, &[([8, 1, 8], floor), ([8, 2, 8], crystal)], [8, 2, 8], 10_000).0;
+            assert!(sounds.iter().all(|&s| s == "minecraft:block.ice_crystal.ambient"));
+            assert_eq!((20..70).contains(&sounds.len()), heard, "{below}: {}", sounds.len());
+            assert_eq!(sounds.is_empty(), !heard, "{below}");
+        }
+        for (direction, thickness, wet, dust) in
+            [("down", "tip", "false", true), ("down", "frustum", "false", false), ("up", "tip", "false", false), ("down", "tip", "true", false)]
+        {
+            let props = [("vertical_direction", direction), ("thickness", thickness), ("waterlogged", wet)];
+            let icicle = state_of(&d, "minecraft:icicle", &props);
+            let particles = drawn(&d, &[([8, 2, 8], icicle)], [8, 2, 8], 5_000).1;
+            assert_eq!((60..150).contains(&particles), dust, "{props:?}: {particles}");
+            assert_eq!(particles == 0, !dust, "{props:?}");
+        }
     }
 
     #[test]

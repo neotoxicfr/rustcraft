@@ -22,7 +22,11 @@
                     {count: 1, id: "minecraft:swamp_hut_map"},
                     {count: 1, id: "minecraft:swamp_hut_map"}
                 ],
-                "minecraft:equippable": {allowed_entities: "minecraft:pig"},
+                "minecraft:equippable": {
+                    shearing_sound: "minecraft:item.shears.snip",
+                    allowed_entities: "minecraft:pig",
+                    equip_sound: "minecraft:item.armor.equip_generic"
+                },
                 "minecraft:lore": [
                     {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"},
                     "plain",
@@ -34,7 +38,6 @@
                     }
                 ],
                 "minecraft:attribute_modifiers": [{type: "minecraft:name_tag_distance"}],
-                "minecraft:can_place_on": [{blocks: "minecraft:stone"}, {blocks: ["minecraft:dirt"]}],
                 "minecraft:container": [
                     {
                         item: {
@@ -46,6 +49,7 @@
                         slot: 0
                     }
                 ],
+                "minecraft:can_place_on": [{blocks: "minecraft:stone"}, {blocks: ["minecraft:dirt"]}],
                 "minecraft:can_break": {blocks: ["minecraft:stone", "#minecraft:logs"]},
                 "minecraft:sulfur_cube_content": {count: 1, id: "minecraft:swamp_hut_map"},
                 "minecraft:charged_projectiles": [{count: 1, id: "minecraft:swamp_hut_map"}],
@@ -92,7 +96,13 @@
         {
             count: 1,
             Slot: 1b,
-            components: {"minecraft:equippable": {allowed_entities: ["minecraft:pig", "#a:b"]}},
+            components: {
+                "minecraft:equippable": {
+                    shearing_sound: "minecraft:item.shears.snip",
+                    allowed_entities: ["minecraft:pig", "#a:b"],
+                    equip_sound: "minecraft:item.armor.equip_generic"
+                }
+            },
             id: "minecraft:stick"
         }
     ],

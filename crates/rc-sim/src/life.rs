@@ -10,7 +10,7 @@ use rc_client::Event;
 use rc_proto::nbt::Nbt;
 use rc_proto::varint::read_varint;
 use rc_proto::{Decode, Reader};
-use rc_proto_v777::container::FingerprintedStack;
+use rc_packets::container::FingerprintedStack;
 
 use crate::datapack::DataPack;
 use crate::items::Items;
@@ -396,24 +396,25 @@ impl Server {
             }
             true
         } else if id == ids.player_action {
-            // 26.3 numbering: 0 start, 1 face change, 2 abort, 3 end of mining (milestone 1),
-            // 4 drop all, 5 drop one, 6 release use, 7 swap hands, 8 stab.
+            // 0 start, 1 face change, 2 abort, 3 end of mining (milestone 1), 4 drop all,
+            // 5 drop one, 6 release use, 7 give up the use, 8 swap hands, 9 stab.
             let Ok(action) = read_varint(r) else { return false };
-            if !(4..=8).contains(&action) {
+            if !(4..=9).contains(&action) {
                 return false;
             }
             // Dead, or its client still loading: no hand moves.
             if !self.player_ready() {
                 return true;
             }
-            if action == 8 {
+            if action == 9 {
                 self.player_stab();
                 return true;
             }
             if action == 6 {
                 self.proj_release(); // S8: bow, trident
             }
-            self.on_hand_action(action - 1);
+            // Given up, a use only stops.
+            self.on_hand_action(action);
             true
         } else if id == ids.use_item {
             let (Ok(hand), Ok(seq)) = (read_varint(r), read_varint(r)) else { return false };
@@ -528,7 +529,7 @@ impl Server {
         for _ in 0..n_rem {
             removed.push(read_varint(r).ok()? as u16);
         }
-        let s = rc_proto_v777::item::ItemStack { item, count, added, removed };
+        let s = rc_packets::item::ItemStack { item, count, added, removed };
         self.life.codec.from_net(&self.life.items, &s)
     }
 
@@ -661,19 +662,19 @@ impl Server {
         for (window, list) in outs {
             for o in list {
                 let ev = match o {
-                    Out::Slot { state, slot, stack } => rc_proto_v777::item::Inventory::Slot {
+                    Out::Slot { state, slot, stack } => rc_packets::item::Inventory::Slot {
                         container: window,
                         state,
                         slot,
                         stack: self.net(stack.as_ref()),
                     },
-                    Out::Content { state, slots, carried } => rc_proto_v777::item::Inventory::Content {
+                    Out::Content { state, slots, carried } => rc_packets::item::Inventory::Content {
                         container: window,
                         state,
                         slots: slots.iter().map(|s| self.net(s.as_ref())).collect(),
                         carried: self.net(carried.as_ref()),
                     },
-                    Out::Cursor(s) => rc_proto_v777::item::Inventory::Cursor(self.net(s.as_ref())),
+                    Out::Cursor(s) => rc_packets::item::Inventory::Cursor(self.net(s.as_ref())),
                     Out::Data { prop, value } => {
                         let _ = self.send(Event::ContainerData { window, prop, value });
                         continue;
@@ -708,15 +709,15 @@ impl Server {
         for o in packets.drain(..) {
             let ev = match o {
                 Out::Slot { state, slot, stack } => {
-                    rc_proto_v777::item::Inventory::Slot { container: window, state, slot, stack: self.net(stack.as_ref()) }
+                    rc_packets::item::Inventory::Slot { container: window, state, slot, stack: self.net(stack.as_ref()) }
                 }
-                Out::Content { state, slots, carried } => rc_proto_v777::item::Inventory::Content {
+                Out::Content { state, slots, carried } => rc_packets::item::Inventory::Content {
                     container: window,
                     state,
                     slots: slots.iter().map(|s| self.net(s.as_ref())).collect(),
                     carried: self.net(carried.as_ref()),
                 },
-                Out::Cursor(s) => rc_proto_v777::item::Inventory::Cursor(self.net(s.as_ref())),
+                Out::Cursor(s) => rc_packets::item::Inventory::Cursor(self.net(s.as_ref())),
                 Out::Data { prop, value } => {
                     let _ = self.send(Event::ContainerData { window, prop, value });
                     continue;
@@ -726,7 +727,7 @@ impl Server {
         }
     }
 
-    pub(crate) fn net(&self, s: Option<&Stack>) -> Option<rc_proto_v777::item::ItemStack> {
+    pub(crate) fn net(&self, s: Option<&Stack>) -> Option<rc_packets::item::ItemStack> {
         s.and_then(|s| self.life.codec.to_net(&self.life.items, s))
     }
 
@@ -899,7 +900,7 @@ mod tests {
     fn a_recipe_named_twice_is_learned_once() {
         let Some(data) = rc_testdata::version_data().map(Arc::new) else { return };
         if crate::registries::client_jar(&data).is_none() {
-            eprintln!("missing data: 26.3 client jar, test skipped");
+            eprintln!("missing data: client jar, test skipped");
             return;
         }
         let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-life-recipe-twice-{}", std::process::id())));

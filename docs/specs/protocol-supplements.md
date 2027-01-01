@@ -1,4 +1,4 @@
-# Accuracy packets: protocol supplements (26.3, protocol 777)
+# Accuracy packets: protocol supplements (26.4.1, protocol 779)
 
 Sources: reading of the official 26.3 client and server, report `packets.json`. Covers section A
 of `docs/gaps-protocol.md`. What is already described elsewhere is not repeated:
@@ -92,11 +92,12 @@ Fields, in order:
 1. `center: vec3d`
 2. `radius: f32` (explosion power)
 3. `block_count: i32` (blocks destroyed; used as a weight for the particles)
-4. `knockback: opt<vec3d>` (present only for the player hit)
-5. `particle: particle` (VarInt type + options; `explosion` or `explosion_emitter`)
-6. `sound: sound` (registry reference, 0 = direct)
-7. `block_particles: list<{ particle, scale: f32, speed: f32, weight: varint }>`
-8. `play_sound: bool` (false if the source is silent)
+4. `particle: opt<particle>` (VarInt type + options; `explosion` or `explosion_emitter`)
+5. `sound: opt<sound>` (registry reference, 0 = direct; absent if the source is silent)
+6. `block_particles: list<{ particle, scale: f32, speed: f32, weight: varint }>`
+
+The player hit is thrown by its own packet, `add_entity_motion` (entity id `varint`, `vec3lp` added to the
+velocity).
 
 The server sends the packet to each player within 64 blocks of the center; the knockback is only filled in
 for that player if they were pushed (spectators and flying creative players excluded on the server side).
@@ -281,7 +282,8 @@ on a `transfer`, they are kept.
 
 ## 10. `transfer` (configuration 0x0C, play 0x84)
 
-Fields: `host: string(32767)`, `port: varint`.
+Fields: `host: string(32767)`, `port: varint`, `properties: map<string, string>` (told to the new server in the
+handshake, `connection.md`).
 
 1. The client enters "transfer" mode: from then on, it **only applies** `store_cookie`
    and `transfer` still in the queue; everything else is ignored.

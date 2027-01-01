@@ -22,7 +22,7 @@ use crate::player::Stack;
 /// `RUSTCRAFT_OPT_REQUIRE=1`) without the 26.3 data cache or client jar.
 fn open(tag: &str) -> Option<(Probe, PathBuf)> {
     let data = Arc::new(rc_testdata::version_data()?);
-    rc_testdata::need(crate::registries::client_jar(&data), "26.3 client jar")?;
+    rc_testdata::need(crate::registries::client_jar(&data), "client jar")?;
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-projimpact-{tag}-{}", std::process::id())));
     let mut w = NewWorld::new(tag);
     w.seed = 1;
@@ -55,7 +55,7 @@ fn open_with_pack(tag: &str, pack: &[(&str, &str)]) -> Option<(Probe, PathBuf)> 
     Some((crate::tests_g3f13::reopen(&dir, data), dir))
 }
 
-const PACK_FORMAT: &str = r#"{"pack":{"description":"t","pack_format":121,"min_format":121,"max_format":121}}"#;
+const PACK_FORMAT: &str = r#"{"pack":{"description":"t","pack_format":129,"min_format":129,"max_format":129}}"#;
 
 fn adv(p: &Probe, id: &str) -> usize {
     *p.s.prog.tree.index.get(id).unwrap_or_else(|| panic!("advancement {id} absent from the tree"))

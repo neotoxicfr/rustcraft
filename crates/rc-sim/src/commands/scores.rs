@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::scores::{NumberFormat, ScoreEvent, TeamParams};
+use rc_packets::scores::{NumberFormat, ScoreEvent, TeamParams};
 use rc_text::Component;
 
 use crate::commands::hash_order::HashOrder;
@@ -1024,7 +1024,7 @@ impl Board {
 mod tests {
     use super::{Board, Objective, Team};
     use rc_proto::nbt::Nbt;
-    use rc_proto_v777::scores::{NumberFormat, ScoreEvent};
+    use rc_packets::scores::{NumberFormat, ScoreEvent};
 
     fn obj(b: &mut Board, name: &str) {
         b.add_objective(Objective {
@@ -1175,7 +1175,10 @@ mod tests {
             ])
         };
         let teams = vec![team("a", &["p", "q"]), team("b", &["p", "p"]), team("c", &[])];
-        let root = Nbt::Compound(vec![("data".into(), Nbt::Compound(vec![("Teams".into(), Nbt::List(teams))]))]);
+        let root = Nbt::Compound(vec![
+            ("DataVersion".into(), Nbt::Int(rc_data::game::DATA_VERSION)),
+            ("data".into(), Nbt::Compound(vec![("Teams".into(), Nbt::List(teams))])),
+        ]);
         let folder = dir.join("data").join("minecraft");
         std::fs::create_dir_all(&folder).expect("save folder");
         std::fs::write(folder.join("scoreboard.dat"), crate::nbtio::gzip(&crate::nbtio::encode_root(&root)))

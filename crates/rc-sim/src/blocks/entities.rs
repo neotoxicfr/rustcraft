@@ -215,6 +215,9 @@ pub(crate) struct SimEntity {
     pub sent_fuse: i32,
     /// Falling block: fall distance.
     pub fall: f64,
+    /// Falling block: it went through water. It never looks at the fluids around it, so that this
+    /// keeps forgetting its fall until it lands.
+    pub fell_in_water: bool,
     /// Falling block: dropped as an item when it cannot be placed (`DropItem`).
     pub drop_item: bool,
     /// Falling block: broken on arrival, without an item (`CancelDrop`).
@@ -265,6 +268,7 @@ impl SimEntity {
             observers: Default::default(),
             sent_fuse: if let EntKind::Tnt(fuse) = kind { fuse } else { 0 },
             fall: 0.0,
+            fell_in_water: false,
             drop_item: true,
             cancel_drop: false,
             block_data: None,
@@ -298,8 +302,8 @@ impl SimEntity {
 
     /// Data its pairing carries, defaults left out: the common fields, then for a primed TNT the
     /// fuse last sent (80) and the block it shows (the TNT block).
-    fn announced_data(&self) -> Vec<(u8, rc_proto_v777::entity::Meta)> {
-        use rc_proto_v777::entity::Meta;
+    fn announced_data(&self) -> Vec<(u8, rc_packets::entity::Meta)> {
+        use rc_packets::entity::Meta;
         let mut values = self.kept.announced_data(self.shared_flags());
         if matches!(self.kind, EntKind::Tnt(_)) {
             if self.sent_fuse != 80 {
@@ -440,6 +444,23 @@ fn face_slots(kind: Cont, size: usize, face: Option<Dir>) -> &'static [usize] {
     }
 }
 
+/// Slots of the container a block of this name is, `None` for any other block.
+pub(crate) fn container_slots(name: &str) -> Option<usize> {
+    let n = name.strip_prefix("minecraft:").unwrap_or(name);
+    Some(match n {
+        "chest" | "trapped_chest" | "barrel" => 27,
+        "hopper" => 5,
+        "dispenser" | "dropper" | "crafter" => 9,
+        "furnace" | "blast_furnace" | "smoker" => 3,
+        "brewing_stand" => 5,
+        "decorated_pot" | "jukebox" => 1,
+        "chiseled_bookshelf" => 6,
+        _ if n.ends_with("_shelf") => 3,
+        _ if n.ends_with("shulker_box") || n.ends_with("copper_chest") => 27,
+        _ => return None,
+    })
+}
+
 /// NBT key of single-slot containers (jukebox: disc, decorated pot: item); `Items`
 /// for the others.
 /// Most slots `stored_slots_match` reads in place (a double chest's two halves are read apart);
@@ -531,7 +552,7 @@ impl Server {
     /// Announces `e` as last sent, a TNT with its fuse.
     fn sim_pair(&self, e: &SimEntity) {
         let (pos, velocity) = e.track.announce_state(e.pos, e.vel);
-        let add = rc_proto_v777::entity::AddEntity {
+        let add = rc_packets::entity::AddEntity {
             id: e.id,
             uuid: e.uuid,
             kind: self.entity_type(e.type_name()),
@@ -666,7 +687,7 @@ impl Server {
     /// The falling block or TNT of slot `i` read back from the compound of a `/data` change: the
     /// values that changed are sent (the fuse and the shown block of a TNT included).
     pub(crate) fn sim_entity_modified(&mut self, i: usize, n: &Nbt) {
-        use rc_proto_v777::entity::Meta;
+        use rc_packets::entity::Meta;
         let was = self.bs.entities.list[i].clone();
         let mut e = was.clone();
         if e.own_tick.is_on() {
@@ -700,8 +721,12 @@ impl Server {
     }
 
     pub(crate) fn entity_box(e: &SimEntity) -> Aabb {
+        Self::sim_box_at(e.pos)
+    }
+
+    fn sim_box_at(p: [f64; 3]) -> Aabb {
         let h = FALLING_SIZE / 2.0;
-        Aabb { min: [e.pos[0] - h, e.pos[1], e.pos[2] - h], max: [e.pos[0] + h, e.pos[1] + FALLING_SIZE, e.pos[2] + h] }
+        Aabb { min: [p[0] - h, p[1], p[2] - h], max: [p[0] + h, p[1] + FALLING_SIZE, p[2] + h] }
     }
 
     /// Physics shared with the client (`rc_physics::body`), re-synced onto the entity.
@@ -728,17 +753,33 @@ impl Server {
     #[cfg(test)]
     pub(crate) fn tick_sim_entities(&mut self) {
         crate::server::phase("falling");
-        self.walk_alone(crate::walk::bit(crate::walk::Fam::Sim), Self::sim_track, Self::sim_post);
+        let after = |s: &mut Self| {
+            s.sim_post();
+            s.sim_track();
+        };
+        self.walk_alone(crate::walk::bit(crate::walk::Fam::Sim), Self::sim_show_all, after);
     }
 
-    /// Official server tracking, before the walk: who sees each, then the falling block every 20
-    /// ticks (the client simulates the rest with the same physics), and the primed TNT on every
-    /// tick its fuse burns, sent with it. In full when their last move hit something.
+    /// Before the walk: who sees each falling block and primed TNT.
+    pub(crate) fn sim_show_all(&mut self) {
+        let mut list = std::mem::take(&mut self.bs.entities.list);
+        for e in list.iter_mut().filter(|e| !e.removed) {
+            self.sim_show(e);
+            e.track.begin(e.pos, e.vel, e.on_ground);
+        }
+        self.bs.entities.list = list;
+    }
+
+    /// Official server tracking, once the world has ticked: those born since shown, then the falling
+    /// block every 20 ticks (the client simulates the rest with the same physics), and the primed TNT
+    /// on every tick its fuse burns, sent with it. In full when their last move hit something.
     pub(crate) fn sim_track(&mut self) {
         use crate::mobs::track::Exact;
         let mut list = std::mem::take(&mut self.bs.entities.list);
         for e in list.iter_mut().filter(|e| !e.removed) {
-            self.sim_show(e);
+            if !e.track.seen() {
+                self.sim_show(e);
+            }
             let burnt = matches!(e.kind, EntKind::Tnt(fuse) if fuse != std::mem::replace(&mut e.sent_fuse, fuse));
             e.track.needs_sync |= burnt;
             let hit = e.body.as_ref().is_some_and(|b| b.horizontal_collision || b.vertical_collision);
@@ -751,7 +792,7 @@ impl Server {
             self.to_audience(crate::lan::Audience::of(e.observers), || {
                 self.track_turned(&mut e.track, e.id, e.pos, e.vel, e.on_ground, interval, e.rot, false, exact);
                 if burnt {
-                    let values = vec![(8, rc_proto_v777::entity::Meta::Int(e.sent_fuse))];
+                    let values = vec![(8, rc_packets::entity::Meta::Int(e.sent_fuse))];
                     let _ = self.send(Event::Entity(EntityEvent::Data { id: e.id, values }));
                 }
             });
@@ -844,38 +885,33 @@ impl Server {
             return;
         }
         e.time += 1;
-        let mut from = e.pos;
+        let from = e.pos;
         let mut b = self.body_of(e);
         // The movement meets the solid entities it collides with (a shulker, a still happy ghast).
         b.fall_move(&self.world_for_room(Self::room_for_object(e.id, e.pos)), &self.phys);
-        let (mv, below, support) = (b.moved, b.below(&self.phys, &self.world(), 0.2), b.support());
+        let (below, support) = (b.below(&self.phys, &self.world(), 0.2), b.support());
         let (stepped_on, bounced) = (b.stepped_on, std::mem::take(&mut b.bounced));
         Self::put_body(e, b);
-        // Fall distance, during the move as in the game (the falling block never
-        // updates its "in water" state: the fall counts in water too, except when reset
-        // by the ray cast of a move of one block or more). On
-        // landing: damage from the anvil or the dripstone, anvil wear.
-        if self.fall_step(&mut e.fall, from, mv, false, e.on_ground) {
-            self.sim_show_to_commands(e);
-            self.falling_fall_on(e);
-            let fell_to = e.pos;
-            self.sim_take_commanded(e);
-            if e.pos != fell_to {
-                from = e.pos; // moved by a command: nothing is swept on the way
-            }
-            self.landing_effects(e.pos, below, support, Src::Other, e.kept.silent);
-        }
         if bounced {
             self.bounced_off(e.pos, support, self.get(below), true, Src::Other);
             e.track.look_next(20);
-        }
-        if e.on_ground {
-            e.fall = 0.0;
         }
         if let Some(under) = stepped_on {
             self.object_step_on(under, e.pos, || Src::Other);
         }
         self.sim_contacts(e, from);
+        // Its fall, once the blocks crossed have acted. On landing: damage from the anvil or the
+        // dripstone, anvil wear.
+        self.sim_fall_along(e);
+        if e.on_ground && e.fall > 0.0 {
+            self.sim_show_to_commands(e);
+            self.falling_fall_on(e);
+            self.sim_take_commanded(e);
+            self.landing_effects(e.pos, below, support, Src::Other, e.kept.silent);
+        }
+        if e.on_ground {
+            e.fall = 0.0;
+        }
         // The original block (`s`) is used for loot and for breaking even if the anvil got damaged on
         // landing (26.3); the current state (possibly damaged) is used for placement.
         let orig = s;
@@ -972,33 +1008,40 @@ impl Server {
         }
     }
 
-    /// Fall distance of a non-living entity after a move `mv` starting from `from`
-    /// (the move of an entity with collisions then the fall-damage check): reset when the move reaches a
-    /// block and the ray cast touches water or a block of the tag
-    /// `fall_damage_resetting`; accumulation of the descent outside water. Returns true when
-    /// the entity is on the ground with a positive distance (the landing fix follows).
-    pub(crate) fn fall_step(
-        &self,
-        fall: &mut f64,
-        from: [f64; 3],
-        mv: [f64; 3],
-        in_water: bool,
-        on_ground: bool,
-    ) -> bool {
-        if *fall != 0.0 && self.move_resets_fall(from, mv, |_| false) {
-            *fall = 0.0;
-        }
-        if !in_water && mv[1] < 0.0 {
-            *fall -= f64::from(mv[1] as f32);
-        }
-        on_ground && *fall > 0.0
+    /// Fall distance of a primed TNT or a falling block once the blocks its last movements crossed
+    /// have acted.
+    fn sim_fall_along(&self, e: &mut SimEntity) {
+        let Some(b) = e.body.as_deref_mut() else { return };
+        let (fall, water) = b.fall_along(e.fall, e.fell_in_water, &self.world(), &self.phys);
+        e.fall = fall;
+        e.fell_in_water = water && matches!(e.kind, EntKind::Falling(_));
     }
 
-    /// A move `mv` from `from` of at least one block crosses, within its first 8 blocks, water or
-    /// a block that cancels falls: the fall distance restarts from zero (any entity's move, before
-    /// its landing is worked out). Shorter moves never test. `also`: other states that do it.
-    pub(crate) fn move_resets_fall(&self, from: [f64; 3], mv: [f64; 3], also: impl Fn(u32) -> bool) -> bool {
-        rc_physics::move_resets_fall(&self.world(), &self.phys, from, mv, also)
+    /// The same, then its landing on `below` (`support`: the block that holds it up).
+    fn sim_falls(&mut self, e: &mut SimEntity, below: P, support: Option<P>) {
+        self.sim_fall_along(e);
+        if !e.on_ground {
+            return;
+        }
+        if e.fall > 0.0 {
+            self.landing_effects(e.pos, below, support, Src::Other, e.kept.silent);
+        }
+        e.fall = 0.0;
+    }
+
+    /// What the movements `moves` of an entity of the server crossed that acts on its fall
+    /// (`box_at`: its box at a position; `touched`: see [`rc_physics::crossed_by_fall`]).
+    pub(crate) fn crossed_by_fall(
+        &mut self,
+        moves: &[crate::inside_blocks::Move],
+        box_at: impl Fn([f64; 3]) -> Aabb,
+        touched: impl Fn(u32) -> bool,
+    ) -> rc_physics::CrossedByFall {
+        let mut seen = std::mem::take(&mut self.contact.fall_cells);
+        let moves = moves.iter().map(crate::inside_blocks::Move::parts);
+        let crossed = rc_physics::crossed_by_fall(moves, box_at, touched, &mut seen, &self.world(), &self.phys);
+        self.contact.fall_cells = seen;
+        crossed
     }
 
     /// Rest of the fall-damage check on landing of a non-living entity after a fall:
@@ -1039,7 +1082,7 @@ impl Server {
         let anvil = matches!(block.as_str(), "minecraft:anvil" | "minecraft:chipped_anvil" | "minecraft:damaged_anvil");
         let ty = if anvil {
             "minecraft:falling_anvil"
-        } else if block == "minecraft:pointed_dripstone" || block == "minecraft:sulfur_spike" {
+        } else if matches!(self.view().kind(s), Kind::Speleothem { .. }) {
             "minecraft:falling_stalactite"
         } else {
             "minecraft:falling_block"
@@ -1120,11 +1163,13 @@ impl Server {
             "minecraft:anvil" | "minecraft:chipped_anvil" | "minecraft:damaged_anvil" => sound(self, 1029),
             "minecraft:pointed_dripstone" => sound(self, 1045),
             "minecraft:sulfur_spike" => sound(self, 1052),
+            "minecraft:icicle" => sound(self, 1055),
             "minecraft:suspicious_sand" | "minecraft:suspicious_gravel" => {
                 let b = Self::entity_box(e);
                 let c = [(b.min[0] + b.max[0]) / 2.0, (b.min[1] + b.max[1]) / 2.0, (b.min[2] + b.max[2]) / 2.0];
                 let at = [c[0].floor() as i32, c[1].floor() as i32, c[2].floor() as i32];
-                self.level_event(2001, at, s as i32);
+                // Silent, it still shows its pieces.
+                self.level_event(if e.kept.silent { 2014 } else { 2001 }, at, s as i32);
                 self.game_event_src(
                     "minecraft:block_destroy",
                     c,
@@ -1172,21 +1217,14 @@ impl Server {
         let wet = b.was_in_water();
         // The movement meets the solid entities it collides with (a shulker, a still happy ghast).
         let alive = b.tick_tnt(&self.world_for_room(Self::room_for_object(e.id, e.pos)), &self.phys, &mut fuse);
-        let (mv, below, support) = (b.moved, b.below(&self.phys, &self.world(), 0.2), b.support());
+        let (below, support) = (b.below(&self.phys, &self.world(), 0.2), b.support());
         let (stepped_on, honey_slides) = (b.stepped_on, b.honey_slides);
         let bounced = std::mem::take(&mut b.bounced);
         Self::put_body(e, b);
         e.kind = EntKind::Tnt(fuse);
-        // Fall distance and landing (inside the movement, so before the explosion).
-        if self.fall_step(&mut e.fall, from, mv, wet, e.on_ground) {
-            self.landing_effects(e.pos, below, support, Src::Other, e.kept.silent);
-        }
         if bounced {
             self.bounced_off(e.pos, support, self.get(below), false, Src::Other);
             e.track.look_next(10);
-        }
-        if e.on_ground {
-            e.fall = 0.0;
         }
         // Gone elsewhere (removed): the blocks no longer have any effect.
         if !gone {
@@ -1197,6 +1235,8 @@ impl Server {
                 self.object_honey_slide_effects(e.id, e.pos, e.kept.silent);
             }
             self.sim_contacts(e, from);
+            // Its fall and its landing, before the explosion.
+            self.sim_falls(e, below, support);
             // Portals touched by this movement, handled on the next tick.
             self.sim_entity_portal_mark(e);
         }
@@ -1219,6 +1259,7 @@ impl Server {
                 let owner = self.living_owner(e.owner);
                 self.blast_direct_next(owner, e.id, |s| s.sim_entity_nbt(e)); // L10-COMBAT
                 self.proj.blast_name_next = owner.is_none().then(|| self.loose_display(Loose::Sim(e)));
+                self.proj.blast_silent_next = e.kept.silent;
                 // In water: state at the end of the previous tick, like the game.
                 self.tnt_explode(e.id, c, e.power, owner, wet, e.used_portal);
                 if seat.is_some() {
@@ -1270,6 +1311,31 @@ impl Server {
         if !tnt {
             self.falling_block_crushes_frogspawn();
         }
+        // A push down adds to its fall, the ground lands it.
+        let e = &self.bs.entities.list[i];
+        if e.fall == 0.0 && pos[1] >= from[1] {
+            return;
+        }
+        let (mut fall, water) = (e.fall, e.fell_in_water);
+        let crossed = self.crossed_by_fall(&[crate::inside_blocks::Move::straight(from, pos)], Self::sim_box_at, |_| false);
+        if crossed.forgotten {
+            fall = 0.0;
+        }
+        let water = water || crossed.water;
+        fall = rc_physics::fall_after(fall, pos[1] - from[1], water || b.was_in_water(), b.in_lava());
+        if on_ground && fall > 0.0 {
+            let below = b.below(&self.phys, &self.world(), 0.2);
+            // An anvil hurts what it is pushed onto, and wears down, like at the end of its own fall.
+            let mut landed = self.bs.entities.list[i].clone();
+            landed.fall = fall;
+            self.falling_fall_on(&mut landed);
+            let e = &mut self.bs.entities.list[i];
+            (e.kind, e.cancel_drop) = (landed.kind, landed.cancel_drop);
+            self.landing_effects(pos, below, b.support(), Src::Other, silent);
+        }
+        let e = &mut self.bs.entities.list[i];
+        e.fall = if on_ground { 0.0 } else { fall };
+        e.fell_in_water = water && !tnt;
     }
 
     /// G5-F02e: plates and tripwire right after the movement from `from` (before the portal,
@@ -1397,7 +1463,7 @@ impl Server {
         for (o, part) in objects.iter().zip(parts) {
             let exposure = f64::from(part);
             let kp = (1.0 - o.dist) * exposure * mult;
-            let kb = o.dir.map(|v| v * kp);
+            let kb = self.blast_push_of(o.id, o.dir, kp);
             match o.slot {
                 BlastObjectSlot::Sim(i) => {
                     let hurt = hurt.is_some() && self.blast_may_hurt_object(self.bs.entities.list[i].uuid);
@@ -1432,33 +1498,38 @@ impl Server {
     /// on the ground (`blocklike`), then orbs, each in list order.
     fn objects_in_blast_reach(&self, center: [f64; 3], double: f64, exclude: Option<i32>, blocklike: bool) -> Vec<BlastObject> {
         let mut objects = Vec::new();
-        let mut take = |slot, pos: [f64; 3], eye: f64, bbox| {
+        let mut take = |slot, id, pos: [f64; 3], eye: f64, bbox| {
             let d = [pos[0] - center[0], pos[1] - center[1], pos[2] - center[2]];
             let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() / double;
             if dist > 1.0 {
                 return;
             }
             let dir = crate::mobs::mth::normalize([pos[0] - center[0], pos[1] + eye - center[1], pos[2] - center[2]]);
-            objects.push(BlastObject { slot, dist, dir, bbox });
+            objects.push(BlastObject { slot, id, dist, dir, bbox });
         };
         for (i, e) in self.bs.entities.list.iter().enumerate() {
             if e.removed || Some(e.id) == exclude {
                 continue;
             }
             let eye = if matches!(e.kind, EntKind::Tnt(_)) { 0.0 } else { f64::from(0.833f32) };
-            take(BlastObjectSlot::Sim(i), e.pos, eye, Self::entity_box(e));
+            take(BlastObjectSlot::Sim(i), e.id, e.pos, eye, Self::entity_box(e));
         }
         // Only the item on the ground escapes the blast when neither the rule nor the explosion
         // touch the blocks; the falling block and the orb always take it.
         if blocklike {
             for (k, d) in self.life.drops.iter().enumerate().filter(|(_, d)| !d.is_removed()) {
-                take(BlastObjectSlot::Item(k), d.pos, f64::from(0.2125f32), ground_object_box(d.pos, 0.125, 0.25));
+                take(BlastObjectSlot::Item(k), d.id, d.pos, f64::from(0.2125f32), ground_object_box(d.pos, 0.125, 0.25));
             }
         }
         for (k, o) in self.life.orbs.iter().enumerate().filter(|(_, o)| !o.is_removed()) {
-            take(BlastObjectSlot::Orb(k), o.pos, f64::from(0.425f32), ground_object_box(o.pos, 0.25, 0.5));
+            take(BlastObjectSlot::Orb(k), o.id, o.pos, f64::from(0.425f32), ground_object_box(o.pos, 0.25, 0.5));
         }
         objects
+    }
+
+    /// What a blast adds to the velocity of object `id`: nothing while it rides something.
+    fn blast_push_of(&self, id: i32, dir: [f64; 3], power: f64) -> [f64; 3] {
+        if self.rides.vehicle_of(id).is_some() { [0.0; 3] } else { dir.map(|v| v * power) }
     }
 
     /// The former object pass (`RUSTCRAFT_OPT_BLAST_OBJECTS_ONE_PASS=0`): every item and orb
@@ -1500,7 +1571,7 @@ impl Server {
                 continue;
             };
             let kp = (1.0 - dist) * exposure * mult;
-            let kb = dir.map(|v| v * kp);
+            let kb = self.blast_push_of(e.id, dir, kp);
             let hurt = hurt.is_some() && self.blast_may_hurt_object(e.uuid);
             let e = &mut self.bs.entities.list[i];
             e.vel = [e.vel[0] + kb[0], e.vel[1] + kb[1], e.vel[2] + kb[2]];
@@ -1525,7 +1596,7 @@ impl Server {
             let hurt = hurt.filter(|_| self.blast_may_hurt_object(uuid));
             let hit = hurt.is_some_and(|(ty, by)| self.item_hurt(id, ty, damage(dist, exposure), by));
             let kp = (1.0 - dist) * exposure * mult;
-            let kb = dir.map(|v| v * kp);
+            let kb = self.blast_push_of(id, dir, kp);
             if let Some(d) = self.life.drops.iter_mut().find(|d| d.id == id && !d.is_removed()) {
                 d.push_sync(kb, hit);
             }
@@ -1542,7 +1613,7 @@ impl Server {
             let hurt = hurt.filter(|_| self.blast_may_hurt_object(uuid));
             let hit = hurt.is_some_and(|(ty, by)| self.orb_hurt(id, ty, damage(dist, exposure), by));
             let kp = (1.0 - dist) * exposure * mult;
-            let kb = dir.map(|v| v * kp);
+            let kb = self.blast_push_of(id, dir, kp);
             if let Some(o) = self.life.orbs.iter_mut().find(|o| o.id == id && !o.is_removed()) {
                 o.push_sync(kb, hit);
             }
@@ -1564,6 +1635,7 @@ enum BlastObjectSlot {
 /// centre to its eyes) and box.
 struct BlastObject {
     slot: BlastObjectSlot,
+    id: i32,
     dist: f64,
     dir: [f64; 3],
     bbox: Aabb,
@@ -1680,20 +1752,7 @@ impl Server {
     // send (`pull_menu`): no copy can overwrite another.
 
     pub(crate) fn container_size(&self, s: u32) -> Option<usize> {
-        let n = self.data.block_of(s).map_or("", |b| b.name.as_str());
-        let n = n.strip_prefix("minecraft:").unwrap_or(n);
-        Some(match n {
-            "chest" | "trapped_chest" | "barrel" => 27,
-            "hopper" => 5,
-            "dispenser" | "dropper" | "crafter" => 9,
-            "furnace" | "blast_furnace" | "smoker" => 3,
-            "brewing_stand" => 5,
-            "decorated_pot" | "jukebox" => 1,
-            "chiseled_bookshelf" => 6,
-            _ if n.ends_with("_shelf") => 3,
-            _ if n.ends_with("shulker_box") || n.ends_with("copper_chest") => 27,
-            _ => return None,
-        })
+        container_slots(self.data.block_of(s).map_or("", |b| b.name.as_str()))
     }
 
     /// Items of the container in slot order (comparators).
@@ -2927,48 +2986,18 @@ impl Server {
             }
         }
         let Some(i) = chosen else {
-            // Empty reservoir: failure click; the dispenser also emits `block_activate`.
+            // Empty reservoir: failure click and `block_activate`.
             self.level_event(1001, p, 0);
-            if kind != Kind::Dropper {
-                self.game_event_block("minecraft:block_activate", p, None, Some(s));
-            }
+            self.game_event_block("minecraft:block_activate", p, None, Some(s));
             return;
         };
         let Some(stack) = slots[i].as_ref().and_then(crate::player::Stack::from_nbt) else { return };
         let f = self.view().facing(s);
-        let rest = if kind == Kind::Dropper { self.drop_from(p, f, stack) } else { self.dispense_item(p, f, i, stack) };
+        let rest = if kind == Kind::Dropper { self.drop_from(p, f, i, stack) } else { self.dispense_item(p, f, i, stack) };
         let mut slots = self.slots(p);
         if let Some(slot) = slots.get_mut(i) {
             *slot = rest.filter(|r| r.count > 0).map(|r| r.to_nbt(None));
             self.store_slots(p, &slots);
-        }
-    }
-
-    /// Dropper: one copy poured into the container in front, a block or else a container
-    /// vehicle in that cell (chest or hopper minecart, chest boat; the same search as a hopper's)
-    /// (no sound, stack untouched if refused), otherwise thrown like by the dispenser.
-    fn drop_from(&mut self, p: P, f: Dir, stack: crate::player::Stack) -> Option<crate::player::Stack> {
-        let front = rel(p, f);
-        let one = crate::player::Stack { count: 1, ..stack.clone() }.to_nbt(None);
-        let taken = match self.composter_put(front, &one, f.opposite()) {
-            Some(t) => Some(t),
-            None => match self.container_at(front) {
-                Some(dest) => {
-                    self.unseal_all(&dest); // S8: sealed loot drawn
-                    let was_empty = self.hopper_is_empty(front);
-                    let ok = self.insert_one(&dest, &one, Some(f.opposite()));
-                    if ok && was_empty {
-                        self.hopper_filled(front, None);
-                    }
-                    Some(ok)
-                }
-                None => self.cart_container_at(front).map(|cart| self.pour_one_into_cart(cart, &stack)),
-            },
-        };
-        match taken {
-            Some(true) => super::dispense_behaviors::shrink(stack),
-            Some(false) => Some(stack),
-            None => self.dispense_default(p, f, stack),
         }
     }
 

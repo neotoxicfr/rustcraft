@@ -13,8 +13,10 @@ pub(crate) fn text_of(text: &[StyledChar]) -> String {
 
 /// Elements that a screen draws besides its panel.
 pub(crate) enum Extra {
-    /// Tab bar, the first element of the screen.
+    /// Tab bar, before the other elements of the screen.
     Tabs {
+        /// Name of the bar, when the screen has several.
+        bar: Option<String>,
         names: Vec<String>,
         shown: usize,
         hovered: Option<usize>,
@@ -27,6 +29,8 @@ pub(crate) enum Extra {
     Text { before: u32, text: String, hovered: bool, focused: bool },
     /// Selection list placed before the component `before`.
     Rows { before: u32, rows: Vec<String>, hovered: Option<usize>, selected: Option<usize>, focused: bool },
+    /// Group of slots placed before the component `before`, or after all of them.
+    Slots { before: Option<u32>, group: crate::slot_narration::Group },
 }
 
 impl Extra {
@@ -38,17 +42,27 @@ impl Extra {
             Extra::Tabs { hovered: Some(_), .. }
             | Extra::Rows { hovered: Some(_), .. }
             | Extra::Text { hovered: true, .. } => Priority::Hovered,
+            Extra::Slots { group, .. } => group.priority,
             _ => Priority::None,
         }
     }
 
-    fn narrate(&self, out: &mut Reader<'_>) {
+    pub(crate) fn narrate(&self, out: &mut Reader<'_>) {
         match self {
+            Extra::Slots { group, .. } => group.narrate(out),
             // The tab under the mouse, otherwise the one shown.
-            Extra::Tabs { names, shown, hovered, focused, hint } => {
+            Extra::Tabs { bar, names, shown, hovered, focused, hint } => {
                 let k = hovered.unwrap_or(*shown);
                 let Some(name) = names.get(k) else { return };
-                position(&mut out.nest(), "narrator.position.tab", k, names.len());
+                match bar {
+                    None => position(&mut out.nest(), "narrator.position.tab", k, names.len()),
+                    Some(bar) if names.len() > 1 => {
+                        let index = [k + 1, names.len()].map(|n| n.to_string());
+                        let index = tr(out.lang, "narrator.position.tab.index", &index);
+                        out.nest().tr(Part::Position, "narrator.position.tab.named", &[bar.clone(), index]);
+                    }
+                    Some(_) => {}
+                }
                 out.tr(Part::Title, "gui.narrate.tab", std::slice::from_ref(name));
                 out.add(Part::Hint, hint.clone());
                 if *focused {
@@ -171,7 +185,7 @@ impl Widget {
                     out.tr(Part::Usage, &format!("narration.checkbox.usage.{at}.{to}"), &[]);
                 }
                 Kind::Label { .. } if say.is_some_and(|s| s.title.is_some()) => {}
-                Kind::Button | Kind::Icon(_) | Kind::IconText(..) | Kind::Sprite(_) | Kind::Label { .. } => {
+                Kind::Button | Kind::Icon(..) | Kind::IconText(..) | Kind::Sprite(_) | Kind::Label { .. } => {
                     out.tr(Part::Usage, &by("narration.button.usage.focused", "narration.button.usage.hovered"), &[]);
                 }
                 Kind::Field(_) | Kind::Title | Kind::TextArea(_) | Kind::Area { .. } => {}
@@ -311,7 +325,11 @@ impl Panel {
             {
                 out.push(element);
             }
-            let here = |e: &(usize, &Extra)| matches!(e.1, Extra::Rows { before, .. } | Extra::Text { before, .. } if *before == w.id);
+            let here = |e: &(usize, &Extra)| match e.1 {
+                Extra::Rows { before, .. } | Extra::Text { before, .. } => *before == w.id,
+                Extra::Slots { before, .. } => *before == Some(w.id),
+                Extra::Tabs { .. } => false,
+            };
             out.extend(extras.iter().enumerate().filter(here).map(extra));
             if !w.visible || !w.active || !w.told() || (w.in_list && !pane) {
                 continue;
@@ -319,6 +337,8 @@ impl Panel {
             out.push((Element::Widget(i), self.told_id(i), self.priority(i)));
         }
         out.extend(list.map(|l| l.1));
+        let last = |e: &(usize, &Extra)| matches!(e.1, Extra::Slots { before: None, .. });
+        out.extend(extras.iter().enumerate().filter(last).map(extra));
         out
     }
 

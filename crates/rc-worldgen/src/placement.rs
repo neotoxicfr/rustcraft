@@ -109,6 +109,7 @@ impl Modifier {
             "fixed_placement" => Modifier::Fixed(
                 j.get("positions")
                     .and_then(Json::as_array)
+                    .filter(|list| !list.is_empty())
                     .ok_or_else(|| bad("positions"))?
                     .iter()
                     .map(|p| vec3(Some(p)))
@@ -217,12 +218,12 @@ impl Modifier {
                 let h = y.sample(rng);
                 let w = xz.sample(rng);
                 let l = xz.sample(rng);
-                for x in 0..=w {
-                    for yy in 0..=h {
-                        for z in 0..=l {
-                            let xe = x == 0 || x == w;
-                            let ye = yy == 0 || yy == h;
-                            let ze = z == 0 || z == l;
+                for x in 0..w {
+                    for yy in 0..h {
+                        for z in 0..l {
+                            let xe = x == 0 || x == w - 1;
+                            let ye = yy == 0 || yy == h - 1;
+                            let ze = z == 0 || z == l - 1;
                             if (*edges || !xe || !ye)
                                 && (*edges || !ze || !ye)
                                 && (*edges || !xe || !ze)

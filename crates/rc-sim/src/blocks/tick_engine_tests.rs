@@ -397,7 +397,10 @@ fn assert_same_ticks(label: &str, old: &[u64], new: &[u64]) {
 /// measured from the players of the world to the corner of the block, like the game (the lava of
 /// the scenario spreads fire around the walking host): the value below; with the centre of the
 /// block and the installed player alone put back, 0xd20f_1208_0ec6_197a comes back (measured).
-const MOVING_SOURCES_LAST_TICK: u64 = 0x1ff1_29d2_6d4b_9b09;
+/// Recorded again with 26.4.1 (0x1ff1_29d2_6d4b_9b09 before), whose fluids no longer have a flowing
+/// twin: with the fluid of each scheduled tick written as its name, every tick is the one of the 26.3
+/// code (measured).
+const MOVING_SOURCES_LAST_TICK: u64 = 0x6dbb_2326_2647_2da1;
 
 /// The whole world tick on every former path, on every new path, on each new path alone: same
 /// fingerprint tick by tick (and the stored one at the end).

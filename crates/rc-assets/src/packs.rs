@@ -7,10 +7,10 @@ use serde_json::Value;
 
 pub use rc_data::pack_filter::{Filter, filter};
 pub use rc_data::pack_format::{Compat, meta_json};
-use rc_data::pack_format::{Format, LAST_RESOURCES, compat, pack_range};
+use rc_data::pack_format::{LAST_RESOURCES, compat, pack_range};
 
 /// Resource format of 26.3 (major, minor).
-pub const RESOURCE_FORMAT: Format = (97, 1);
+pub use rc_data::game::RESOURCE_PACK as RESOURCE_FORMAT;
 
 /// Useful content of `pack.mcmeta`.
 #[derive(Debug, Clone, PartialEq)]
@@ -112,20 +112,20 @@ mod tests {
     #[test]
     fn formats() {
         let m = |s: &str| meta(s).map(|m| m.compat);
-        assert_eq!(m(r#"{"pack":{"description":"x","min_format":97,"max_format":97}}"#), Some(Compat::Compatible));
-        assert_eq!(m(r#"{"pack":{"description":"x","min_format":[97,2],"max_format":99}}"#), Some(Compat::TooNew));
-        assert_eq!(m(r#"{"pack":{"description":"x","min_format":90,"max_format":[97,0]}}"#), Some(Compat::TooOld));
+        assert_eq!(m(r#"{"pack":{"description":"x","min_format":104,"max_format":104}}"#), Some(Compat::Compatible));
+        assert_eq!(m(r#"{"pack":{"description":"x","min_format":[104,1],"max_format":106}}"#), Some(Compat::TooNew));
+        assert_eq!(m(r#"{"pack":{"description":"x","min_format":90,"max_format":[103,0]}}"#), Some(Compat::TooOld));
         // Old field reaching past 64 without min/max: unreadable (rules in `rc_data::pack_format`).
-        assert_eq!(m(r#"{"pack":{"description":"x","supported_formats":[90,100]}}"#), Some(Compat::Unknown));
+        assert_eq!(m(r#"{"pack":{"description":"x","supported_formats":[90,110]}}"#), Some(Compat::Unknown));
         assert_eq!(
-            m(r#"{"pack":{"description":"x","supported_formats":{"min_inclusive":98,"max_inclusive":99}}}"#),
+            m(r#"{"pack":{"description":"x","supported_formats":{"min_inclusive":105,"max_inclusive":106}}}"#),
             Some(Compat::Unknown)
         );
         assert_eq!(m(r#"{"pack":{"description":"x","pack_format":34}}"#), Some(Compat::TooOld));
         // Beyond 64 without min/max: unreadable → unknown.
-        assert_eq!(m(r#"{"pack":{"description":"x","pack_format":97}}"#), Some(Compat::Unknown));
+        assert_eq!(m(r#"{"pack":{"description":"x","pack_format":104}}"#), Some(Compat::Unknown));
         assert_eq!(m(r#"{"pack":{"description":"x"}}"#), Some(Compat::Unknown));
-        assert_eq!(m(r#"{"pack":{"min_format":97}}"#), None);
+        assert_eq!(m(r#"{"pack":{"min_format":104}}"#), None);
         assert_eq!(m("not json"), None);
     }
 
@@ -135,7 +135,7 @@ mod tests {
     fn discover_refuses_forbidden_links() {
         let root = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-packs-links-{}", std::process::id())));
         let packs = root.join("resourcepacks");
-        let meta = br#"{"pack":{"description":"x","min_format":97,"max_format":97}}"#;
+        let meta = br#"{"pack":{"description":"x","min_format":104,"max_format":104}}"#;
         for p in ["plain", "linked"] {
             std::fs::create_dir_all(packs.join(p)).expect("directory");
             std::fs::write(packs.join(p).join("pack.mcmeta"), meta).expect("meta");
@@ -176,24 +176,24 @@ mod tests {
         // Old versions targeted: `formats` everywhere, consistent with min/max.
         assert_eq!(
             ov(r#"{"overlays":{"entries":[
-                {"directory":"a","formats":[50,64],"min_format":50,"max_format":97},
+                {"directory":"a","formats":[50,64],"min_format":50,"max_format":104},
                 {"directory":"b","formats":[30,40]},
                 {"directory":"c"}]}}"#),
             Some(vec!["a".to_owned()])
         );
         // `formats` that does not start at min_format: invalid section.
         assert_eq!(
-            ov(r#"{"overlays":{"entries":[{"directory":"a","formats":[51,64],"min_format":50,"max_format":97}]}}"#),
+            ov(r#"{"overlays":{"entries":[{"directory":"a","formats":[51,64],"min_format":50,"max_format":104}]}}"#),
             None
         );
         // New versions only: `formats` forbidden.
         assert_eq!(
-            ov(r#"{"overlays":{"entries":[{"directory":"a","formats":[97,97],"min_format":97,"max_format":97}]}}"#),
+            ov(r#"{"overlays":{"entries":[{"directory":"a","formats":[104,104],"min_format":104,"max_format":104}]}}"#),
             None
         );
         // min without max, invalid folder, absent entries.
-        assert_eq!(ov(r#"{"overlays":{"entries":[{"directory":"a","min_format":97}]}}"#), None);
-        assert_eq!(ov(r#"{"overlays":{"entries":[{"directory":"a/b","min_format":97,"max_format":97}]}}"#), None);
+        assert_eq!(ov(r#"{"overlays":{"entries":[{"directory":"a","min_format":104}]}}"#), None);
+        assert_eq!(ov(r#"{"overlays":{"entries":[{"directory":"a/b","min_format":104,"max_format":104}]}}"#), None);
         assert_eq!(ov(r#"{"overlays":{}}"#), None);
         // Invalid section: pack unreadable, hence ignored.
         assert_eq!(meta(r#"{"pack":{"description":"x"},"overlays":{}}"#), None);

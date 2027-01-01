@@ -31,6 +31,7 @@ fn indexed_args_draw_the_same_faces_in_order() {
 /// What the GPU holds at a draw (`None` / `false`: unknown, left by something else).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct PassState {
+    backdrop: bool,
     pipeline: Option<(usize, bool)>,
     region_group: Option<(i32, i32)>,
     vertex_slot: Option<VertexSlot>,
@@ -45,11 +46,18 @@ enum Recorded {
 }
 
 /// A pass that follows its bindings like the GPU and notes the state of each draw.
-#[derive(Default)]
 struct Recorder {
     state: PassState,
     recorded: Vec<Recorded>,
     bindings_set: usize,
+}
+
+impl Default for Recorder {
+    /// A pass that begins: it holds what is behind the terrain, nothing else.
+    fn default() -> Self {
+        let state = PassState { backdrop: true, ..Default::default() };
+        Recorder { state, recorded: Vec::new(), bindings_set: 0 }
+    }
 }
 
 impl TerrainCommands for Recorder {
@@ -57,6 +65,10 @@ impl TerrainCommands for Recorder {
         self.recorded.push(Recorded::Features);
         // Entities, texts, particles... bind their own pipelines, groups and buffers.
         self.state = PassState::default();
+    }
+
+    fn backdrop_group(&mut self) {
+        self.state.backdrop = true;
     }
 
     fn pipeline(&mut self, layer: usize, fluid: bool) {
@@ -129,6 +141,7 @@ fn assert_draws_hold_their_bindings(batches: &[Batch], recorded: &[Recorded], in
         };
         let (layer, fluid, region, ..) = batches[batch];
         let slot = if !fluid && indexed { VertexSlot::FaceIds } else { VertexSlot::instanced(region, layer, fluid) };
+        assert!(state.backdrop, "batch {batch}: the terrain reads what is behind it");
         assert_eq!(state.pipeline, Some((layer, fluid)), "batch {batch}");
         assert_eq!(state.region_group, Some(region), "batch {batch}");
         assert_eq!(state.vertex_slot, Some(slot), "batch {batch}");

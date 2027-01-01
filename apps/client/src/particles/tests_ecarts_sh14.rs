@@ -77,11 +77,11 @@ fn the_wake_of_a_dolphin_does_not_blend() {
 fn the_images_are_found_by_their_names() {
     let Some(install) = installed() else { return };
     let folder = witness_pack(&install, "particle-names");
-    let data = std::sync::Arc::new(rc_data::load_or_prepare("26.3", |_| {}).expect("26.3 data"));
+    let data = std::sync::Arc::new(rc_data::load_or_prepare(rc_data::game::VERSION, |_| {}).expect("game data"));
     let load = |packs: &[std::path::PathBuf]| {
         let lang = crate::resources::LanguageToLoad { code: "en_us", in_use: None };
         let atlases = crate::pack_shaders::atlas::settings(&Default::default(), 8192);
-        let options = crate::resources::LoadOptions { lang, atlases };
+        let options = crate::resources::LoadOptions { lang, atlases, reload: crate::pack_shaders::USUAL };
         crate::resources::load(&data, packs, &options, &Default::default(), &mut |_| {}).expect("resources")
     };
     assert_eq!(load(&[]).particle_assets.names.capacity(), 0);
@@ -110,7 +110,7 @@ fn the_kinds_that_blend_are_the_game_s() {
         totem_of_undying end_rod flash sculk_charge sculk_charge_pop shriek vault_connection trial_omen raid_omen firefly \
         firework squid_ink glow_squid_ink soul sculk_soul infested noxious_gas vibration";
     let blend: Vec<&str> = blend.split_whitespace().collect();
-    let target = rc_proto_v777::entity::VibDest::Block([0; 3]);
+    let target = rc_packets::entity::VibDest::Block([0; 3]);
     let options =
         Options { state: 1, item: 0, vib: Some((target, 9)), trail: Some(([0.0; 3], 5)), ..Default::default() };
     let mut p = engine(&rc_data::VersionData::default());

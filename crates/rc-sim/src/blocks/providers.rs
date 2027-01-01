@@ -177,7 +177,21 @@ impl Server {
                 }
             }
             "matching_block_tag" => v["tag"].as_str().is_some_and(|t| self.btag(q, &args::id(t))),
-            "matching_fluids" => self.p_set("minecraft:fluid", &v["fluids"], self.fluid_name(q)),
+            "matching_fluids" => {
+                self.p_set("minecraft:fluid", &v["fluids"], self.fluid_name(q))
+                    && crate::progress::pred::fluid_has(self.fluid_at(q), v.get("state"))
+            }
+            // The maps of the generator are those of a complete chunk once it is in the world.
+            "below_heightmap" => {
+                let map = match v["heightmap"].as_str().map(|m| m.strip_suffix("_WG").unwrap_or(m)) {
+                    Some("WORLD_SURFACE") => 1,
+                    Some("OCEAN_FLOOR") => 3,
+                    Some("MOTION_BLOCKING") => 4,
+                    Some("MOTION_BLOCKING_NO_LEAVES") => 5,
+                    _ => return false,
+                };
+                p[1] < self.surface_y(p[0], p[2], map)
+            }
             "matching_biomes" => self.p_set("minecraft:worldgen/biome", &v["biomes"], &self.biome_name(p)),
             "has_sturdy_face" => {
                 let face = v["direction"].as_str().and_then(|d| Dir::ALL.into_iter().find(|x| x.name() == d));

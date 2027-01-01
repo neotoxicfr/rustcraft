@@ -1,1 +1,17 @@
-#failure
+{
+    Level: {
+        TileEntities: [
+            {
+                Items: [
+                    {
+                        id: "minecraft:shulker_box",
+                        Count: 1b,
+                        tag: {BlockEntityTag: {id: "minecraft:shulker_box"}}
+                    }
+                ],
+                id: "minecraft:chest"
+            }
+        ]
+    },
+    DataVersion: 808
+}

@@ -168,7 +168,7 @@ pub struct Capture {
 
 pub fn capture(d: &rc_data::VersionData) -> Option<Capture> {
     use rc_proto::Reader;
-    use rc_proto_v777::chunk::{ChunkContext, read_chunk};
+    use rc_packets::chunk::{ChunkContext, read_chunk};
     let cap = rc_testdata::reference_capture()?;
     let mut h = Fnv::default();
     h.bytes(&cap);

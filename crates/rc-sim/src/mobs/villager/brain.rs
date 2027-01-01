@@ -941,7 +941,7 @@ fn sense_golem(s: &Server, b: &mut Brain) {
 /// Alert distance of the villager's hostiles, by species (same table as `hostile_distance`).
 pub fn hostile_alert_distance(k: Kind) -> Option<f64> {
     Some(match k {
-        Kind::Drowned | Kind::Husk | Kind::Vex | Kind::Zombie | Kind::ZombieVillager => 8.0,
+        Kind::Drowned | Kind::Frostbite | Kind::Husk | Kind::Vex | Kind::Zombie | Kind::ZombieVillager => 8.0,
         Kind::Evoker | Kind::Illusioner | Kind::Ravager => 12.0,
         Kind::Pillager => 15.0,
         Kind::Vindicator | Kind::Zoglin => 10.0,
@@ -952,7 +952,7 @@ pub fn hostile_alert_distance(k: Kind) -> Option<f64> {
 /// Alert distance of the villager's hostiles, by name (old path).
 pub fn hostile_distance(name: &str) -> Option<f64> {
     Some(match name.trim_start_matches("minecraft:") {
-        "drowned" | "husk" | "vex" | "zombie" | "zombie_villager" => 8.0,
+        "drowned" | "frostbite" | "husk" | "vex" | "zombie" | "zombie_villager" => 8.0,
         "evoker" | "illusioner" | "ravager" => 12.0,
         "pillager" => 15.0,
         "vindicator" | "zoglin" => 10.0,

@@ -647,8 +647,8 @@ fn ticker_lists_stay_bounded_without_tick() {
     let mut bes = BlockEntities::new(d.clone());
     bes.switches = ORDERED;
     let chest = state(&d, "minecraft:chest", &[]);
-    let list: Vec<rc_proto_v777::chunk::BlockEntity> =
-        (0..16).map(|x| rc_proto_v777::chunk::BlockEntity { x: x as u8, y: 64, z: 0, kind: -1, data: None }).collect();
+    let list: Vec<rc_packets::chunk::BlockEntity> =
+        (0..16).map(|x| rc_packets::chunk::BlockEntity { x: x as u8, y: 64, z: 0, kind: -1, data: None }).collect();
     for _ in 0..1000 {
         bes.load_chunk(0, 0, &list, |_, _, _| chest);
     }

@@ -8,8 +8,8 @@ use crate::entities::Entities;
 use crate::render::FrameVisibility;
 use rc_client::EntityEvent;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::{AddEntity, Meta};
-use rc_proto_v777::scores::{ScoreEvent, TeamParams};
+use rc_packets::entity::{AddEntity, Meta};
+use rc_packets::scores::{ScoreEvent, TeamParams};
 
 const LOCAL: i32 = 9_000;
 const LOCAL_UUID: u128 = 0xffff;
@@ -75,8 +75,8 @@ impl World {
 
     fn profile(&mut self, uuid: u128, name: &str) {
         let profile = Some((name.to_owned(), Vec::new()));
-        let entry = rc_proto_v777::players::InfoEntry { uuid, profile, game_mode: Some(0), ..Default::default() };
-        self.players.apply(rc_proto_v777::players::InfoUpdate { actions: 0xff, entries: vec![entry] });
+        let entry = rc_packets::players::InfoEntry { uuid, profile, game_mode: Some(0), ..Default::default() };
+        self.players.apply(rc_packets::players::InfoUpdate { actions: 0xff, entries: vec![entry] });
     }
 
     /// Entity `kind` with a name always visible, plus `values`; its UUID is its id.

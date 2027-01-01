@@ -83,7 +83,7 @@ pub(super) fn host_to_nether(p: &mut Probe) {
 
 /// Bars added to and removed from the host's client since the last call.
 fn host_bar_changes(p: &Probe) -> (usize, usize) {
-    use rc_proto_v777::play::BossOp;
+    use rc_packets::play::BossOp;
     let events = p.take_events();
     let count = |wanted: fn(&BossOp) -> bool| {
         events.iter().filter(|e| matches!(e, rc_client::Event::Boss(bar) if wanted(&bar.op))).count()
@@ -93,7 +93,7 @@ fn host_bar_changes(p: &Probe) -> (usize, usize) {
 
 /// Bars added to and removed from the guest's client since the last call.
 fn guest_bar_changes(guest: &Receiver<Vec<u8>>, ids: &rc_client::ids::Ids) -> (usize, usize) {
-    use rc_proto_v777::play::{BossOp, read_boss_event};
+    use rc_packets::play::{BossOp, read_boss_event};
     let (mut added, mut removed) = (0, 0);
     for b in guest.try_iter() {
         let mut r = rc_proto::Reader::new(&b);

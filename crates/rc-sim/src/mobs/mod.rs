@@ -63,6 +63,7 @@ pub(crate) mod persistent_anger; // anger kept by UUID: iron golem, wolf, polar 
 pub(crate) mod piglins; // F13: piglins and hoglins
 pub(crate) mod player_velocity; // the player's velocity on the server's side and its sending
 mod phantom;
+mod frostbite;
 pub(crate) mod sealife;
 mod shearing; // what can be sheared, by hand or by a dispenser
 pub(crate) mod recent; // F14: warden, breeze, creaking, happy ghast
@@ -124,6 +125,10 @@ mod tests_visible_part;
 #[cfg(test)]
 mod tests_ai_rules;
 #[cfg(test)]
+mod tests_frostbite;
+#[cfg(test)]
+mod tests_ecarts_2641;
+#[cfg(test)]
 mod tests_g4f03;
 #[cfg(test)]
 mod tests_g5f03;
@@ -180,7 +185,7 @@ pub struct Mobs {
     /// World random for mobs (spawns, finalisations, sounds).
     pub rng: jrand::JRand,
     /// Where the last mob placed by a structure left the generator of its region.
-    region_rng: Option<rc_worldgen::rng::Rng>,
+    pub(crate) region_rng: Option<rc_worldgen::rng::Rng>,
     /// Functions enchantments asked for, run once the entities are back in their lists.
     pub(crate) enchantment_calls: Vec<crate::ench_fx::FunctionCall>,
     /// Player: last attacker (mob, timestamp), last mob hit.
@@ -210,6 +215,9 @@ pub struct Mobs {
     pub player_vel: [f64; 3],
     /// Entity chunks whose mobs have already been read.
     pub adopted: hashbrown::HashSet<(i32, i32)>,
+    /// Block a falling mob comes to stand on, as it was before the mob acted on it: (mob, position,
+    /// cell, state). Its landing, right after, looks at that one.
+    pub landing: Option<(i32, [f64; 3], [i32; 3], u32)>,
     /// Charged creeper exploding (identifier, head already dropped): only one victim
     /// drops its head (table `charged_creeper/root`).
     pub charged_skull: Option<(i32, bool)>,
@@ -302,6 +310,7 @@ impl Default for Mobs {
             last_main_hand: None,
             player_vel: [0.0; 3],
             adopted: hashbrown::HashSet::new(),
+            landing: None,
             charged_skull: None,
             killer: None,
             phantom_next: 0,
@@ -582,7 +591,7 @@ impl Server {
             // F12: hit on a fireball (deflecting the ghast's big fireball).
             // F15: dragon part, crystal, shulker bullet.
             // G5-F06: minecart. Paintings, frames, armor stands, cushions.
-            // A piercing weapon stabs instead (`player_action` 8), and an item short of its
+            // A piercing weapon stabs instead (`player_action` 9), and an item short of its
             // minimum attack charge does not attack: the packet is then ignored.
             if self.player_ready()
                 && self.hit_in_reach(e)
@@ -599,7 +608,7 @@ impl Server {
         } else if id == ids.interact {
             let (Ok(e), Ok(hand)) = (read_varint(r), read_varint(r)) else { return true };
             // Point touched (relative to the entity) and sneaking.
-            let at = rc_proto_v777::entity::read_lp_vec3(r).unwrap_or_default();
+            let at = rc_packets::entity::read_lp_vec3(r).unwrap_or_default();
             let secondary = { use rc_proto::Decode; bool::decode(r).unwrap_or(false) };
             if !self.player_ready() || !self.click_in_reach(e) {
                 return true;
@@ -607,6 +616,10 @@ impl Server {
             // G5-F06: minecart; decorations. G5-F05: interaction entity. They swing only where a
             // click that worked says so.
             let in_hand = self.slots[self.hand_slot(hand)].clone();
+            // Nothing happens with a cooling item in hand.
+            if self.game_mode != 3 && in_hand.as_ref().is_some_and(|s| self.on_cooldown(s)) {
+                return true;
+            }
             self.mobs.interaction_swing = brains::InteractSwing::None;
             if self.cart_interact(e, hand)
                 || self.deco_interact(e, hand, at, secondary)

@@ -168,7 +168,7 @@ pub(crate) fn scan() -> Vec<PackEntry> {
     static BUILT_IN_PATHS: OnceLock<BuiltInPaths> = OnceLock::new();
     let mut out = Vec::new();
     let mut built_in = Vec::new();
-    if let Ok(install) = rc_data::locate("26.3") {
+    if let Ok(install) = rc_data::locate(rc_data::game::VERSION) {
         let kept = rc_data::opt_switch!("RUSTCRAFT_OPT_PACK_INDEX_KEPT").then_some(&BUILT_IN_PATHS);
         built_in = built_in_paths(&install, kept);
         out.push(PackEntry {

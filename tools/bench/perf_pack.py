@@ -10,8 +10,11 @@ function, so `crates/rc-sim/src/tests_perf_pack.rs` compiles the pack with our c
 import json
 import math
 import os
+import sys
 
-import nbt
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from game_version import DATA_PACK, DATA_VERSION  # noqa: E402
+import nbt  # noqa: E402
 
 # --- Shared pieces --------------------------------------------------------------------------
 
@@ -805,7 +808,7 @@ def write_pack(world, sites):
     os.makedirs(fn, exist_ok=True)
     os.makedirs(tags, exist_ok=True)
     write_text(os.path.join(pack, "pack.mcmeta"),
-               json.dumps({"pack": {"description": "perf bench", "pack_format": 121, "min_format": 121, "max_format": 121}}))
+               json.dumps({"pack": {"description": "perf bench", "pack_format": DATA_PACK[0], "min_format": DATA_PACK[0], "max_format": DATA_PACK[0]}}))
     write_text(os.path.join(tags, "tick.json"), json.dumps({"values": ["perf:tick"]}))
     for name, text in pack_functions(sites).items():
         write_text(os.path.join(fn, f"{name}.mcfunction"), text)
@@ -814,7 +817,6 @@ def write_pack(world, sites):
 # --- Map data -------------------------------------------------------------------------------
 
 MAP_COUNT = MAP_WALL[0] * MAP_WALL[1]
-DATA_VERSION = 5023
 
 
 MAP_BLACK, MAP_WHITE = 29, 8  # base colours of the number written in the corner

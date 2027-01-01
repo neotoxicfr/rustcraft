@@ -20,7 +20,7 @@ mod tests;
 mod world_tests;
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::brainy::brain::{Act, Brain};
 use super::mob::{Ent, Mob};
@@ -200,11 +200,12 @@ pub fn define_data(m: &mut Mob) {
             m.define(19, Meta::Bool(false));
         }
         Kind::PiglinBrute => m.define(16, Meta::Bool(false)),
-        // `Zombie`: baby, special type, conversion to drowned.
+        // `Zombie`: baby, special type, conversion in water, conversion in powder snow.
         Kind::ZombifiedPiglin => {
             m.define(16, Meta::Bool(false));
             m.define(17, Meta::Int(0));
             m.define(18, Meta::Bool(false));
+            m.define(19, Meta::Bool(false));
         }
         // The "growing mob" layer (baby, locked age) then immunity.
         Kind::Hoglin => {
@@ -591,7 +592,7 @@ pub fn zombifies_here(s: &Server, p: [f64; 3]) -> bool {
 pub fn env_bool(s: &Server, bp: [i32; 3], key: &str, default: bool) -> bool {
     // Read on the stored biome cell, without the block zoom.
     let dimension = s.dim_rule(&s.dim.name, key, default);
-    let Some(biome) = s.life.pack.get("worldgen/biome", s.stored_biome_str(bp)) else { return dimension };
+    let Some(biome) = s.life.pack.get("worldgen/biome", s.biome_str(bp)) else { return dimension };
     let own = crate::dims::attribute(&biome, key);
     own.map_or(dimension, |v| super::illagers::patrol::bool_attribute_layer(v, dimension))
 }

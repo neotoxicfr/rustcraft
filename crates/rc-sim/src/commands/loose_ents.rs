@@ -5,7 +5,7 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::{Meta, TeleportEntity};
+use rc_packets::entity::{Meta, TeleportEntity};
 
 use super::entity_worlds::WorldEntityLists;
 use crate::blocks::entities::SimEntity;

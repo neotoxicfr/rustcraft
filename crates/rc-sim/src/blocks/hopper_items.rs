@@ -103,7 +103,7 @@ impl Server {
                 let net = self.net(Some(&d.stack));
                 let _ = self.send(Event::Entity(EntityEvent::Data {
                     id: d.id,
-                    values: vec![(8, rc_proto_v777::entity::Meta::Item(net))],
+                    values: vec![(8, rc_packets::entity::Meta::Item(net))],
                 }));
             }
             false

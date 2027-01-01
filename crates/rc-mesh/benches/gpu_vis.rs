@@ -7,7 +7,7 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use rayon::prelude::*;
 use rc_mesh::visibility::{DilationPaths, Vis, section_vis_bits, section_vis_fill, section_vis_with, solid_bits};
 use rc_proto::Reader;
-use rc_proto_v777::chunk::{ChunkContext, read_chunk};
+use rc_packets::chunk::{ChunkContext, read_chunk};
 use wgpu::util::DeviceExt;
 
 #[global_allocator]

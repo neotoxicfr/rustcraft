@@ -18,11 +18,70 @@ pub(super) struct EntityOit {
     swirl: Set,
     rays: Set,
     shadow: Set,
-    /// Water mask: depth only, no colour target.
-    water_mask: wgpu::RenderPipeline,
+}
+
+/// Vertices and instances of the models.
+fn model_buffers() -> [Option<wgpu::VertexBufferLayout<'static>>; 2] {
+    const VERTEX: [wgpu::VertexAttribute; 4] =
+        wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x3, 3 => Uint32];
+    const INSTANCE: [wgpu::VertexAttribute; 5] =
+        wgpu::vertex_attr_array![4 => Uint32, 5 => Float32x4, 6 => Unorm8x4, 7 => Uint32, 8 => Uint32];
+    [
+        Some(wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<StaticVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &VERTEX,
+        }),
+        Some(wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<Instance>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &INSTANCE,
+        }),
+    ]
 }
 
 impl EntityRenderer {
+    /// Whether the water mask of the boats of the world is left out of [`Self::draw`], for the caller to draw it with
+    /// [`Self::draw_water_mask`].
+    pub fn keep_water_mask_apart(&mut self, device: &wgpu::Device, apart: bool) {
+        self.water_mask_apart = apart;
+        if !apart || self.water_mask_alone.is_some() {
+            return;
+        }
+        let label = Some("water mask alone");
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label,
+            source: wgpu::ShaderSource::Wgsl(include_str!("../entity.wgsl").into()),
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label,
+            bind_group_layouts: &[Some(&self.camera_layout), Some(&self.layout)],
+            immediate_size: 0,
+        });
+        self.water_mask_alone = Some(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label,
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &model_buffers(),
+            },
+            fragment: None,
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(crate::render::DEPTH_NEARER),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        }));
+    }
+
     /// Pipelines of the improved transparency (once).
     pub fn ensure_oit(&mut self, device: &wgpu::Device, layouts: &Layouts) {
         if self.oit_sets.is_some() {
@@ -35,18 +94,7 @@ impl EntityRenderer {
             include_str!("../entity_oit.wgsl"),
         );
         let groups = [Some(&self.camera_layout), Some(&self.layout)];
-        let model = [
-            Some(wgpu::VertexBufferLayout {
-                array_stride: std::mem::size_of::<StaticVertex>() as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x3, 3 => Uint32],
-            }),
-            Some(wgpu::VertexBufferLayout {
-                array_stride: std::mem::size_of::<Instance>() as u64,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &wgpu::vertex_attr_array![4 => Uint32, 5 => Float32x4, 6 => Unorm8x4, 7 => Uint32, 8 => Uint32],
-            }),
-        ];
+        let model = model_buffers();
         let free = [Some(wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<FreeVertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
@@ -78,40 +126,6 @@ impl EntityRenderer {
             swirl: set("energy swirl (transparency)", "vs", &model, "fs_swirl", false),
             rays: set("entity rays (transparency)", "vs_free", &free, "fs_rays", true),
             shadow: set("entity shadows (transparency)", "vs_shadow", &shadow, "fs_shadow", true),
-            water_mask: {
-                let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                    label: Some("water mask (transparency)"),
-                    bind_group_layouts: &groups,
-                    immediate_size: 0,
-                });
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some("water mask (transparency)"),
-                    layout: Some(&layout),
-                    vertex: wgpu::VertexState {
-                        module: &module,
-                        entry_point: Some("vs"),
-                        compilation_options: Default::default(),
-                        buffers: &model,
-                    },
-                    fragment: Some(wgpu::FragmentState {
-                        module: &module,
-                        entry_point: Some("fs_water_mask"),
-                        compilation_options: Default::default(),
-                        targets: &[],
-                    }),
-                    primitive: wgpu::PrimitiveState::default(),
-                    depth_stencil: Some(wgpu::DepthStencilState {
-                        format: wgpu::TextureFormat::Depth32Float,
-                        depth_write_enabled: Some(true),
-                        depth_compare: Some(crate::render::DEPTH_NEARER),
-                        stencil: Default::default(),
-                        bias: Default::default(),
-                    }),
-                    multisample: Default::default(),
-                    multiview_mask: None,
-                    cache: None,
-                })
-            },
         };
         self.oit_sets = Some(sets);
     }
@@ -189,12 +203,14 @@ impl EntityRenderer {
         }
     }
 
-    /// Water mask of the boats in the terrain depth (group 0 = camera already bound).
+    /// Water mask of the boats, in a pass without colours (group 0 = camera already bound).
     pub fn draw_water_mask(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let (Some(bind), Some((inst, _)), Some(sets)) = (&self.bind, &self.inst_buf, &self.oit_sets) else { return };
+        let (Some(bind), Some((inst, _)), Some(pipeline)) = (&self.bind, &self.inst_buf, &self.water_mask_alone) else {
+            return;
+        };
         pass.set_bind_group(1, bind, &[]);
         pass.set_vertex_buffer(1, inst.slice(..));
-        pass.set_pipeline(&sets.water_mask);
+        pass.set_pipeline(pipeline);
         let mut bound = u8::MAX;
         for (p, src, verts, first, count) in self.world_batches() {
             if *p == 3 && self.bind_model(pass, *src, &mut bound) {

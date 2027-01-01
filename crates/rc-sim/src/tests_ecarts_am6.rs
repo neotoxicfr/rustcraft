@@ -281,8 +281,8 @@ fn an_old_chunk_completed_by_the_generation_keeps_its_entities_and_marks() {
     }
     let data = saved_and_closed(p);
     rewrite(&dir, HOME, |root| {
-        set(root, "Status", text("minecraft:empty"));
-        set(root, "below_zero_retrogen", compound(vec![("target_status", text("minecraft:spawn"))]));
+        set(root, "status", text("minecraft:empty"));
+        set(root, "retrogen", crate::old_world_tests::below_zero_retrogen("minecraft:spawn"));
         set(root, "entities", Nbt::List(one_of_each(HOME)));
         set(root, FIELD, upgrade_data(fence));
     });
@@ -356,9 +356,9 @@ fn marks_of_the_conversion_run_when_the_neighbours_are_there() {
     finish(p, dir);
 }
 
-/// The debug world refuses every block placed: it takes the marks away and changes nothing.
+/// The debug world takes up its marks like any other (26.3 took them away and changed nothing).
 #[test]
-fn the_debug_world_drops_the_marks_of_the_conversion() {
+fn the_debug_world_takes_up_the_marks_of_the_conversion() {
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-am6-debug-{}", std::process::id())));
     let data = Arc::new(rc_testdata::version_data().expect("game data"));
     let mut w = crate::newworld::NewWorld::new("am6-debug");
@@ -366,13 +366,10 @@ fn the_debug_world_drops_the_marks_of_the_conversion() {
     crate::newworld::create_world(&dir, &data, &w).expect("creation");
     let mut p = crate::other_dimension_send_tests::open_world(&dir);
     p.s.load_now(&[WORKSHOP]);
-    // The blocks are laid as in an ordinary world: this one refuses them.
-    p.s.debug_world = false;
     let fence = marked_fence_arrives(&mut p.s);
-    p.s.debug_world = true;
     neighbours_arrive(&mut p.s);
     assert!(chunk(&p.s, AT).root.get(FIELD).is_none());
-    assert!(state_string(&p.s, p.s.get(fence)).contains("east=false"));
+    assert!(state_string(&p.s, p.s.get(fence)).contains("east=true"));
     finish(p, dir);
 }
 
@@ -388,7 +385,7 @@ fn an_unfinished_chunk_writes_its_marks_like_the_game() {
     let status = crate::generation_nbt::TERRAIN;
     let mut root = compound(vec![
         ("DataVersion", Nbt::Int(crate::chunk::DATA_VERSION)),
-        ("Status", text(status)),
+        ("status", text(status)),
         ("xPos", Nbt::Int(AT.0)),
         ("zPos", Nbt::Int(AT.1)),
         (

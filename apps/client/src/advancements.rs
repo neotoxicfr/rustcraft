@@ -3,8 +3,8 @@
 
 use hashbrown::HashMap;
 
-use rc_proto_v777::advancements::{Added, UpdateAdvancements};
-use rc_proto_v777::item::ItemStack;
+use rc_packets::advancements::{Added, UpdateAdvancements};
+use rc_packets::item::ItemStack;
 use rc_text::Component;
 
 /// Frame of an advancement.
@@ -255,7 +255,7 @@ mod tests {
         Added {
             id: id.into(),
             parent: parent.map(Into::into),
-            display: Some(rc_proto_v777::advancements::Display {
+            display: Some(rc_packets::advancements::Display {
                 title: None,
                 description: None,
                 icon: ItemStack { item: 1, count: 1, added: Vec::new(), removed: Vec::new() },

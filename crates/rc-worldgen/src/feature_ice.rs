@@ -6,6 +6,7 @@ use crate::decor_blocks::State;
 use crate::decor_pred::Pred;
 use crate::decor_region::{Region, add};
 use crate::decor_rng::DecoRng;
+use crate::feature::Crevasse;
 
 pub fn blue_ice(cx: &mut Ctx, rng: &mut DecoRng, o: [i32; 3]) -> bool {
     let r = &mut *cx.r;
@@ -342,6 +343,184 @@ pub fn spike(cx: &mut Ctx, state: State, on: &Pred, replace: &Pred, rng: &mut De
                 }
             }
         }
+    }
+    true
+}
+
+// ---------------------------------------------------------------- Crevasse
+
+/// Column of a crevasse: its surface, the block found there, its lowest cell.
+struct Crack {
+    x: i32,
+    z: i32,
+    top: i32,
+    bottom: i32,
+    block: State,
+}
+
+/// Cells a crevasse may reach on each side of its origin: 8 steps, the cell their end falls in, the
+/// widest radius.
+const CRACK_REACH: i32 = 13;
+const CRACK_SIDE: i32 = 2 * CRACK_REACH + 1;
+
+/// Columns of a crevasse, found by position.
+struct Cracks {
+    origin: [i32; 3],
+    list: Vec<Crack>,
+    /// Rank + 1 in `list`, 0 without a column.
+    grid: [u16; (CRACK_SIDE * CRACK_SIDE) as usize],
+}
+
+impl Cracks {
+    fn cell(&self, x: i32, z: i32) -> Option<usize> {
+        let (dx, dz) = (x - self.origin[0] + CRACK_REACH, z - self.origin[2] + CRACK_REACH);
+        ((0..CRACK_SIDE).contains(&dx) && (0..CRACK_SIDE).contains(&dz)).then_some((dx * CRACK_SIDE + dz) as usize)
+    }
+
+    fn at(&self, x: i32, z: i32) -> Option<&Crack> {
+        let i = usize::from(self.grid[self.cell(x, z)?]);
+        i.checked_sub(1).map(|i| &self.list[i])
+    }
+
+    /// A neighbour column more than one block higher or lower.
+    fn steep(&self, c: &Crack) -> bool {
+        Dir::NESW.iter().any(|d| {
+            let q = add([c.x, 0, c.z], *d);
+            self.at(q[0], q[2]).is_some_and(|n| (n.top - c.top).abs() > 1)
+        })
+    }
+
+    /// Keeps the columns that a walk from the origin reaches without a steep step.
+    fn keep_connected(&mut self) {
+        let mut kept = [false; (CRACK_SIDE * CRACK_SIDE) as usize];
+        let mut todo = vec![[self.origin[0], self.origin[2]]];
+        while let Some([x, z]) = todo.pop() {
+            let Some(cell) = self.cell(x, z) else { continue };
+            if !kept[cell] && self.at(x, z).is_some_and(|c| !self.steep(c)) {
+                kept[cell] = true;
+                todo.extend(Dir::NESW.map(|d| add([x, 0, z], d)).map(|q| [q[0], q[2]]));
+            }
+        }
+        let mut list = std::mem::take(&mut self.list);
+        list.retain(|c| self.cell(c.x, c.z).is_some_and(|i| kept[i]));
+        list.sort_unstable_by_key(|c| (c.x, c.z));
+        self.grid.fill(0);
+        for (i, c) in list.iter().enumerate() {
+            if let Some(cell) = self.cell(c.x, c.z) {
+                self.grid[cell] = i as u16 + 1;
+            }
+        }
+        self.list = list;
+    }
+}
+
+/// First block to carve under open air, from `range / 2` above `p` down.
+fn crack_surface(r: &Region, c: &Crevasse, p: [i32; 3], range: i32) -> Option<i32> {
+    let b = r.b;
+    let from = p[1] + range / 2;
+    let mut open = b.is_air(r.get(p[0], from + 1, p[2]));
+    for y in (r.min_y.max(from - range)..=from).rev() {
+        if open && c.carvable.test(r, [p[0], y, p[2]]) {
+            return Some(y);
+        }
+        open = b.is_air(r.get(p[0], y, p[2]));
+    }
+    None
+}
+
+/// One half of the line: the columns around each step, narrower and shallower towards the end.
+fn crack_branch(r: &Region, c: &Crevasse, rng: &mut DecoRng, cracks: &mut Cracks, depth: i32, mut yaw: f32) {
+    let steps = c.max_length / 2;
+    let [ox, oy, oz] = cracks.origin;
+    let (mut x, mut z, mut surface) = (f64::from(ox), f64::from(oz), oy);
+    let mut turn = 0.0f32;
+    for step in 0..steps {
+        let (sin, cos) = crate::jmath::sincos(f64::from(yaw));
+        x += cos;
+        z += sin;
+        let direction = rng.next_gaussian() as f32;
+        let magnitude = rng.next_float();
+        turn = turn * 0.5 + direction * magnitude * c.twistiness;
+        yaw += turn * c.turn_factor;
+        let (bx, bz) = (x.floor() as i32, z.floor() as i32);
+        let Some(found) = crack_surface(r, c, [bx, surface, bz], c.cursor_search) else { continue };
+        surface = found;
+        let taper = 1.0 - step as f32 / steps as f32 * c.tapering;
+        let radius = (c.max_width as f32 * 0.5 * taper).max(0.5);
+        let max_depth = ((depth as f32 * taper) as i32).max(1);
+        let reach = radius.ceil() as i32;
+        for cx in bx - reach..=bx + reach {
+            for cz in bz - reach..=bz + reach {
+                let (dx, dz) = (cx - bx, cz - bz);
+                if (dx * dx + dz * dz) as f32 > radius * radius {
+                    continue;
+                }
+                let Some(cell) = cracks.cell(cx, cz).filter(|i| cracks.grid[*i] == 0) else { continue };
+                let Some(top) = crack_surface(r, c, [cx, surface, cz], c.column_search) else { continue };
+                let below = (1..max_depth).take_while(|d| c.carvable.test(r, [cx, top - d, cz])).count() as i32;
+                cracks.list.push(Crack { x: cx, z: cz, top, bottom: top - below, block: r.get(cx, top, cz) });
+                cracks.grid[cell] = cracks.list.len() as u16;
+            }
+        }
+    }
+}
+
+/// Carves a column from its surface down, water up to `fill_level`, and stops above a cell that
+/// would let the fluid of a neighbour in.
+fn carve_crack(r: &mut Region, c: &Crevasse, rng: &mut DecoRng, cracks: &Cracks, col: &Crack, fill_level: i32) {
+    let b = r.b;
+    let air = b.default_state(b.k.air);
+    let seal = |r: &mut Region, q: [i32; 3], placed: State| {
+        if !b.is(r.get_p(q), b.block(placed)) {
+            r.set_p(q, col.block, 2);
+        }
+    };
+    let mut carved = false;
+    for y in (col.bottom..=col.top).rev() {
+        let p = [col.x, y, col.z];
+        let filled = c.fill.get_opt(r, rng, p).filter(|_| y <= fill_level);
+        if filled.is_none() && Dir::NESW.iter().any(|d| b.fluid(r.get_p(add(p, *d))) != 0) {
+            break;
+        }
+        let state = filled.unwrap_or(air);
+        for d in Dir::NESW {
+            let q = add(p, d);
+            if !c.barrier.test(r, q) && cracks.at(q[0], q[2]).is_none_or(|n| y < n.bottom || y > n.top) {
+                seal(r, q, state);
+            }
+        }
+        r.set_p(p, state, 2);
+        let below = add(p, Dir::Down);
+        if filled.is_some() && y == col.bottom && !c.barrier.test(r, below) {
+            seal(r, below, state);
+        }
+        carved = true;
+    }
+    let top = [col.x, col.top, col.z];
+    if carved && let Some(s) = c.surface.get_opt(r, rng, top) {
+        r.set_p(top, s, 2);
+    }
+}
+
+pub fn crevasse(cx: &mut Ctx, c: &Crevasse, rng: &mut DecoRng, o: [i32; 3]) -> bool {
+    let r = &mut *cx.r;
+    let depth = c.carve_depth.sample(rng);
+    if o[1] <= r.min_y + depth {
+        return false;
+    }
+    let yaw = rng.next_float() * std::f32::consts::TAU;
+    let fill_depth = c.fill_depth.sample(rng);
+    let mut cracks = Cracks { origin: o, list: Vec::new(), grid: [0; (CRACK_SIDE * CRACK_SIDE) as usize] };
+    crack_branch(r, c, rng, &mut cracks, depth, yaw);
+    crack_branch(r, c, rng, &mut cracks, depth, yaw + std::f32::consts::PI);
+    cracks.keep_connected();
+    if (cracks.list.len() as i32) < c.min_footprint {
+        return false;
+    }
+    let Some(lowest) = cracks.list.iter().map(|c| c.top).min() else { return false };
+    let fill_level = (o[1] - fill_depth).min(lowest - 1);
+    for col in &cracks.list {
+        carve_crack(r, c, rng, &cracks, col, fill_level);
     }
     true
 }

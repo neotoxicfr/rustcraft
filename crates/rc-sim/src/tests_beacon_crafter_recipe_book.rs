@@ -20,9 +20,9 @@ struct W {
 const Y: i32 = -60;
 
 fn world(tag: &str) -> W {
-    let data = rc_testdata::version_data().expect("26.3 data cache missing");
+    let data = rc_testdata::version_data().expect("game data cache missing");
     let data = Arc::new(data);
-    assert!(crate::registries::client_jar(&data).is_some(), "26.3 client jar missing");
+    assert!(crate::registries::client_jar(&data).is_some(), "client jar missing");
     let name = format!("rc-beacon-crafter-{tag}-{}", std::process::id());
     let dir = rc_testdata::scratch(std::env::temp_dir().join(name));
     let mut w = crate::newworld::NewWorld::new(tag);
@@ -57,7 +57,7 @@ impl W {
         let id = self.p.s.sound_id(name).expect("known sound");
         evs.iter()
             .filter(
-                |e| matches!(e, Event::Sound(s) if matches!(s.sound, rc_proto_v777::play::SoundRef::Id(i) if i == id)),
+                |e| matches!(e, Event::Sound(s) if matches!(s.sound, rc_packets::play::SoundRef::Id(i) if i == id)),
             )
             .count()
     }
@@ -125,7 +125,7 @@ fn beacon_tick_menu_effects() {
     w.tick(&mut evs);
     assert!(w.p.s.use_block_or_bed(b), "beacon: click not handled");
     let m = w.p.s.life.menu.as_ref().expect("beacon menu open");
-    assert_eq!((m.kind, m.menu_type(), m.len()), (Kind::Beacon, 9, 37));
+    assert_eq!((m.kind, m.menu_type(), m.len()), (Kind::Beacon, 10, 37));
     assert_eq!(m.data, vec![0, 0, 0]);
     // Multiple of 80: one tier, activation, advancement.
     w.until_pulse(&mut evs);
@@ -417,7 +417,7 @@ impl crate::menus::Env for Env<'_> {
     fn can_smelt(&self, _s: &Stack, _kind: u8) -> bool {
         false
     }
-    fn hashed(&self, _s: Option<&Stack>) -> Option<rc_proto_v777::container::FingerprintedStack> {
+    fn hashed(&self, _s: Option<&Stack>) -> Option<rc_packets::container::FingerprintedStack> {
         None
     }
 }

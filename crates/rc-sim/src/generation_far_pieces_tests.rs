@@ -100,7 +100,7 @@ fn far_chest_corridor_reaches_the_saved_starting_chunk() {
 /// The generation thread's worker (without its thread) on the world in `dir`.
 pub(super) fn worker_on(dir: &std::path::Path) -> (super::Worker, crossbeam_channel::Receiver<super::Out>) {
     const DIM: &str = crate::dims::OVERWORLD;
-    let data = std::sync::Arc::new(rc_testdata::version_data().expect("26.3 data"));
+    let data = std::sync::Arc::new(rc_testdata::version_data().expect("game data"));
     let jar = crate::registries::client_jar(&data).expect("client jar");
     let regs = crate::registries::load(&jar, &data).expect("registries");
     let (tx, rx) = crossbeam_channel::unbounded();

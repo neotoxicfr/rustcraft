@@ -407,7 +407,7 @@ impl Server {
                         // To every player in game the bar shows to, only when its progress changed.
                         if b.set_value_or_max(*max, value) {
                             let progress = b.progress();
-                            self.bar_send(&self.cmd.bars[k], rc_proto_v777::play::BossOp::Progress(progress));
+                            self.bar_send(&self.cmd.bars[k], rc_packets::play::BossOp::Progress(progress));
                         }
                     }
                     self.cmd.bars_dirty |= changed;
@@ -991,7 +991,7 @@ impl Server {
 
     /// Runs a function or a function tag (`execute if function`): the first one that returns a
     /// result stops the following ones. The value returned (0 without `return`), or `None` when
-    /// `name` designates no function (a tag unknown or empty) or when a function was given up
+    /// `name` designates no function (an empty tag) or when a function was given up
     /// without a result (the following ones do not run).
     pub fn call_functions(&mut self, s: &Src, name: &str) -> Result<Option<i32>, Fail> {
         let ids = self.function_ids(name)?;
@@ -1035,8 +1035,8 @@ impl Server {
         last
     }
 
-    /// Ids designated by `name` (`#tag` or function). A tag nobody defined holds no function, like
-    /// the game's tag lookup with an empty list as default; only an unknown function is refused.
+    /// Ids designated by `name` (`#tag` or function). A function or a tag nobody defined is refused; a
+    /// tag may hold no function.
     pub(super) fn function_ids(&self, name: &str) -> Result<FunctionIds, Fail> {
         if let Some(t) = name.strip_prefix('#') {
             let t = args::id(t);
@@ -1044,7 +1044,7 @@ impl Server {
                 Some(v) if self.cmd.paths.function_cache => FunctionIds::Tag(v.clone()),
                 // Former path: the member list copied at each call.
                 Some(v) => FunctionIds::Tag(Arc::from(v.to_vec())),
-                None => FunctionIds::Tag(Arc::from(Vec::new())),
+                None => return Err(Fail(tr!("arguments.function.tag.unknown", t))),
             });
         }
         let id = args::id(name);
@@ -1089,7 +1089,13 @@ impl Server {
                 }
                 Ok(lines)
             }
-            Err((command, msg)) => Err(Fail(tr!("commands.function.error.parse", id.to_owned(), command, msg))),
+            Err((command, super::Wrong::Unreadable(msg))) => {
+                Err(Fail(tr!("commands.function.error.parse", id.to_owned(), command, msg)))
+            }
+            Err((_, super::Wrong::Misplaced(why))) => {
+                let why = format!("Failed to validate function '{id}': {why}");
+                Err(Fail(tr!("commands.function.error.validation", id.to_owned(), why)))
+            }
         }
     }
 
@@ -1318,18 +1324,15 @@ impl Server {
     }
 
     /// What `schedule function` waits for, like the game's function argument: a known function or
-    /// any tag; (queue id, identifier shown, message key). The id is complete (`minecraft:`
+    /// tag, even empty; (queue id, identifier shown, message key). The id is complete (`minecraft:`
     /// added), so `foo` and `minecraft:foo` are the same entry.
     fn schedule_target(&self, name: &str) -> Result<(String, String, &'static str), Fail> {
-        // The game looks a tag up with an empty list as default, so an unknown tag is accepted
-        // (and runs nothing when due); only an unknown function is refused.
-        if let Some(tag) = name.strip_prefix('#') {
-            let tag = args::id(tag);
-            return Ok((format!("#{tag}"), tag, "commands.schedule.created.tag"));
-        }
         match self.function_ids(name)? {
             FunctionIds::One(id) => Ok((id.clone(), id, "commands.schedule.created.function")),
-            FunctionIds::Tag(_) => unreachable!("names without `#` designate one function"),
+            FunctionIds::Tag(_) => {
+                let tag = args::id(name.trim_start_matches('#'));
+                Ok((format!("#{tag}"), tag, "commands.schedule.created.tag"))
+            }
         }
     }
 
@@ -1530,8 +1533,8 @@ mod dimension_and_return_tests {
     /// Flat world with pack `rr`: functions that give their frame up with `return run`, then stop
     /// on an error (a tag holding no function, an unknown dimension) or call one another.
     fn world_with_pack(tag: &str) -> Probe {
-        let data = Arc::new(rc_testdata::version_data().expect("return run tests: 26.3 data cache missing"));
-        assert!(crate::registries::client_jar(&data).is_some(), "return run tests: 26.3 client jar missing");
+        let data = Arc::new(rc_testdata::version_data().expect("return run tests: game data cache missing"));
+        assert!(crate::registries::client_jar(&data).is_some(), "return run tests: client jar missing");
         let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-return-run-{tag}-{}", std::process::id())));
         let mut w = NewWorld::new(tag);
         w.seed = 1;
@@ -1544,7 +1547,7 @@ mod dimension_and_return_tests {
             std::fs::create_dir_all(file.parent().expect("parent")).expect("pack folder");
             std::fs::write(file, body).expect("pack file");
         };
-        write("pack.mcmeta", r#"{"pack":{"description":"rr","min_format":121,"max_format":121}}"#);
+        write("pack.mcmeta", r#"{"pack":{"description":"rr","min_format":129,"max_format":129}}"#);
         write("data/rr/tags/function/empty.json", r#"{"values":[]}"#);
         write("data/rr/function/notag.mcfunction", "return run function #rr:empty\nreturn 7\n");
         write("data/rr/function/badstep.mcfunction", "return run execute in minecraft:nope run say a\nreturn 7\n");

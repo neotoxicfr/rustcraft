@@ -5,7 +5,7 @@
 use glam::{Mat4, Vec3};
 use rc_client::EntityEvent;
 use rc_client::misc::MinecartStep;
-use rc_proto_v777::entity::AddEntity;
+use rc_packets::entity::AddEntity;
 
 use crate::entities::{Entities, Interp};
 use crate::entity_render::improved_minecart_pose;
@@ -133,7 +133,7 @@ fn an_improved_cart_is_raised_along_its_tilt() {
 /// Off the rails it makes no rolling sound; on one, or just above it on a slope, it does.
 #[test]
 fn improved_carts_are_silent_off_the_rails() {
-    let data = rc_testdata::version_data().expect("26.3 version data missing");
+    let data = rc_testdata::version_data().expect("version data missing");
     let rail = data.block_named("minecraft:powered_rail").expect("powered rail").default_state;
     let silent = |improved: bool, y: f64, at: i32| {
         let mut all = cart_and_pig(improved);

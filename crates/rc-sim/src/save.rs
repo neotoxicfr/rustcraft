@@ -526,7 +526,7 @@ pub(crate) fn write_level_version(d: &mut Nbt, brand: Option<&str>) {
             ("Snapshot".into(), Nbt::Byte(0)),
             ("Series".into(), text("main")),
             ("Id".into(), Nbt::Int(current)),
-            ("Name".into(), text(rc_proto_v777::GAME_VERSION)),
+            ("Name".into(), text(rc_data::game::VERSION)),
         ]),
     );
     set(d, "DataVersion", Nbt::Int(current));
@@ -709,7 +709,7 @@ mod writer_tests {
     /// its thrower's inventory never land on disk in the wrong order (the entities went first).
     #[test]
     fn player_file_queued_before_the_entities() {
-        let data = std::sync::Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+        let data = std::sync::Arc::new(rc_testdata::version_data().expect("version data missing"));
         let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-save-order-{}", std::process::id())));
         let mut nw = crate::newworld::NewWorld::new("order");
         nw.preset = crate::newworld::Preset::Flat;

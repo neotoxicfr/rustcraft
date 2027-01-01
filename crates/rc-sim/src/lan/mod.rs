@@ -107,8 +107,8 @@ use std::sync::atomic::Ordering;
 use crossbeam_channel::{Receiver, Sender};
 use rc_client::{ChatTag, EntityEvent, Event};
 use rc_proto::varint::write_varint;
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::players::{InfoEntry, InfoUpdate, action};
+use rc_packets::entity::Meta;
+use rc_packets::players::{InfoEntry, InfoUpdate, action};
 use smallvec::SmallVec;
 
 use crate::mobs::track::{PlayerPlace, PlayerTracker};
@@ -184,7 +184,7 @@ impl ChunkFlow {
 #[derive(Default)]
 pub struct GuestNet {
     /// Profile properties (signed skin); empty offline.
-    pub properties: Vec<rc_proto_v777::players::Property>,
+    pub properties: Vec<rc_packets::players::Property>,
     /// Smoothed latency (ms), like the game: (old × 3 + measurement) / 4.
     pub latency: i32,
     /// Last keep-alive send (`None`: not yet counted).
@@ -715,7 +715,7 @@ impl Server {
             tags,
             stop: std::sync::atomic::AtomicBool::new(false),
             icon: conn::world_icon(&self.world),
-            keys: std::sync::OnceLock::new(),
+            authenticated: true,
             host: (self.name.clone(), self.uuid),
             status: std::sync::Mutex::new(None),
             features: self.features.clone(),
@@ -1038,7 +1038,7 @@ impl Server {
         let i = l.guests.len() - 1;
         eprintln!("lan: {} joined the game (entity {id})", j.name);
         // Guest enters the game: like the host, then the items and orbs already there. The other
-        // players and the mobs: by their tracking (`lan_broadcast_players`, `update_mob_observers`),
+        // players and the mobs: by their tracking (`lan_show_players`, `update_mob_observers`),
         // once the guest's chunks have reached it.
         self.as_guest(i, |sv| {
             sv.note_arrival();
@@ -1688,9 +1688,10 @@ impl Server {
     /// observers and paired again as the new entity; as an observer, it is told every player it saw
     /// again.
     ///
-    /// Before anything of the world moves, like the game's: the players as their packets have just
-    /// left them and as their own ticks left them the tick before.
-    pub(crate) fn lan_broadcast_players(&mut self) {
+    /// This part, the pairing, comes before anything of the world moves, like the game's: the players as
+    /// their packets have just left them and as their own ticks left them the tick before. The changes
+    /// go once the world has ticked ([`Self::tell_players_changes`]).
+    pub(crate) fn lan_show_players(&mut self) {
         self.lan_tell_changed_effects();
         // The trackers, and the working buffer of the last pass, emptied, taken out while the players
         // are borrowed: a pass where nothing changes allocates nothing.
@@ -1749,16 +1750,91 @@ impl Server {
                 }
             }
         }
-        // Changes since the last tick. An observer paired just above was given the state last told
-        // to the others: it hears of them too.
+        drop(list);
+        if let Some(l) = &mut self.lan {
+            l.pairs_next = std::mem::replace(&mut l.pairs, pairs);
+            l.pairs_next.clear();
+            l.trackers = trackers;
+        }
+        for (who, e) in out {
+            self.send_to(who, e);
+        }
+    }
+
+    /// End of the tick of the world the server works in, before the own tick of its players: their
+    /// changes since its last one, then the velocities their hurts asked for. Those of the players of the
+    /// other worlds wait for the end of theirs.
+    pub(crate) fn tell_players_changes(&mut self) {
+        // The guest a world away from the host's ticks with is told of like the others, from its seat.
+        let seat = self.installed_seat();
+        self.switch_installed_player(None);
+        self.sync_guests_reaches();
+        self.lan_tell_players_moves();
+        self.send_requested_velocities();
+        self.switch_installed_player(seat);
+    }
+
+    /// The reaches of the mode of this world's guests, which their world part gives them before the
+    /// changes of the tick are told: ours comes with their own tick, after them.
+    fn sync_guests_reaches(&mut self) {
+        let Some(reach) = self.data.registry_id("minecraft:attribute", "minecraft:block_interaction_range") else {
+            return;
+        };
+        let world = self.dim.name.as_str();
+        let waits = |g: &Guest| {
+            g.joined
+                && g.ctx.as_deref().is_some_and(|c| {
+                    c.client_world == world
+                        && !c.vit.removed_after_death()
+                        && c.attrs.reaches_wait(c.game_mode == 1, reach as i32)
+                })
+        };
+        let Some(l) = &self.lan else { return };
+        let waiting: SmallVec<[usize; GUEST_SEATS]> =
+            l.guests.iter().enumerate().filter(|(_, g)| waits(g)).map(|(k, _)| k).collect();
+        for i in waiting {
+            self.as_guest(i, Server::sync_reaches);
+        }
+    }
+
+    /// Changes of the players of this world since its last tick, to those who see them. An observer
+    /// paired at the head of the tick was given the state last told to the others: it hears of them too.
+    fn lan_tell_players_moves(&mut self) {
+        let Some(mut trackers) = self.lan.as_mut().map(|l| std::mem::take(&mut l.trackers)) else { return };
+        let Some(l) = &self.lan else { return };
+        let pairs = &l.pairs;
+        let mut list: SmallVec<[Shown<'_>; 1 + GUEST_SEATS]> = SmallVec::new();
+        list.push(self.shown_host());
+        list.extend(
+            l.guests
+                .iter()
+                .enumerate()
+                .filter(|(_, g)| g.joined)
+                .filter_map(|(k, g)| Some(Shown::guest(k, g.ctx.as_deref()?))),
+        );
+        let mut out: Vec<(Option<usize>, Event)> = Vec::new();
         // One removed from the world after its death is tracked no more, not even for itself.
         let mut told: SmallVec<[i32; 1 + GUEST_SEATS]> = SmallVec::new();
-        for t in list.iter().filter(|t| !t.removed) {
+        // Those of this world, and those who left it during its tick.
+        let mut gone_by: SmallVec<[i32; 1 + GUEST_SEATS]> = SmallVec::new();
+        let world = self.dim.name.as_str();
+        for t in &list {
+            if t.world == world || trackers.get(&t.id).is_some_and(|tracker| tracker.world() == world) {
+                gone_by.push(t.id);
+            }
+        }
+        for t in list.iter().filter(|t| !t.removed && t.world == world) {
             let id = t.id;
+            // Gone to another world since: its tracking begins there at the end of the players' ticks.
+            let Some(tracker) = trackers.get_mut(&id).filter(|tracker| tracker.world() == t.world) else { continue };
+            // What the tick of the world changed at once.
+            let mut data = t.entity_data.borrow_mut();
+            data.set_shared_flags(entity_data::BY_PACKET, t.shared_flags);
+            data.record(&t.changed_at_once, true);
+            drop(data);
             // Every value written since the last send, in one packet like the game's tracker, then
             // the attributes changed since.
             let values = t.entity_data.borrow_mut().take_unsent();
-            let tracker = trackers.get_mut(&id).expect("made above");
             let Some(moves) = tracker.tick(id, &t.place, !values.is_empty()) else { continue };
             told.push(id);
             // The velocity asked for goes to the player itself elsewhere; its moves never do.
@@ -1782,18 +1858,27 @@ impl Server {
             }
         }
         drop(list);
-        self.life.attrs.motion.tracked(told.contains(&self.player_id));
+        if gone_by.contains(&self.player_id) {
+            self.life.attrs.motion.tracked(told.contains(&self.player_id));
+        }
         if let Some(l) = &mut self.lan {
-            l.pairs_next = std::mem::replace(&mut l.pairs, pairs);
-            l.pairs_next.clear();
             l.trackers = trackers;
             for c in l.guests.iter_mut().filter_map(|g| g.ctx.as_deref_mut()) {
-                c.attrs.motion.tracked(told.contains(&c.player_id));
+                if gone_by.contains(&c.player_id) {
+                    c.attrs.motion.tracked(told.contains(&c.player_id));
+                }
             }
         }
         for (who, e) in out {
             self.send_to(who, e);
         }
+    }
+
+    /// The whole tracking of the players at once, nothing moving in between.
+    #[cfg(test)]
+    pub(crate) fn lan_broadcast_players(&mut self) {
+        self.lan_show_players();
+        self.lan_tell_players_moves();
     }
 
     /// The particles and flags of the effects changed since the last pass, for the one that begins.
@@ -1861,7 +1946,7 @@ impl Server {
                     changed.drain(..2);
                 }
                 if !changed.is_empty() {
-                    let slots: rc_proto_v777::entity::Equipment =
+                    let slots: rc_packets::entity::Equipment =
                         changed.iter().map(|&i| (i as u8, self.net(t.equip[i]))).collect();
                     evs.push(EntityEvent::Equipment { id, slots });
                 }
@@ -1893,7 +1978,7 @@ impl Server {
     /// those went out: each one only goes out again when it changes.
     fn pair_player(&self, t: &Shown<'_>, tracker: &PlayerTracker) -> Vec<Event> {
         let (pos, yaw, pitch, head_yaw, velocity) = tracker.last_told();
-        let add = Event::Entity(EntityEvent::Add(Box::new(rc_proto_v777::entity::AddEntity {
+        let add = Event::Entity(EntityEvent::Add(Box::new(rc_packets::entity::AddEntity {
             id: t.id,
             uuid: t.uuid,
             kind: self.entity_kind_id("minecraft:player"),
@@ -1913,7 +1998,7 @@ impl Server {
         if !attributes.is_empty() {
             evs.push(Event::Attributes { entity: t.id, attributes });
         }
-        let slots: rc_proto_v777::entity::Equipment =
+        let slots: rc_packets::entity::Equipment =
             t.equip.iter().enumerate().filter_map(|(i, s)| Some((i as u8, self.net(Some((*s)?))))).collect();
         if !slots.is_empty() {
             evs.push(Event::Entity(EntityEvent::Equipment { id: t.id, slots }));
@@ -2171,7 +2256,7 @@ impl Server {
     }
 
     /// Properties of a guest's verified profile (empty offline or unknown).
-    pub(crate) fn lan_properties(&self, uuid: u128) -> Vec<rc_proto_v777::players::Property> {
+    pub(crate) fn lan_properties(&self, uuid: u128) -> Vec<rc_packets::players::Property> {
         self.lan
             .as_ref()
             .and_then(|l| l.guests.iter().find(|g| g.uuid == uuid))

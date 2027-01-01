@@ -1121,7 +1121,7 @@ mod tests {
             dims: vec![[0.5, 0.9, 0.54, 0.5]],
             ..Default::default()
         };
-        let add = rc_proto_v777::entity::AddEntity {
+        let add = rc_packets::entity::AddEntity {
             id: 7,
             uuid: 7,
             kind: 0,

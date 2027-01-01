@@ -2,7 +2,7 @@
 //! rules (no value read off our own code). Test world required (`RUSTCRAFT_SOLO_WORLD`).
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use crate::commands::ents::E;
 use crate::minecart::CKind;

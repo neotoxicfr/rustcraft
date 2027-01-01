@@ -5,7 +5,7 @@
 
 use rc_client::Event;
 use rc_data::PropKey;
-use rc_proto_v777::play::{SoundPacket, SoundRef};
+use rc_packets::play::{SoundPacket, SoundRef};
 
 use super::g6f01_tests::{W, Y, stack, world};
 use super::*;
@@ -475,38 +475,28 @@ fn bench_g5f09_tables() {
         let c = s.chunks.get(&(p[0] >> 4, p[2] >> 4)).and_then(Option::as_ref);
         let ly = p[1] - s.dim.height.min_y;
         let b = c.and_then(|c| c.sections.get((ly >> 4) as usize)).map(|sec| {
-            sec.biomes.get(((((ly & 15) >> 2) << 4) | (((p[2] & 15) >> 2) << 2) | ((p[0] & 15) >> 2)) as usize)
+            sec.biomes.get(rc_world::block_index((p[0] & 15) as usize, (ly & 15) as usize, (p[2] & 15) as usize))
         });
         let name = b.and_then(|b| s.states.biome_names.get(b as usize));
         k += name.and_then(|nm| s.data.biomes.iter().find(|x| &x.name == nm)).map_or(0, |b| b.name.len());
     }
     let old = t.elapsed().as_secs_f64() * 1e9 / m as f64;
-    eprintln!("biome of a block: index + zoom {new:.1} ns, name without zoom {old:.1} ns ({k})");
+    eprintln!("biome of a block: index {new:.1} ns, name {old:.1} ns ({k})");
 }
 
-/// Biome zoom on the server side: a block whose blurred zoom falls in the neighbouring quart takes
-/// the biome of that quart (snow, freeze, rain).
+/// Each block has its own biome, up to the edges `/fillbiome` was given (snow, freeze, rain).
 #[test]
-fn server_biome_uses_zoom() {
-    let mut w = world("zoom");
-    // Quart (2, ., 2) of blocks 8..11 in snowy plains over the whole useful height.
-    w.cmd(&format!("fillbiome 8 {} 8 11 {} 11 minecraft:snowy_plains", Y - 4, Y + 7));
-    let seed = w.p.s.wgs.zoom_seed;
-    // Blocks whose own quart and zoomed quart differ on either side of the boundary.
-    let inside = |q: (i32, i32)| q == (2, 2);
-    let mut checked = 0;
+fn each_block_has_its_own_biome() {
+    let mut w = world("own-biome");
+    w.cmd(&format!("fillbiome 9 {} 10 14 {} 11 minecraft:snowy_plains", Y - 1, Y + 1));
     for x in 0..20 {
         for z in 0..20 {
-            let (qx, qy, qz) = rc_worldgen::biome::zoom(seed, x, Y, z);
-            assert!((-16..=-14).contains(&qy), "vertical quart filled");
-            let (zoomed, own) = (inside((qx, qz)), inside((x >> 2, z >> 2)));
-            if zoomed != own {
-                let want = if zoomed { "minecraft:snowy_plains" } else { "minecraft:plains" };
-                let b = w.p.s.biome_of([x, Y, z]).map(|b| b.name.clone());
-                assert_eq!(b.as_deref(), Some(want), "block {:?}", [x, Y, z]);
-                checked += 1;
+            for y in Y - 3..Y + 4 {
+                let inside = (9..=14).contains(&x) && (10..=11).contains(&z) && (Y - 1..=Y + 1).contains(&y);
+                let want = if inside { "minecraft:snowy_plains" } else { "minecraft:plains" };
+                let b = w.p.s.biome_of([x, y, z]).map(|b| b.name.clone());
+                assert_eq!(b.as_deref(), Some(want), "block {:?}", [x, y, z]);
             }
         }
     }
-    assert!(checked > 0, "at least one block whose zoom changes quart");
 }

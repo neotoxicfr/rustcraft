@@ -3,7 +3,7 @@
 
 use crate::entities::Entities;
 use rc_client::EntityEvent;
-use rc_proto_v777::entity::AddEntity;
+use rc_packets::entity::AddEntity;
 
 /// Every registry type spawned once (id = type id).
 fn every_type() -> Entities {

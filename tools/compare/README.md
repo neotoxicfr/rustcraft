@@ -80,6 +80,10 @@ The decoration of a chunk writes into its neighbours, so the terrain depends on 
 decorated: that of the threads in the real game, one of the possible ones in the reference, which writes it down.
 Our side replays this order. A scene then has no reason to differ; the fault of the domain is the same order from the end.
 
+`--from OLD` goes on with an old world instead: both sides load it, bring it to this version and make the chunks asked
+for next to its own. `tools/extractor/reference/old_worlds.py` makes these worlds, kept outside the repository; without
+them, the scenes `old-*` cannot be played.
+
 Not compared: the light, what the game draws from its clock, and what `NOT_HELD` in `worldgen.py` names. The chunks
 stay as the generation leaves them, before their first tick. `scenes/waking` and `scenes/waking-nether` play what follows, on
 chunks the game made: the columns of bubbles, the shapes, the mushrooms and the fluids which settle once a chunk ticks.

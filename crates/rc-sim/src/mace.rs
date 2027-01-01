@@ -121,8 +121,7 @@ impl Server {
             (true, false) => "minecraft:item.mace.smash_ground",
             (false, _) => "minecraft:item.mace.smash_air",
         };
-        let cat = Self::mob_sound_source(m);
-        self.world_sound(sound, cat, m.pos(), 1.0, 1.0);
+        self.mob_sound(m, sound, 1.0, 1.0);
         let name = crate::nbtio::uuid_text(m.uuid);
         self.ghost_push(m);
         self.smash_knockback(Ent::Mob(m.id), &name, fall, t);

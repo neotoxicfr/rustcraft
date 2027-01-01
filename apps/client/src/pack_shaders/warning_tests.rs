@@ -38,7 +38,7 @@ fn shaders(by_pack: Vec<PackShaders>, unjudged: Option<Unjudged>) -> PackShaderS
 /// The families a pack replaces, with those Rustcraft draws the way of the packs, give what to say.
 #[test]
 fn each_family_has_its_case() {
-    const EVERYTHING: &[&str] = &["terrain", "text", "lightmap", "sky", "screenquad", EFFECTS];
+    const EVERYTHING: &[&str] = &["terrain", "text", "lightmap", "sky", "screentriangle", EFFECTS];
     let of = |programs: &[&str], chains: &[&str], unjudged: Option<Unjudged>, drawn: &[&str]| {
         let s = shaders(vec![pack("p", programs, chains)], unjudged);
         case(&s, &s.replaced.by_pack[0], drawn)
@@ -47,7 +47,8 @@ fn each_family_has_its_case() {
     assert_eq!(of(&[terrain, text], &[], None, EVERYTHING), Some(Case::Terrain));
     assert_eq!(of(&[text], &[], None, EVERYTHING), Some(Case::Slower));
     // No noticeable cost: nothing to say.
-    let free = ["minecraft:core/lightmap", "minecraft:core/sky", "minecraft:core/screenquad", "minecraft:post/invert"];
+    let free =
+        ["minecraft:core/lightmap", "minecraft:core/sky", "minecraft:core/screentriangle", "minecraft:post/invert"];
     assert_eq!(of(&free, &["minecraft:invert", "mine:good"], None, EVERYTHING), None);
     // Not all of it is drawn.
     assert_eq!(of(&[terrain, text], &[], None, &["terrain"]), Some(Case::PartlyIgnored));
@@ -75,7 +76,7 @@ fn each_family_has_its_case() {
     refused.left_out.insert(free[1].to_owned());
     assert_eq!(case(&refused, &refused.replaced.by_pack[0], DRAWN), Some(Case::PartlyIgnored));
     // So are those with a moment of their own, and the full-screen copies. They were said to be ignored.
-    let copies = ["blit_depth", "blit_screen", "integrate_depth"].map(|name| format!("minecraft:core/{name}"));
+    let copies = ["blit_depth_bounds", "blit_screen", "integrate_depth"].map(|name| format!("minecraft:core/{name}"));
     let copies = copies.each_ref().map(String::as_str);
     assert_eq!(of(&copies, &["minecraft:blur", "minecraft:entity_outline"], None, DRAWN), None);
     // The entities are too, slower than ours; the terrain takes memory besides.
@@ -100,7 +101,7 @@ fn each_family_has_its_case() {
 /// The programs and the effects known here are exactly those the installed game draws with.
 #[test]
 fn the_programs_are_those_of_the_game() {
-    let Some(install) = need(rc_data::locate(VERSION).ok(), "26.3 installation") else { return };
+    let Some(install) = need(rc_data::locate(VERSION).ok(), "game installation") else { return };
     let table = rc_data::shader_table(VERSION).expect("pipelines");
     let used: BTreeSet<&str> = table.pipelines.iter().flat_map(|p| [&*p.vertex, &*p.fragment]).collect();
     let game = Assets::for_install(&install.client_jar, &[], None).expect("game");
@@ -123,7 +124,7 @@ fn the_programs_are_those_of_the_game() {
 /// What the packs screen finds in the files of a pack, over the installed game.
 #[test]
 fn a_pack_is_looked_at_alone() {
-    let Some(install) = need(rc_data::locate(VERSION).ok(), "26.3 installation") else { return };
+    let Some(install) = need(rc_data::locate(VERSION).ok(), "game installation") else { return };
     if need(rc_pack_shaders::Judge::open(&install), "compiler of the installed game").is_none() {
         return;
     }
@@ -237,11 +238,11 @@ fn the_sentences_follow_the_language() {
         ),
         (
             "Shaders ignorés",
-            "Compilateur de shaders du jeu introuvable. Lance une fois Minecraft 26.3 avec le lanceur officiel, puis \
+            "Compilateur de shaders du jeu introuvable. Lance une fois Minecraft {VERSION} avec le lanceur officiel, puis \
              recharge les packs.",
         ),
     ]
-    .map(|(title, message)| (title, message.to_owned())));
+    .map(|(title, message)| (title, message.replace("{VERSION}", VERSION))));
     let english = all(&mine, "en_us");
     assert_eq!(english, [
         ("Pack with shaders", "Mine replaces some of the game's shaders: rendering may be slower while it is on."),
@@ -252,11 +253,11 @@ fn the_sentences_follow_the_language() {
         ),
         (
             "Shaders ignored",
-            "The game's shader compiler was not found. Run Minecraft 26.3 once from the official launcher, then reload \
+            "The game's shader compiler was not found. Run Minecraft {VERSION} once from the official launcher, then reload \
              the packs.",
         ),
     ]
-    .map(|(title, message)| (title, message.to_owned())));
+    .map(|(title, message)| (title, message.replace("{VERSION}", VERSION))));
     assert_eq!((all(&mine, "fr_ca"), all(&mine, "fra_de")), (french, english));
 
     let ignored = |owner, lang| text(Case::PartlyIgnored, &owner, lang).1;

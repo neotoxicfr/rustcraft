@@ -1,19 +1,21 @@
 //! F3 debug screen (`docs/specs/debug-f3.md`): entries and statuses, profiles,
-//! `debug-profile.json`, line collection, two-column layout, drawing.
+//! `debug-profile.json`, collection of the facts and lines; [`groups`]: columns and drawing.
 //!
 //! Cost: nothing is collected or drawn while no text entry is active (F3 closed,
-//! default profile). Open: about thirty lines formatted per frame; the formatting
-//! (styled characters, width) is redone only for the lines that changed.
+//! default profile). Open: about thirty facts formatted per frame; the formatting
+//! (styled characters, width) is redone only for the texts that changed.
 
 use hashbrown::HashSet;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use rc_text::StyledChar;
-
 use crate::gui::Gui;
 // The game's `%.Nf` (half up on the shortest digits), for every real of the lines.
 use crate::tech_blocks::java_fixed as jfix;
+
+pub(crate) mod groups;
+
+use groups::{Collector, Drawing, Group, green, red, white};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Status {
@@ -75,9 +77,11 @@ pub const ENTRIES: &[EntryDef] = &[
     w("biome", false),
     r("chunk_borders"),
     w("chunk_generation_stats", false),
+    w("chunk_load_status", false),
     w("chunk_render_stats", true),
     r("chunk_section_octree"),
     r("chunk_section_paths"),
+    w("chunk_section_status", false),
     r("chunk_section_visibility"),
     w("chunk_source_stats", true),
     w("day_count", false),
@@ -90,12 +94,12 @@ pub const ENTRIES: &[EntryDef] = &[
     t("gpu_utilization", true),
     w("heightmap", false),
     w("light_levels", false),
+    w("lightmap_texture", true),
     w("local_difficulty", false),
     w("looking_at_block_state", false),
     w("looking_at_block_tags", false),
-    // Without a world, these two still make their group, empty: it counts in the columns.
-    t("looking_at_entity", false),
-    t("looking_at_entity_tags", false),
+    w("looking_at_entity", false),
+    w("looking_at_entity_tags", false),
     w("looking_at_fluid_state", false),
     w("looking_at_fluid_tags", false),
     t("memory", true),
@@ -170,88 +174,12 @@ impl Profile {
     }
 }
 
-/// Charts: pie chart (F3+1), frames (2), network (3), light map (4).
+/// Charts: pie chart (F3+1), frames (2), network (3).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Chart {
     Profiler = 0,
     Fps = 1,
     Network = 2,
-    Lightmap = 3,
-}
-
-/// Lines collected for a frame (empty string: empty row).
-#[derive(Default)]
-pub struct Collector {
-    left: Vec<String>,
-    right: Vec<String>,
-    normal: Vec<String>,
-    groups: Vec<(&'static str, Vec<String>)>,
-}
-
-impl Collector {
-    fn clear(&mut self) {
-        self.left.clear();
-        self.right.clear();
-        self.normal.clear();
-        self.groups.clear();
-    }
-
-    /// Priority line: on the left as long as the left is not longer.
-    pub fn priority(&mut self, s: String) {
-        if self.left.len() > self.right.len() {
-            self.right.push(s);
-        } else {
-            self.left.push(s);
-        }
-    }
-
-    pub fn line(&mut self, s: String) {
-        self.normal.push(s);
-    }
-
-    /// Named group (created empty if needed, order of first appearance).
-    pub fn group(&mut self, name: &'static str) -> &mut Vec<String> {
-        let i = match self.groups.iter().position(|g| g.0 == name) {
-            Some(i) => i,
-            None => {
-                self.groups.push((name, Vec::new()));
-                self.groups.len() - 1
-            }
-        };
-        &mut self.groups[i].1
-    }
-
-    /// Assembly of the columns (§ 2.3), footer not included.
-    fn assemble(&mut self) {
-        if !self.left.is_empty() {
-            self.left.push(String::new());
-        }
-        if !self.right.is_empty() {
-            self.right.push(String::new());
-        }
-        if !self.normal.is_empty() {
-            let n = self.normal.len();
-            let mid = n.div_ceil(2);
-            let rest = self.normal.split_off(mid);
-            self.left.append(&mut self.normal);
-            self.left.push(String::new());
-            let any = !rest.is_empty();
-            self.right.extend(rest);
-            if any {
-                self.right.push(String::new());
-            }
-        }
-        let g = self.groups.len();
-        let mid = g.div_ceil(2);
-        for (i, (_, lines)) in self.groups.drain(..).enumerate() {
-            if lines.is_empty() {
-                continue;
-            }
-            let col = if i < mid { &mut self.left } else { &mut self.right };
-            col.extend(lines);
-            col.push(String::new());
-        }
-    }
 }
 
 /// Ring of chart samples (240 at most).
@@ -288,13 +216,6 @@ impl<T: Copy + Default> Ring<T> {
     }
 }
 
-/// Formatted line kept from one frame to the next.
-struct CachedLine {
-    text: String,
-    chars: Vec<StyledChar>,
-    width: f32,
-}
-
 pub struct DebugScreen {
     /// Status per entry; `None`: absent from the saved map (shown as "never", but a quick
     /// toggle turns it always on, overlay or not).
@@ -313,7 +234,7 @@ pub struct DebugScreen {
     /// Incremented on every rebuild of the active list.
     pub version: u64,
     path: Option<PathBuf>,
-    pub charts: [bool; 4],
+    pub charts: [bool; 3],
     /// Modifier (F3) held, and used by an action during the press.
     pub modifier_down: bool,
     pub modifier_used: bool,
@@ -337,12 +258,15 @@ pub struct DebugScreen {
     slow_at: Option<Instant>,
     cpu: Option<String>,
     pub collector: Collector,
-    cache: [Vec<CachedLine>; 2],
+    /// Side of each group on the last frame, and the active list ([`Self::version`]) it was for.
+    columns: groups::Columns,
+    columns_version: u64,
+    texts: groups::Texts,
     /// Permission level received (entity events 24 to 28).
     pub op_level: i32,
     pub simulation_distance: i32,
     /// Tags received: (registry, [(tag, ids)]).
-    pub tags: rc_proto_v777::play::Tags,
+    pub tags: rc_packets::play::Tags,
     /// Keyboard-free driving: step, elapsed ticks.
     pub test: (usize, u32),
     /// F3+C held: start, last message, messages sent.
@@ -357,9 +281,6 @@ pub struct DebugScreen {
     pub logs: crate::debug_charts::ChartLogs,
     /// Debug options screen open (F3+F6).
     pub options_screen: Option<crate::debug_options::OptionsScreen>,
-    /// Chunks of the integrated server around the player, for the frame's map
-    /// (`visualize_chunks_on_server`).
-    pub chunk_map: Option<std::sync::Arc<rc_sim::debug_chunks::ChunkView>>,
 }
 
 /// F3+L recording in progress (`profiling_zip.rs`): one row of samples per frame
@@ -492,7 +413,7 @@ impl DebugScreen {
             any_active: false,
             version: 0,
             path: dir.map(|d| d.join("debug-profile.json")),
-            charts: [false; 4],
+            charts: [false; 3],
             modifier_down: false,
             modifier_used: false,
             frames: 0,
@@ -510,7 +431,9 @@ impl DebugScreen {
             slow_at: None,
             cpu: None,
             collector: Collector::default(),
-            cache: [Vec::new(), Vec::new()],
+            columns: Default::default(),
+            columns_version: 0,
+            texts: Default::default(),
             op_level: 0,
             simulation_distance: 0,
             tags: Vec::new(),
@@ -522,7 +445,6 @@ impl DebugScreen {
             switcher: None,
             logs: Default::default(),
             options_screen: None,
-            chunk_map: None,
             menu_blur: 5,
         };
         let text = d.path.as_ref().and_then(|p| std::fs::read_to_string(p).ok());
@@ -572,7 +494,7 @@ impl DebugScreen {
                 m.insert("custom".into(), c.into());
             }
         }
-        m.insert("DataVersion".into(), 5023.into());
+        m.insert("DataVersion".into(), rc_data::game::DATA_VERSION.into());
         serde_json::Value::Object(m).to_string()
     }
 
@@ -667,7 +589,7 @@ impl DebugScreen {
         self.set_reduced(Some(false), None);
         self.options_screen = None;
         self.switcher = None;
-        self.chunk_map = None;
+        self.collector.clear();
     }
 
     /// Entity event of the local player: reduced info (22 yes, 23 no), permission (24 to 28).
@@ -681,7 +603,7 @@ impl DebugScreen {
     }
 
     /// Tags received: replace those of the same registries.
-    pub fn set_tags(&mut self, tags: &rc_proto_v777::play::Tags) {
+    pub fn set_tags(&mut self, tags: &rc_packets::play::Tags) {
         for (reg, list) in tags {
             match self.tags.iter_mut().find(|t| &t.0 == reg) {
                 Some(t) => t.1.clone_from(list),
@@ -724,20 +646,29 @@ impl DebugScreen {
         self.overlay && self.charts[c as usize]
     }
 
-    /// Toggle of a chart (§ 6.3): overlay hidden → forces the display; frames, network and
-    /// light map are mutually exclusive.
+    /// Toggle of a chart (§ 6.3): overlay hidden → forces the display; frames and network are
+    /// mutually exclusive.
     pub fn toggle_chart(&mut self, c: Chart) {
         let i = c as usize;
         self.charts[i] = !self.overlay || !self.charts[i];
         if self.charts[i] {
             self.set_overlay(true);
-            if c != Chart::Profiler {
-                for o in [Chart::Fps, Chart::Network, Chart::Lightmap] {
-                    if o != c {
-                        self.charts[o as usize] = false;
-                    }
-                }
+            match c {
+                Chart::Fps => self.charts[Chart::Network as usize] = false,
+                Chart::Network => self.charts[Chart::Fps as usize] = false,
+                Chart::Profiler => {}
             }
+        }
+    }
+
+    /// F3+4: the light map is an entry of the screen, set as in its options; shown, it opens the
+    /// overlay.
+    pub fn toggle_lightmap(&mut self) {
+        let Some(i) = index("lightmap_texture") else { return };
+        let show = !self.active[i];
+        self.set_status(i, if show { Status::InOverlay } else { Status::Never });
+        if show {
+            self.set_overlay(true);
         }
     }
 
@@ -815,8 +746,8 @@ impl DebugScreen {
         }
     }
 
-    /// `memory` or `detailed_memory` lines (§ 3.4, native sources § 9).
-    fn memory_lines(
+    /// `memory` or `detailed_memory` facts (§ 3.4, native sources § 9).
+    fn memory_facts(
         &mut self,
         c: &mut Collector,
         detailed: bool,
@@ -826,45 +757,21 @@ impl DebugScreen {
         self.refresh_slow(now, gpu);
         let s = self.slow;
         let max = s.total.max(1);
+        let mib = |bytes: u64| white(format_args!("{:03}", bytes / MIB));
+        let percent = |bytes: u64| white(format_args!("{:2}", bytes * 100 / max));
         if detailed {
-            let g = c.group("memory");
-            g.push(format!(
-                "Memory (heap): i={:03}MiB u={:03}MiB c={:03}MiB m={:03}MiB",
-                0,
-                s.working_set / MIB,
-                s.commit / MIB,
-                s.total / MIB
-            ));
-            g.push(format!(
-                "Memory (non-heap): i={:03}MiB u={:03}MiB c={:03}MiB m={:03}MiB",
-                0,
-                s.gpu_allocated / MIB,
-                s.gpu_reserved / MIB,
-                0
-            ));
+            let usage = |used, committed, max| {
+                format!("i={}MiB u={}MiB c={}MiB m={}MiB", mib(0), mib(used), mib(committed), mib(max))
+            };
+            c.fact(Group::Memory, "Heap", usage(s.working_set, s.commit, s.total));
+            c.fact(Group::Memory, "Non-heap", usage(s.gpu_allocated, s.gpu_reserved, 0));
         } else {
             self.refresh_alloc(now);
-            let rate = self.alloc_rate / MIB;
-            let g = c.group("memory");
-            g.push(format!("Mem: {:2}% {:03}/{:03}MiB", s.working_set * 100 / max, s.working_set / MIB, s.total / MIB));
-            g.push(format!("Allocation rate: {rate:03}MiB/s"));
-            g.push(format!("Allocated: {:2}% {:03}MiB", s.commit * 100 / max, s.commit / MIB));
+            let used = format!("{}% {}/{}MiB", percent(s.working_set), mib(s.working_set), mib(s.total));
+            c.fact(Group::Memory, "Used", used);
+            c.fact(Group::Memory, "Alloc rate", format!("{}MiB/s", mib(self.alloc_rate)));
+            c.fact(Group::Memory, "Allocated", format!("{}% {}MiB", percent(s.commit), mib(s.commit)));
         }
-    }
-
-    /// Formatting of a line, taken from the previous frame if the text has not changed.
-    fn styled<'a>(cache: &'a mut Vec<CachedLine>, i: usize, text: &str, gui: &Gui) -> &'a CachedLine {
-        if cache.len() <= i {
-            cache.resize_with(i + 1, || CachedLine { text: String::new(), chars: Vec::new(), width: 0.0 });
-        }
-        let c = &mut cache[i];
-        if c.text != text || (c.chars.is_empty() && !text.is_empty()) {
-            c.text.clear();
-            c.text.push_str(text);
-            c.chars = crate::gui::plain(text);
-            c.width = rc_text::width(gui, &c.chars) as f32;
-        }
-        &cache[i]
     }
 
     /// Own scale of the screen (§ 2.4): (placement factor, virtual width and height).
@@ -883,37 +790,18 @@ impl DebugScreen {
         }
     }
 
-    /// Drawing of the two columns (§ 2.5) in a layer above everything.
+    /// Drawing of the groups (§ 2.5), then of the charts, in layers above everything.
     pub fn draw(&mut self, gui: &mut Gui, q: &wgpu::Queue, window: (u32, u32), scale_option: i32, max_fps: i32) {
         let (pose, width, height) = Self::scale(gui, window, scale_option);
         gui.next_layer();
         let old_pose = gui.pose;
         gui.pose = pose;
-        let cols = [std::mem::take(&mut self.collector.left), std::mem::take(&mut self.collector.right)];
-        for (side, lines) in cols.iter().enumerate() {
-            let cache = &mut self.cache[side];
-            for (i, line) in lines.iter().enumerate() {
-                if line.is_empty() {
-                    continue;
-                }
-                let c = Self::styled(cache, i, line, gui);
-                let x = if side == 0 { 2.0 } else { width - 2.0 - c.width };
-                let y = 2.0 + 9.0 * i as f32;
-                gui.fill(x - 1.0, y - 1.0, x + c.width + 1.0, y + 8.0, 0x9050_5050);
-            }
-            for (i, line) in lines.iter().enumerate() {
-                if line.is_empty() {
-                    continue;
-                }
-                let c = &cache[i];
-                let x = if side == 0 { 2.0 } else { width - 2.0 - c.width };
-                let y = 2.0 + 9.0 * i as f32;
-                gui.text(q, &c.chars, x, y, 0xFFE0_E0E0, false, 0);
-            }
+        if self.columns_version != self.version {
+            self.columns_version = self.version;
+            self.columns.clear();
         }
-        let [left, right] = cols;
-        self.collector.left = left;
-        self.collector.right = right;
+        let kept = (&self.collector, &mut self.columns, &mut self.texts);
+        groups::draw(kept, gui, q, (width, height), self.logs.lightmap.as_deref());
         gui.next_layer();
         self.draw_charts(gui, q, width, height, max_fps);
         gui.pose = old_pose;
@@ -985,52 +873,127 @@ fn fps_line(fps: u32, limit: i32, present: &str, hz: &str) -> String {
 const SERVER_ENTRIES: [&str; 6] =
     ["chunk_source_stats", "entity_spawn_counts", "heightmap", "local_difficulty", "player_position", "tps"];
 
-/// "Chunks[C]" line: cells of the chunk square of a server seeing `view` chunks, chunks `loaded`,
-/// then the entities at `positions`, the local player among them ("E:"): how many, sections holding
-/// some, chunks where they are active, that is every chunk loaded.
-pub(crate) fn client_chunks_line(view: i32, loaded: usize, positions: impl Iterator<Item = [f64; 3]>) -> String {
+/// Facts of the client's chunks: chunks `loaded` out of the square of a server seeing `view` chunks,
+/// then the entities at `positions`, the local player among them: how many, sections holding some,
+/// chunks where they are active, that is every chunk loaded.
+pub(crate) fn client_chunk_facts(
+    view: i32,
+    loaded: usize,
+    positions: impl Iterator<Item = [f64; 3]>,
+) -> [(&'static str, String); 2] {
     let side = 2 * (view.max(2) + 3) + 1;
     let (mut entities, mut sections) = (0, HashSet::new());
     for p in positions {
         entities += 1;
         sections.insert(p.map(|v| (v.floor() as i32) >> 4));
     }
-    format!("Chunks[C] W: {}, {loaded} E: {entities},{},{loaded}", side * side, sections.len())
+    let (inside, ticking) = (white(sections.len()), white(loaded));
+    [
+        ("Client Chunks", format!("{} loaded ({} max)", white(loaded), white(side * side))),
+        ("Client Entities", format!("{} in {inside} sections ({ticking} ticking chunks)", white(entities))),
+    ]
 }
 
-/// "Chunks[S]" line: chunks held by the integrated server, then its entities ("E:"): known ids,
+/// Facts of the integrated server's chunks: how many it holds, then its entities: known ids,
 /// visible ones, sections holding some, chunks whose entities are loaded, chunks with a visibility,
 /// loads received, chunks to unload.
-pub(crate) fn server_chunks_line([chunks, entities @ ..]: [usize; 8]) -> String {
-    format!("Chunks[S] W: {chunks} E: {}", entities.map(|n| n.to_string()).join(","))
+pub(crate) fn server_chunk_facts([chunks, entities @ ..]: [usize; 8]) -> [(&'static str, String); 2] {
+    [
+        ("Server Chunks", white(format_args!("{chunks} loaded"))),
+        ("Server Entities", white(entities.map(|n| n.to_string()).join(","))),
+    ]
 }
 
-/// "Post" line: screen effects of the last frame drawn, in their order; none without an effect.
-pub(crate) fn post_line(
+/// Ids of the screen effects of the last frame drawn, in their order; none without an effect.
+pub(crate) fn effect_ids(
     effects: &[crate::post_fx::Effect],
     packs: Option<&crate::pack_shaders::post_chain::PackEffects>,
 ) -> Option<String> {
     let ids: Vec<&str> = effects.iter().map(|e| e.id(packs)).collect();
-    (!ids.is_empty()).then(|| format!("Post: {}", ids.join(", ")))
+    (!ids.is_empty()).then(|| ids.join(", "))
 }
 
-/// "SH" line: server maps S, O, M, ML; "??" while the server chunk is not loaded (multiplayer:
-/// always).
-fn server_heightmaps_line(maps: Option<[i32; 4]>) -> String {
-    match maps {
-        Some([s, o, m, ml]) => format!("SH S: {s} O: {o} M: {m} ML: {ml}"),
-        None => "SH S: ?? O: ?? M: ?? ML: ??".into(),
-    }
+/// Heights at the feet: surface, motion and motion without leaves from the `client`, `server` maps S,
+/// O, M, ML while its chunk is loaded (multiplayer: never). The two differ: both are shown. What only
+/// the server knows stays empty without it. Its generation maps, dropped once the chunk is made, are
+/// worked out anew from the blocks: those of today.
+fn heightmap_facts(client: [Option<i32>; 3], server: Option<[i32; 4]>) -> [(&'static str, String); 6] {
+    let both = |i: usize, at: usize| {
+        let mine = client[i].map_or_else(|| "?".to_owned(), |v| v.to_string());
+        match server.map(|s| s[at]).filter(|&v| client[i] != Some(v)) {
+            Some(theirs) => format!("{} (client), {} (server)", white(mine), white(theirs)),
+            None => white(mine),
+        }
+    };
+    let theirs = |at: usize| server.map_or_else(String::new, |s| white(s[at]));
+    [
+        ("(WG) Surface", theirs(0)),
+        ("Surface", both(0, 0)),
+        ("(WG) Ocean Floor", theirs(1)),
+        ("Ocean Floor", theirs(1)),
+        ("Motion", both(1, 2)),
+        ("Motion (w/o Leaves)", both(2, 3)),
+    ]
 }
 
-/// "SC" line: spawn chunks, then mobs per category with the game's abbreviations ("misc" last,
-/// never counted).
-fn spawn_counts_line((chunks, counts): (i32, [i32; 7])) -> String {
-    let mut s = format!("SC: {chunks}");
-    for (abbr, n) in ["MO", "C", "AM", "AX", "UWC", "WC", "WA"].iter().zip(counts) {
-        s += &format!(", {abbr}: {n}");
+/// Spawn chunks, then mobs per category (the last one never counted).
+fn spawn_count_facts((chunks, counts): (i32, [i32; 7])) -> [(&'static str, String); 9] {
+    let [monsters, creatures, ambients, axolotls, underground, water, water_ambients] = counts;
+    [
+        ("Chunks", chunks),
+        ("Monsters", monsters),
+        ("Creatures", creatures),
+        ("Ambients", ambients),
+        ("Axolotls", axolotls),
+        ("UG Water Creatures", underground),
+        ("Water Creatures", water),
+        ("Water Ambients", water_ambients),
+        ("Misc", 0),
+    ]
+    .map(|(name, n)| (name, white(n)))
+}
+
+/// "Server" fact: tick of the integrated one (duration and aim), otherwise the brand; then what its
+/// ticks do, if not simply running.
+fn server_fact(tick: Option<(String, String)>, brand: &str, state: &str) -> String {
+    let mut fact = match tick {
+        Some((took, aim)) => format!("{} @ {}/{} ms", white("Integrated"), white(took), white(aim)),
+        None => format!("\"{}\"", white(brand)),
+    };
+    if !state.is_empty() {
+        fact += &format!(" ({})", white(state));
     }
-    s + ", MI: 0"
+    fact
+}
+
+/// Facts of a targeted block or fluid: where, its id, its properties.
+fn target_facts<'a>(
+    pos: [i32; 3],
+    name: &str,
+    properties: impl Iterator<Item = (&'a str, &'a str)>,
+) -> Vec<(String, String)> {
+    let [x, y, z] = pos.map(white);
+    let mut facts = vec![("Coordinates".to_owned(), format!("{x}, {y}, {z}")), ("Type".to_owned(), white(name))];
+    facts.extend(properties.map(|(property, value)| {
+        let value = match value {
+            "true" => green(value),
+            "false" => red(value),
+            _ => white(value),
+        };
+        (property.to_owned(), value)
+    }));
+    facts
+}
+
+/// Colour of a column on the map of the sections: something drawn, a mesh to come, not received,
+/// nothing to draw.
+fn section_color(drawn: bool, to_mesh: bool, loaded: bool) -> u32 {
+    match (drawn, to_mesh, loaded) {
+        (true, ..) => 0xFF00_FF00,
+        (_, true, _) => 0xFFFF_FF00,
+        (.., false) => 0xFFFF_0000,
+        _ => 0xFF00_0000,
+    }
 }
 
 /// Entity the F3 entries are measured on (position, block, chunk, facing, speed, biome, light,
@@ -1072,9 +1035,9 @@ impl DebugViewpoint {
     }
 }
 
-/// "position" group: coordinates, block, chunk and region file, facing, dimension and its
-/// force-loaded chunks.
-fn position_lines(viewpoint: &DebugViewpoint, dimension: &str, forced: usize) -> Vec<String> {
+/// Facts of the "position" group: coordinates, block, chunk and region file, facing, dimension and
+/// its force-loaded chunks, if any.
+fn position_facts(viewpoint: &DebugViewpoint, dimension: &str, forced: usize) -> Vec<(&'static str, String)> {
     let (feet, block) = (viewpoint.feet, viewpoint.block());
     let (cx, cz) = (block[0] >> 4, block[2] >> 4);
     // Quarter turn computed in double, like the game.
@@ -1085,22 +1048,30 @@ fn position_lines(viewpoint: &DebugViewpoint, dimension: &str, forced: usize) ->
         2 => ("north", "Towards negative Z"),
         _ => ("east", "Towards positive X"),
     };
-    vec![
-        format!("XYZ: {} / {} / {}", jfix(feet[0], 3), jfix(feet[1], 5), jfix(feet[2], 3)),
-        format!("Block: {} {} {}", block[0], block[1], block[2]),
-        format!("Chunk: {cx} {} {cz} [{} {} in r.{}.{}.mca]", block[1] >> 4, cx & 31, cz & 31, cx >> 5, cz >> 5),
-        format!(
-            "Facing: {name} ({text}) ({} / {})",
-            jfix(f64::from(wrap_degrees(viewpoint.yaw)), 1),
-            jfix(f64::from(wrap_degrees(viewpoint.pitch)), 1)
+    let real = |v: f64, places| white(jfix(v, places));
+    let angle = |a: f32| real(f64::from(wrap_degrees(a)), 1);
+    let [x, y, z] = block.map(white);
+    let [sx, sy, sz] = [cx, block[1] >> 4, cz].map(white);
+    let (rx, rz, region) = (white(cx & 31), white(cz & 31), white(format_args!("r.{}.{}.mca", cx >> 5, cz >> 5)));
+    let mut facts = vec![
+        ("XYZ", format!("{} / {} / {}", real(feet[0], 3), real(feet[1], 5), real(feet[2], 3))),
+        ("Block", format!("{x} {y} {z}")),
+        ("Chunk", format!("{sx} {sy} {sz} [{rx} {rz} in {region}]")),
+        (
+            "Facing",
+            format!("{} ({}) ({} / {})", white(name), white(text), angle(viewpoint.yaw), angle(viewpoint.pitch)),
         ),
-        format!("{dimension} FC: {forced}"),
-    ]
+        ("Dimension", white(dimension)),
+    ];
+    if forced > 0 {
+        facts.push(("Forced Chunks", white(forced)));
+    }
+    facts
 }
 
-fn speed_line(d: [f64; 3]) -> String {
+fn speed_fact(d: [f64; 3]) -> String {
     let s = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-    format!("Speed: {} blocks/tick", jfix(s, 3))
+    format!("{} blocks/tick", white(jfix(s, 3)))
 }
 
 impl crate::App {
@@ -1110,18 +1081,18 @@ impl crate::App {
         self.front.in_world && !self.front.is_reconfiguring()
     }
 
-    /// Collection of the frame's lines (§ 2.2, § 3) in `self.debug.collector`; returns true if
-    /// drawing is needed. Nothing is done without an active entry (text or not).
+    /// Collection of the frame's facts and lines (§ 2.2, § 3) in `self.debug.collector`; returns true
+    /// if drawing is needed. Nothing is done without an active entry (text or not).
     pub(crate) fn debug_collect(&mut self, hit: crate::pick::Hit) -> bool {
         let now = Instant::now();
         if !self.debug.any_active() || !self.f3_drawn() {
+            self.debug.columns.clear();
             return false;
         }
         let in_world = self.debug_in_world();
-        // Integrated server: footer labels and bandwidth chart (§ 7).
+        // Integrated server: help and bandwidth chart (§ 7).
         self.debug.logs.local = self.solo.is_some();
         self.debug.logs.connected = in_world;
-        self.debug.chunk_map = self.debug_chunk_map(in_world);
         self.debug.collector.clear();
         let Some(r) = self.renderer.as_ref() else { return false };
         let o = &self.options;
@@ -1157,196 +1128,214 @@ impl crate::App {
                     // Cadence of the client's world (singleplayer included: `ticking_state` goes through the
                     // events, not through the network samples).
                     let t = &self.exact.rate;
-                    let run = if t.steps > 0 {
-                        " (frozen - stepping)"
+                    let state = if t.steps > 0 {
+                        "frozen - stepping"
                     } else if t.frozen {
-                        " (frozen)"
+                        "frozen"
                     } else {
                         ""
                     };
-                    let (tx, rx) = (jfix(f64::from(self.debug.tx_avg), 0), jfix(f64::from(self.debug.rx_avg), 0));
-                    if self.solo.is_some() {
-                        // Integrated server: smoothed tick duration (method) and target ("-" in sprint).
-                        let mspt = 1000.0 / t.rate.max(1.0);
-                        let smooth = jfix(f64::from(self.debug.logs.smoothed_tick_ms), 1);
-                        let sprint = server.is_some_and(|r| r.sprinting);
-                        let (run, target) =
-                            if sprint { (" (sprinting)", "-".to_owned()) } else { (run, jfix(f64::from(mspt), 1)) };
-                        c.line(format!("Integrated server @ {smooth}/{target} ms{run}, {tx} tx, {rx} rx"));
-                    } else {
-                        let brand = self.session.link.stats.brand().unwrap_or_else(|| "null".into());
-                        c.line(format!("\"{brand}\" server{run}, {tx} tx, {rx} rx"));
-                    }
+                    c.fact(
+                        Group::Misc,
+                        "Server",
+                        if self.solo.is_some() {
+                            // Integrated server: smoothed tick duration (method) and target ("-" in sprint).
+                            let smooth = jfix(f64::from(self.debug.logs.smoothed_tick_ms), 1);
+                            let (state, target) = if server.is_some_and(|r| r.sprinting) {
+                                ("sprinting", "-".to_owned())
+                            } else {
+                                (state, jfix(f64::from(1000.0 / t.rate.max(1.0)), 1))
+                            };
+                            server_fact(Some((smooth, target)), "", state)
+                        } else {
+                            let brand = self.session.link.stats.brand().unwrap_or_else(|| "null".into());
+                            server_fact(None, &brand, state)
+                        },
+                    );
+                    let [tx, rx] = [self.debug.tx_avg, self.debug.rx_avg].map(|n| white(jfix(f64::from(n), 0)));
+                    c.fact(Group::Misc, "Packets", format!("{tx} tx, {rx} rx"));
                 }
                 "detailed_memory" | "memory" => {
-                    self.debug.memory_lines(&mut c, e.id == "detailed_memory", now, report);
+                    self.debug.memory_facts(&mut c, e.id == "detailed_memory", now, report);
                 }
                 "system_specs" => {
                     let (info, gt) = (&r.adapter_info, &r.gpu_text);
                     let (pw, ph) = r.size();
                     let sf = r.window.scale_factor();
                     let (lw, lh) = ((f64::from(pw) / sf).round(), (f64::from(ph) / sf).round());
-                    let cpu = self.debug.cpu().to_owned();
-                    let g = c.group("system");
-                    g.push(format!("Rust: {}", env!("RC_RUSTC_VERSION")));
-                    g.push(format!("CPU: {cpu}"));
-                    g.push(format!("Display: {pw}x{ph} ({})", gt.vendor));
+                    let mut fact = |name: &'static str, value: String| c.fact(Group::System, name, value);
+                    fact("Rust", white(env!("RC_RUSTC_VERSION")));
+                    fact("CPU", white(self.debug.cpu()));
+                    fact("Display", format!("{}x{} ({})", white(pw), white(ph), white(&gt.vendor)));
                     // The game's density is single precision.
-                    g.push(format!("Window: {lw}x{lh} ({}x pixel density)", jfix(f64::from(sf as f32), 2)));
-                    g.push(format!("{}{}", info.name, device_type(info.device_type)));
-                    g.push(format!("{} {}", gt.backend, gt.driver.lines().next().unwrap_or("")));
+                    let density = white(jfix(f64::from(sf as f32), 2));
+                    fact("Window", format!("{}x{} ({density}x pixel density)", white(lw), white(lh)));
+                    if cfg!(windows) {
+                        // Frames always go through DXGI with DX12, never with Vulkan.
+                        fact("DXGI", white(if info.backend == wgpu::Backend::Dx12 { "On" } else { "Off" }));
+                    }
+                    c.group(Group::System).lines.extend([
+                        format!("{}{}", info.name, device_type(info.device_type)),
+                        format!("{} {}", gt.backend, gt.driver.lines().next().unwrap_or("")),
+                    ]);
                 }
                 "gpu_utilization" => {
                     let p = self.debug.gpu_percent;
-                    c.line(if p > 100.0 { "GPU: §c100%".into() } else { format!("GPU: {}%", p.round() as i64) });
+                    let busy = if p > 100.0 { red("100%") } else { format!("{}%", white(p.round() as i64)) };
+                    c.fact(Group::Misc, "GPU Utilization", busy);
                 }
                 "simple_performance_impactors" => {
-                    let clouds = match o.s("renderClouds") {
-                        "false" => "",
-                        "fast" => "fast-clouds ",
-                        _ => "fancy-clouds ",
-                    };
-                    let tr = if o.b("improvedTransparency") { "improved-transparency " } else { "" };
-                    c.line(format!("{tr}{clouds}B: {}", o.i("biomeBlendRadius")));
+                    let on = |on: bool| white(if on { "On" } else { "Off" });
+                    let mut fact = |name: &'static str, value: String| c.fact(Group::Impactors, name, value);
+                    fact("OIT", on(o.b("improvedTransparency")));
+                    fact(
+                        "Clouds",
+                        white(match o.s("renderClouds") {
+                            "false" => "Off",
+                            "fast" => "Fast",
+                            _ => "Fancy",
+                        }),
+                    );
+                    fact("Biome Blend", white(o.i("biomeBlendRadius")));
                     let lang = &r.gui.lang;
-                    let name = |k: &str| crate::widgets::tr(lang, &format!("options.textureFiltering.{k}"), &[]);
-                    c.line(match o.i("textureFiltering") {
-                        1 => format!("Filtering: {}", name("rgss")),
-                        2 => {
-                            format!("Filtering: {} {}x", name("anisotropic"), 1 << o.i("maxAnisotropyBit").clamp(0, 4))
-                        }
-                        _ => format!("Filtering: {}", name("none")),
-                    });
-                    c.line(format!(
-                        "Terrain Rendering: {}",
-                        if r.uses_indirect() { "multidrawindirect" } else { "naive" }
-                    ));
+                    let name =
+                        |k: &str| white(crate::widgets::tr(lang, &format!("options.textureFiltering.{k}"), &[]));
+                    fact(
+                        "Filtering",
+                        match o.i("textureFiltering") {
+                            1 => name("rgss"),
+                            2 => {
+                                let samples = 1 << o.i("maxAnisotropyBit").clamp(0, 4);
+                                format!("{} {}x", name("anisotropic"), white(samples))
+                            }
+                            _ => name("none"),
+                        },
+                    );
+                    fact("Multi-draw", on(r.uses_indirect()));
                 }
                 "chunk_render_stats" => {
                     let sections = (self.world.height / 16).max(1) as usize;
                     let dist = o.i("renderDistance").min(self.env.server_view.max(2));
                     let free = rayon::current_num_threads().saturating_sub(self.in_flight);
-                    c.line(format!(
-                        "C: {}/{} {}D: {dist}, pC: {:03}, aB: {:02}",
-                        r.drawn.0,
-                        self.world.grid.len() * sections,
-                        if r.occlusion { "(s) " } else { "" },
-                        self.in_flight,
-                        free
-                    ));
+                    // Every section of the square seen, received or not.
+                    let columns = (2 * dist.max(0) as usize + 1).pow(2);
+                    let mut fact = |name: &'static str, value: String| c.fact(Group::ChunkRendering, name, value);
+                    fact("Chunk Sections", format!("{} / {}", white(r.drawn.0), white(columns * sections)));
+                    if !r.occlusion {
+                        fact("Culling", white("off"));
+                    }
+                    fact("View Distance", white(dist));
+                    fact("Queued", white(self.in_flight));
+                    fact("Avail Buffers", white(free));
                 }
+                "chunk_section_status" => {
+                    let radius = o.i("renderDistance").min(self.env.server_view.max(2)).max(0);
+                    c.group(Group::ChunkRendering).drawings.push(Drawing::Sections(self.section_map(r, radius)));
+                }
+                "chunk_load_status" => {
+                    if let Some(map) = self.debug_chunk_map() {
+                        c.group(Group::ChunkGeneration).drawings.push(Drawing::LoadedChunks(map));
+                    }
+                }
+                "lightmap_texture" => c.group(Group::Light).drawings.push(Drawing::Lightmap),
                 "entity_render_stats" => {
                     let drawn = r.entities.as_ref().map_or(0, |e| e.drawn);
-                    c.line(format!(
-                        "E: {drawn}/{}, SD: {}",
-                        self.entities.map.len() + 1,
-                        self.debug.simulation_distance
-                    ));
+                    let entities = format!("{} / {}", white(drawn), white(self.entities.map.len() + 1));
+                    c.fact(Group::Misc, "Entities", entities);
+                    c.fact(Group::Misc, "Simulation Distance", white(self.debug.simulation_distance));
                 }
                 "chunk_source_stats" => {
                     let all = self.entities.map.values().map(|e| e.pos).chain([self.player.pos]);
-                    c.line(client_chunks_line(self.env.server_view, self.world.grid.len(), all));
-                    if let Some(counts) = server.and_then(|r| r.sources) {
-                        c.line(server_chunks_line(counts));
+                    let client = client_chunk_facts(self.env.server_view, self.world.grid.len(), all);
+                    let server = server.and_then(|r| r.sources).map(server_chunk_facts);
+                    for (name, value) in client.into_iter().chain(server.into_iter().flatten()) {
+                        c.fact(Group::Impactors, name, value);
                     }
                 }
-                "particle_render_stats" => c.line(format!("P: {}", self.particles.len())),
+                "particle_render_stats" => c.fact(Group::Impactors, "Particles", white(self.particles.len())),
                 "player_position" => {
                     // Force-loaded chunks of the server's level (singleplayer), none otherwise.
                     let forced = server.map_or(0, |r| r.forced);
-                    c.group("position").extend(position_lines(&viewpoint, &self.dimension, forced));
+                    for (name, value) in position_facts(&viewpoint, &self.dimension, forced) {
+                        c.fact(Group::Position, name, value);
+                    }
                 }
                 "player_section_position" => {
                     let [x, y, z] = block.map(|v| v & 15);
-                    c.group("position").push(format!("Section-relative: {x:02} {y:02} {z:02}"));
+                    c.fact(Group::Position, "Section-Relative", white(format_args!("{x:02} {y:02} {z:02}")));
                 }
-                "player_speed" => c.group("position").push(speed_line(viewpoint.speed)),
+                "player_speed" => c.fact(Group::Position, "Speed", speed_fact(viewpoint.speed)),
                 "looking_at_block_state" | "looking_at_fluid_state" => {
                     let fluid = e.id == "looking_at_fluid_state";
-                    let group = if fluid { "looking_at_fluid" } else { "looking_at_block" };
-                    let target = self.debug_target(&viewpoint, fluid);
-                    let g = c.group(group);
-                    let Some(pos) = target else { continue };
+                    let Some(pos) = self.debug_target(&viewpoint, fluid) else { continue };
                     let state = view.state(pos[0], pos[1], pos[2]);
-                    let what = if fluid { "Fluid" } else { "Block" };
-                    g.push(format!("§nTargeted {what}: {}, {}, {}", pos[0], pos[1], pos[2]));
-                    if fluid {
-                        let (name, props) = fluid_state(&self.data, state);
-                        g.push(name);
-                        g.extend(props);
+                    let (group, facts) = if fluid {
+                        let (name, properties) = fluid_state(&self.data, state);
+                        let properties = properties.iter().map(|(k, v)| (*k, v.as_str()));
+                        (Group::TargetedFluid, target_facts(pos, &name, properties))
                     } else {
-                        g.push(self.data.block_of(state).map_or_else(|| "?".into(), |b| b.name.clone()));
-                        for (k, v) in self.data.state_properties(state) {
-                            let color = match v {
-                                "true" => "§a",
-                                "false" => "§c",
-                                _ => "",
-                            };
-                            g.push(format!("{k}: {color}{v}"));
-                        }
+                        let name = self.data.block_of(state).map_or("?", |b| b.name.as_str());
+                        (Group::TargetedBlock, target_facts(pos, name, self.data.state_properties(state)))
+                    };
+                    for (name, value) in facts {
+                        c.fact(group, name, value);
                     }
                 }
                 "looking_at_block_tags" | "looking_at_fluid_tags" => {
                     let fluid = e.id == "looking_at_fluid_tags";
-                    let group = if fluid { "looking_at_fluid" } else { "looking_at_block" };
-                    let target = self.debug_target(&viewpoint, fluid);
-                    let g = c.group(group);
-                    let Some(pos) = target else { continue };
+                    let Some(pos) = self.debug_target(&viewpoint, fluid) else { continue };
                     let state = view.state(pos[0], pos[1], pos[2]);
-                    let (reg, id) = if fluid {
-                        ("minecraft:fluid", self.data.state(state).map_or(0, |s| i32::from(s.fluid)))
+                    let (group, reg, id) = if fluid {
+                        let fluid = self.data.state(state).map_or(0, |s| i32::from(s.fluid));
+                        (Group::TargetedFluid, "minecraft:fluid", fluid)
                     } else {
-                        ("minecraft:block", self.data.state(state).map_or(-1, |s| i32::from(s.block)))
+                        let block = self.data.state(state).map_or(-1, |s| i32::from(s.block));
+                        (Group::TargetedBlock, "minecraft:block", block)
                     };
-                    g.extend(tag_lines(&self.debug.tags, reg, id));
+                    c.group(group).lines.extend(tag_lines(&self.debug.tags, reg, id));
                 }
                 "looking_at_entity" | "looking_at_entity_tags" => {
-                    let g = c.group("looking_at_entity");
                     let crate::pick::Hit::Entity { id, .. } = hit else { continue };
                     let Some((ent, _)) = self.entities.aimed(id) else { continue };
                     if e.id == "looking_at_entity" {
-                        g.push("§nTargeted Entity".into());
-                        g.push(format!("minecraft:{}", ent.kind));
+                        let [x, y, z] = ent.pos.map(|v| white(jfix(v, 2)));
+                        c.fact(Group::TargetedEntity, "Coordinates", format!("{x}, {y}, {z}"));
+                        c.fact(Group::TargetedEntity, "Type", white(format_args!("minecraft:{}", ent.kind)));
                     } else {
-                        g.extend(tag_lines(&self.debug.tags, "minecraft:entity_type", ent.kind_id));
+                        let tags = tag_lines(&self.debug.tags, "minecraft:entity_type", ent.kind_id);
+                        c.group(Group::TargetedEntity).lines.extend(tags);
                     }
                 }
                 "light_levels" => {
                     let (b, s) = view.light_pair(block[0], block[1], block[2]);
-                    c.group("light").push(format!("Client Light: {} ({s} sky, {b} block)", b.max(s)));
+                    let light = format!("{} ({} sky, {} block)", white(b.max(s)), white(s), white(b));
+                    c.fact(Group::Misc, "Light", light);
                 }
                 "heightmap" => {
                     let Some(col) = self.world.grid.get(block[0] >> 4, block[2] >> 4) else { continue };
                     let (h, my) = (self.world.height, self.world.min_y);
-                    let v = |k: i32| {
-                        heightmap_at(&col.heightmaps, k, block[0], block[2], h, my)
-                            .map_or_else(|| "?".into(), |v| v.to_string())
-                    };
-                    let g = c.group("heightmaps");
-                    g.push(format!("CH S: {} M: {} ML: {}", v(1), v(4), v(5)));
-                    g.push(server_heightmaps_line(server.and_then(|r| r.heightmaps)));
+                    let client = [1, 4, 5].map(|k| heightmap_at(&col.heightmaps, k, block[0], block[2], h, my));
+                    for (name, value) in heightmap_facts(client, server.and_then(|r| r.heightmaps)) {
+                        c.fact(Group::Heightmap, name, value);
+                    }
                 }
                 "local_difficulty" => {
-                    if let Some((eff, special)) = server.and_then(|r| r.local_difficulty) {
-                        c.line(format!(
-                            "Local Difficulty: {} // {}",
-                            jfix(f64::from(eff), 2),
-                            jfix(f64::from(special), 2)
-                        ));
+                    if let Some(both) = server.and_then(|r| r.local_difficulty) {
+                        let [effective, special] = [both.0, both.1].map(|v| white(jfix(f64::from(v), 2)));
+                        c.fact(Group::Misc, "Local Difficulty", format!("{effective} // {special}"));
                     }
                 }
                 "entity_spawn_counts" => {
-                    if let Some(census) = server.and_then(|r| r.spawn) {
-                        c.line(spawn_counts_line(census));
+                    for (name, value) in server.and_then(|r| r.spawn).map(spawn_count_facts).into_iter().flatten() {
+                        c.fact(Group::SpawnCounts, name, value);
                     }
                 }
                 "biome" => {
                     if block[1] >= self.world.min_y && block[1] < self.world.min_y + self.world.height {
-                        let b = self.env.biome_full_at(&view, feet) as usize;
-                        c.line(format!(
-                            "Biome: {}",
-                            self.biome_names.get(b).map_or_else(|| format!("[unregistered {b}]"), Clone::clone)
-                        ));
+                        let b = self.env.biome_at(&view, feet) as usize;
+                        let name =
+                            self.biome_names.get(b).map_or_else(|| format!("[unregistered {b}]"), Clone::clone);
+                        c.fact(Group::Position, "Biome", white(name));
                     }
                 }
                 "day_count" => {
@@ -1354,60 +1343,75 @@ impl crate::App {
                         && tl.period > 0
                     {
                         let ticks = self.env.env.clocks.total_of(&tl.clock);
-                        c.line(format!("Day #{}", ticks.div_euclid(i64::from(tl.period))));
+                        c.fact(Group::Misc, "Day", white(ticks.div_euclid(i64::from(tl.period))));
                     }
                 }
                 "sound_mood" => {
-                    let ([n, s], [nmax, smax]) = self.audio.peek().map_or(([0; 2], [0; 2]), |a| a.channel_counts());
-                    let mood = (self.world_sounds.mood() * 100.0).round() as i32;
-                    c.line(format!("Sounds: {n}/{nmax} + {s}/{smax} (Mood {mood}%)"));
+                    let (used, max) = self.audio.peek().map_or(([0; 2], [0; 2]), |a| a.channel_counts());
+                    let [fixed, streamed] = [0, 1].map(|i| format!("{}/{}", white(used[i]), white(max[i])));
+                    c.fact(Group::Misc, "Sounds", format!("{fixed} static + {streamed} streaming"));
+                    let mood = jfix(f64::from(self.world_sounds.mood() * 100.0), 2);
+                    c.fact(Group::Misc, "Mood", format!("{}%", white(mood)));
                 }
                 "sound_cache" => {
                     let (n, b) = self.audio.peek().map_or((0, 0), |a| (a.cache_len(), a.cache_bytes()));
-                    c.line(format!("Sound cache: {n} buffers, {} MiB", (b as u64).div_ceil(MIB)));
+                    let size = white((b as u64).div_ceil(MIB));
+                    c.fact(Group::Misc, "Sound Cache", format!("{} buffers, {size} MiB", white(n)));
                 }
-                // Singleplayer only: generator lines at the feet block, computed by the integrated
-                // server when that block changes.
+                // Singleplayer only: values of the generator at the feet block, computed by the
+                // integrated server when that block changes.
                 "chunk_generation_stats" => {
-                    if let Some(solo) = &self.solo {
-                        c.group("chunk_generation").extend(solo.gen_debug(block));
+                    for (name, value) in self.solo.iter().flat_map(|solo| solo.gen_debug(block)) {
+                        c.fact(Group::ChunkGeneration, name, white(value));
                     }
                 }
                 "post_effects" => {
-                    if let Some(line) = post_line(&r.applied_effects, r.pack_effects.as_ref()) {
-                        c.line(line);
+                    if let Some(ids) = effect_ids(&r.applied_effects, r.pack_effects.as_ref()) {
+                        c.fact(Group::Misc, "Post Effects", white(ids));
                     }
                 }
                 _ => {}
             }
         }
-        c.assemble();
+        c.misc_last();
         if self.debug.overlay() {
             let lang = &r.gui.lang;
             let st = |b: bool| if b { "visible" } else { "hidden" };
             let k = |a: &str| keybind(o, lang, a);
-            c.left.push(String::new());
             let solo = self.solo.is_some();
-            c.left.push(format!(
-                "Debug charts: {} Profiler {}; {} {} {};",
-                k("profilingChart"),
-                st(self.debug.charts[0]),
-                k("fpsCharts"),
-                if solo { "fps + tps" } else { "fps" },
-                st(self.debug.charts[1])
-            ));
-            c.left.push(format!(
-                "{} {} {}; {} Lightmap {}",
-                k("networkCharts"),
-                if solo { "Ping" } else { "Bandwidth + Ping" },
-                st(self.debug.charts[2]),
-                k("lightmapTexture"),
-                st(self.debug.charts[3])
-            ));
-            c.left.push(format!("To edit: press {}", k("debugOptions")));
+            let [pie, frames, network] = self.debug.charts.map(st);
+            c.group(Group::Help).lines.extend([
+                format!(
+                    "Debug charts: {} Profiler {pie}; {} {} {frames};",
+                    k("profilingChart"),
+                    k("fpsCharts"),
+                    if solo { "fps + tps" } else { "fps" },
+                ),
+                format!(
+                    "{} {} {network}; {} Lightmap {}",
+                    k("networkCharts"),
+                    if solo { "Ping" } else { "Bandwidth + Ping" },
+                    k("lightmapTexture"),
+                    st(self.debug.is_on("lightmap_texture"))
+                ),
+                format!("To edit: press {}", k("debugOptions")),
+            ]);
         }
         self.debug.collector = c;
         true
+    }
+
+    /// Columns within `radius` chunks of the eyes, for the map of the sections.
+    fn section_map(&self, r: &crate::render::Renderer, radius: i32) -> groups::SectionMap {
+        let eye = self.debug_viewpoint().eye.map(|v| (v.floor() as i32) >> 4);
+        let around = |c: i32| c - radius..=c + radius;
+        let columns = around(eye[0]).flat_map(|x| around(eye[2]).map(move |z| (x, z)));
+        let cell = |(x, z): (i32, i32)| {
+            let to_mesh = self.world.dirty.contains_key(&(x, z)) || self.world.meshes.in_progress((x, z));
+            let color = section_color(r.draws_column((x, z)), to_mesh, self.world.grid.get(x, z).is_some());
+            (color, r.sections_in_view(x, z).is_some_and(|sections| !sections.is_empty()))
+        };
+        groups::SectionMap { radius, cells: columns.map(cell).collect() }
     }
 
     /// What the F3 entries are measured on: the entity the camera follows (`set_camera`), taken
@@ -1461,22 +1465,18 @@ impl crate::App {
     }
 }
 
-/// Fluid state of a block state: id and properties (`falling`, `level`).
-fn fluid_state(data: &rc_data::VersionData, state: u32) -> (String, Vec<String>) {
+/// Fluid state of a block state: id and properties (`source`, `level`).
+fn fluid_state(data: &rc_data::VersionData, state: u32) -> (String, Vec<(&'static str, String)>) {
     let Some(s) = data.state(state).filter(|s| s.fluid != 0) else { return ("minecraft:empty".into(), Vec::new()) };
     let name = data.fluids.get(usize::from(s.fluid)).cloned().unwrap_or_else(|| "?".into());
-    let level = data.state_properties(state).find(|p| p.0 == "level").and_then(|p| p.1.parse::<i32>().ok());
-    let falling = level.is_some_and(|l| l >= 8);
-    let b = |v: bool| if v { "§atrue" } else { "§cfalse" };
-    let mut props = vec![format!("falling: {}", b(falling))];
-    if name.contains("flowing") {
-        props.push(format!("level: {}", s.fluid_amount));
-    }
-    (name, props)
+    // A block that holds water (or grows in it) holds a source, whatever its own `level` is.
+    let property = |name| data.state_properties(state).find(|p| p.0 == name).map(|p| p.1);
+    let source = property("waterlogged").is_some() || property("level").is_none_or(|level| level == "0");
+    (name, vec![("source", source.to_string()), ("level", s.fluid_amount.to_string())])
 }
 
 /// `#tag` lines of an id in a received tag registry.
-fn tag_lines(tags: &rc_proto_v777::play::Tags, registry: &str, id: i32) -> Vec<String> {
+fn tag_lines(tags: &rc_packets::play::Tags, registry: &str, id: i32) -> Vec<String> {
     let mut out = Vec::new();
     if let Some((_, list)) = tags.iter().find(|t| t.0 == registry) {
         for (name, ids) in list {
@@ -1492,6 +1492,11 @@ fn tag_lines(tags: &rc_proto_v777::play::Tags, registry: &str, id: i32) -> Vec<S
 mod tests {
     use super::*;
 
+    /// Facts without the marks of their colours.
+    fn shown<K: Into<String>>(facts: impl IntoIterator<Item = (K, String)>) -> Vec<(String, String)> {
+        facts.into_iter().map(|(name, value)| (name.into(), groups::unmarked(&value))).collect()
+    }
+
     /// F3 measured on a followed entity: its coordinates, block, chunk and region, facing (yaw 90 is
     /// west), speed over the tick and eyes for the targeting.
     #[test]
@@ -1500,13 +1505,18 @@ mod tests {
         assert_eq!(vp.block(), [-21, 70, 33]);
         // Targeting: from the previous tick, eyes and view alike.
         assert_eq!((vp.eye, vp.look), ([-20.25, 71.5, 33.75], (80.0, -10.0)));
-        let lines = position_lines(&vp, "minecraft:overworld", 2);
-        assert_eq!(lines[0], "XYZ: -20.250 / 70.50000 / 33.750");
-        assert_eq!(lines[1], "Block: -21 70 33");
-        assert_eq!(lines[2], "Chunk: -2 4 2 [30 2 in r.-1.0.mca]");
-        assert_eq!(lines[3], "Facing: west (Towards negative X) (90.0 / -12.5)");
-        assert_eq!(lines[4], "minecraft:overworld FC: 2");
-        assert_eq!(speed_line(vp.speed), "Speed: 0.500 blocks/tick");
+        let facts = position_facts(&vp, "minecraft:overworld", 2);
+        let expected = [
+            ("XYZ", "-20.250 / 70.50000 / 33.750"),
+            ("Block", "-21 70 33"),
+            ("Chunk", "-2 4 2 [30 2 in r.-1.0.mca]"),
+            ("Facing", "west (Towards negative X) (90.0 / -12.5)"),
+            ("Dimension", "minecraft:overworld"),
+            ("Forced Chunks", "2"),
+        ];
+        assert_eq!(shown(facts), expected.map(|(name, value)| (name.to_owned(), value.to_owned())));
+        assert_eq!(position_facts(&vp, "minecraft:overworld", 0).len(), 5, "no chunk forced: no fact");
+        assert_eq!(groups::unmarked(&speed_fact(vp.speed)), "0.500 blocks/tick");
     }
 
     #[test]
@@ -1532,7 +1542,7 @@ mod tests {
     #[test]
     fn profile_json_round_trip() {
         let mut d = DebugScreen::new(None);
-        assert_eq!(d.to_json(), r#"{"DataVersion":5023,"profile":"default"}"#);
+        assert_eq!(d.to_json(), format!(r#"{{"DataVersion":{},"profile":"default"}}"#, rc_data::game::DATA_VERSION));
         d.set_status(index("fps").unwrap(), Status::AlwaysOn);
         let j = d.to_json();
         let mut e = DebugScreen::new(None);
@@ -1542,22 +1552,79 @@ mod tests {
         assert!(!e.parse("{"));
     }
 
+    /// F3+4 sets the entry of the light map: in the overlay, which opens, or never. The two bottom
+    /// charts exclude each other and leave it alone.
     #[test]
-    fn columns_example() {
-        // § 2.6: priority ones alternated, normal ones cut in two, groups spread.
-        let mut c = Collector::default();
-        c.priority("fps".into());
-        c.priority("version".into());
-        c.group("memory").extend(["m1".to_string(), "m2".into(), "m3".into()]);
-        c.group("position").push("p".into());
-        c.line("a".into());
-        c.line("b".into());
-        c.line("c".into());
-        c.group("system").push("s".into());
-        c.line("tps".into());
-        c.assemble();
-        assert_eq!(c.left, ["fps", "", "a", "b", "", "m1", "m2", "m3", "", "p", ""]);
-        assert_eq!(c.right, ["version", "", "c", "tps", "", "s", ""]);
+    fn the_light_map_is_an_entry() {
+        let mut d = DebugScreen::new(None);
+        let i = index("lightmap_texture").unwrap();
+        d.toggle_lightmap();
+        assert!(d.overlay() && d.is_on("lightmap_texture"));
+        assert_eq!((d.status_of(i), d.profile), (Status::InOverlay, None));
+        d.toggle_chart(Chart::Fps);
+        d.toggle_chart(Chart::Network);
+        assert_eq!((d.charts, d.is_on("lightmap_texture")), ([false, false, true], true));
+        d.toggle_lightmap();
+        assert_eq!((d.status_of(i), d.overlay()), (Status::Never, true));
+        // Overlay closed: the entry is not on, so the key shows it again.
+        d.toggle_lightmap();
+        d.set_overlay(false);
+        d.toggle_lightmap();
+        assert!(d.overlay() && d.is_on("lightmap_texture"));
+    }
+
+    /// Colour of the columns on the map of the sections: what is drawn wins over the mesh to come,
+    /// which wins over a chunk not received.
+    #[test]
+    fn section_map_colours() {
+        assert_eq!(section_color(true, true, true), 0xFF00_FF00);
+        assert_eq!(section_color(false, true, false), 0xFFFF_FF00);
+        assert_eq!(section_color(false, false, false), 0xFFFF_0000);
+        assert_eq!(section_color(false, false, true), 0xFF00_0000);
+    }
+
+    /// Targeted block: place, id, then its properties, the true ones green and the false ones red.
+    #[test]
+    fn targeted_block_facts() {
+        let properties = [("facing", "north"), ("lit", "true"), ("open", "false")];
+        let facts = target_facts([1, -2, 3], "minecraft:furnace", properties.into_iter());
+        let expected = [
+            ("Coordinates", format!("{}, {}, {}", white(1), white(-2), white(3))),
+            ("Type", white("minecraft:furnace")),
+            ("facing", white("north")),
+            ("lit", green("true")),
+            ("open", red("false")),
+        ];
+        assert_eq!(facts, expected.map(|(name, value)| (name.to_owned(), value)));
+    }
+
+    /// Targeted fluid: a source, a thinner one, a falling one (as thick as a source, but no source),
+    /// the water held by a block that has a `level` of its own, no fluid.
+    #[test]
+    fn targeted_fluid_properties() {
+        let d = rc_testdata::version_data().expect("version data missing (extraction)");
+        let fluid = |block: &str, properties: &[(&str, &str)]| {
+            let state = crate::block_anim::tests::state_of(&d, block, properties);
+            let (name, values) = fluid_state(&d, state);
+            values.into_iter().fold(name, |all, (property, value)| format!("{all} {property}={value}"))
+        };
+        assert_eq!(fluid("minecraft:water", &[("level", "0")]), "minecraft:water source=true level=8");
+        assert_eq!(fluid("minecraft:lava", &[("level", "2")]), "minecraft:lava source=false level=6");
+        assert_eq!(fluid("minecraft:water", &[("level", "8")]), "minecraft:water source=false level=8");
+        let light = [("level", "7"), ("waterlogged", "true")];
+        assert_eq!(fluid("minecraft:light", &light), "minecraft:water source=true level=8");
+        assert_eq!(fluid("minecraft:stone", &[]), "minecraft:empty");
+    }
+
+    /// "Server" fact: tick time and aim of the integrated one, brand of another, and what the ticks
+    /// do when they do not simply run.
+    #[test]
+    fn server_facts() {
+        let tick = |took: &str, aim: &str| Some((took.to_owned(), aim.to_owned()));
+        let shown = |fact: String| groups::unmarked(&fact);
+        assert_eq!(shown(server_fact(tick("3.4", "50.0"), "", "")), "Integrated @ 3.4/50.0 ms");
+        assert_eq!(shown(server_fact(tick("3.4", "-"), "", "sprinting")), "Integrated @ 3.4/- ms (sprinting)");
+        assert_eq!(shown(server_fact(None, "vanilla", "frozen")), "\"vanilla\" (frozen)");
     }
 
     #[test]
@@ -1587,23 +1654,36 @@ mod tests {
         assert_eq!(e.status_of(i), Status::InOverlay, "explicit never kept by the file");
     }
 
-    /// Lines fed by the integrated server, and the effective frame limit after "T:".
+    /// Facts fed by the integrated server, and the effective frame limit after "T:".
     #[test]
     fn server_and_fps_lines() {
-        assert_eq!(server_heightmaps_line(None), "SH S: ?? O: ?? M: ?? ML: ??");
-        assert_eq!(server_heightmaps_line(Some([63, 60, 63, 62])), "SH S: 63 O: 60 M: 63 ML: 62");
-        assert_eq!(
-            spawn_counts_line((289, [3, 1, 2, 0, 0, 4, 5])),
-            "SC: 289, MO: 3, C: 1, AM: 2, AX: 0, UWC: 0, WC: 4, WA: 5, MI: 0"
-        );
+        let names =
+            ["(WG) Surface", "Surface", "(WG) Ocean Floor", "Ocean Floor", "Motion", "Motion (w/o Leaves)"];
+        let heights = |server, expected: [&str; 6]| {
+            let facts = heightmap_facts([Some(63), Some(63), None], server);
+            assert_eq!(shown(facts), std::array::from_fn::<_, 6, _>(|i| (names[i].to_owned(), expected[i].to_owned())));
+        };
+        heights(None, ["", "63", "", "", "63", "?"]);
+        heights(Some([63, 60, 64, 62]), ["63", "63", "60", "60", "63 (client), 64 (server)", "? (client), 62 (server)"]);
+        let counts = shown(spawn_count_facts((289, [3, 1, 2, 0, 0, 4, 5])));
+        let expected = [
+            ("Chunks", 289),
+            ("Monsters", 3),
+            ("Creatures", 1),
+            ("Ambients", 2),
+            ("Axolotls", 0),
+            ("UG Water Creatures", 0),
+            ("Water Creatures", 4),
+            ("Water Ambients", 5),
+            ("Misc", 0),
+        ];
+        assert_eq!(counts, expected.map(|(name, n)| (name.to_owned(), n.to_string())));
         // Menus outside a world: 60 whatever the setting.
         let limiter = crate::video::FrameLimiter::default();
         let input = crate::video::LimitIn {
             max_fps: 120,
             afk_limit: true,
             minimized: false,
-            focused: true,
-            exclusive_fullscreen: false,
             in_world: false,
         };
         assert_eq!(fps_line(59, limiter.limit(&input), " (fifo)", "60"), "59 fps T: 60 (fifo) @60Hz");

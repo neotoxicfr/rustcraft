@@ -10,7 +10,7 @@ use rc_commands::suggest::force_fast_suggestions;
 
 use crate::blocks::probe::Probe;
 
-const MCMETA: &str = r#"{"pack":{"description":"ss","pack_format":121,"min_format":121,"max_format":121}}"#;
+const MCMETA: &str = r#"{"pack":{"description":"ss","pack_format":129,"min_format":129,"max_format":129}}"#;
 
 /// Functions, a nested one and a function tag, for the `function` providers.
 fn write_pack(world: &std::path::Path) {
@@ -100,7 +100,9 @@ pub(crate) fn fingerprint(traces: &[String]) -> u64 {
 }
 
 /// Fingerprint of the corpus traces recorded with the former path (`RUSTCRAFT_OPT_SUGGESTFAST=0`).
-pub(crate) const FORMER_SERVER_FINGERPRINT: u64 = 16_309_917_923_175_923_112;
+/// Recorded again with the lists of 26.4.1 (16_309_917_923_175_923_112 before): 134 of the 1,526
+/// traces change, by names the game adds to the lists or renames and nothing else (compared).
+pub(crate) const FORMER_SERVER_FINGERPRINT: u64 = 713_544_139_580_575_188;
 
 /// Flat world with the pack and the providers' state (also the world of the micro-bench).
 pub(crate) fn prepared_world(tag: &str) -> (Probe, std::path::PathBuf) {

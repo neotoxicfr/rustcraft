@@ -23,10 +23,10 @@ fn required() -> bool {
 
 /// Resources of the installed game and identifiers of all its item definitions.
 fn jar() -> Option<(Assets, Vec<String>)> {
-    let found = rc_data::locate("26.3").ok().and_then(|i| Assets::for_install(&i.client_jar, &[], None).ok());
+    let found = rc_data::locate(rc_data::game::VERSION).ok().and_then(|i| Assets::for_install(&i.client_jar, &[], None).ok());
     let Some(a) = found else {
-        assert!(!required(), "game 26.3 not found (RUSTCRAFT_OPT_REQUIRE=1)");
-        eprintln!("game 26.3 not found: test skipped");
+        assert!(!required(), "game not found (RUSTCRAFT_OPT_REQUIRE=1)");
+        eprintln!("game not found: test skipped");
         return None;
     };
     let ids: Vec<String> = a
@@ -504,11 +504,16 @@ fn evaluation_of_test_definitions() {
 /// where the game puts them (baking changed, same quads in the three shapes). Layers
 /// re-recorded with G2-F04: broken / damaged only apply to a usable non-unbreakable stack,
 /// chest texture drawn from the definition, viewed entity, local time computed here; then with Shift
-/// read in the interface only.
+/// read in the interface only. The two of the jar recorded again with that of 26.4.1: the 26.3 code
+/// gives the same values on it (measured).
+///
+/// The quads of the jar and the extrusion recorded again for one cause, the edges of flat items, which 26.4 draws as runs
+/// of pixels a little apart: with the code of the edges alone put back, both have their values before
+/// (`0x75c7_783b_94a6_f3d5`, `0xe2fe_268d_57f7_1f09`).
 const FP_EVAL_TRIAL: u64 = 0x1869_6b97_03da_63cf;
-const FP_EVAL_JAR: u64 = 0x6cdc_e8df_a319_8f31;
-const FP_QUADS_JAR: u64 = 0x7f49_a953_fc43_c9e9;
-const FP_EXTRUSION: u64 = 0xe2fe_268d_57f7_1f09;
+const FP_EVAL_JAR: u64 = 0x05f9_f831_b321_6207;
+const FP_QUADS_JAR: u64 = 0xa3b8_b9ea_44cc_7ab0;
+const FP_EXTRUSION: u64 = 0x6343_1430_e307_92a7;
 
 #[test]
 fn evaluation_of_all_the_game_definitions() {
@@ -528,7 +533,7 @@ fn evaluation_of_all_the_game_definitions() {
     let fp = fp.0;
     eprintln!("jar: {} definitions, {evals} evaluations, {layers} identical layers, fingerprint {fp:016x}", ids.len());
     if cfg!(windows) {
-        assert_eq!(fp, FP_EVAL_JAR, "layers of jar 26.3 changed: {fp:016x}");
+        assert_eq!(fp, FP_EVAL_JAR, "layers of the game's jar changed: {fp:016x}");
     }
     assert!(!m.swap.is_empty(), "no particular swap animation in the jar");
 }
@@ -613,7 +618,7 @@ fn environment_flag_bench() {
 /// instead of re-reading the shape of the previous session.
 #[test]
 fn cache_key_follows_the_item_shape() {
-    let key = |o: Opt| with_opt(o, || crate::cache::sections_key_text("26.3", &[]));
+    let key = |o: Opt| with_opt(o, || crate::cache::sections_key_text(rc_data::game::VERSION, &[]));
     let base = key(ON);
     assert_ne!(base, key(Opt { quad_col: false, ..ON }), "columns absent from the key");
     assert_ne!(base, key(Opt { quad_pack: false, ..ON }), "pixels absent from the key");
@@ -621,7 +626,7 @@ fn cache_key_follows_the_item_shape() {
     assert_ne!(base, key(OFF));
     // Evaluation and flag do not change what is written: same file.
     assert_eq!(base, key(Opt { eval: false, env_flag: false, ..ON }));
-    assert!(base.starts_with(&crate::cache::key_text("26.3", &[])));
+    assert!(base.starts_with(&crate::cache::key_text(rc_data::game::VERSION, &[])));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -776,8 +781,24 @@ fn noise_image(w: u32, h: u32, seed: u64, fill: u64) -> Image {
     Image { width: w, height: h, rgba }
 }
 
+/// Sides of opaque pixels next to transparent ones, pixel by pixel, in all the frames: (kind, x, y).
+fn sides(img: &Image, frames: &[Image]) -> std::collections::BTreeSet<(u64, u32, u32)> {
+    let list = if frames.is_empty() { std::slice::from_ref(img) } else { frames };
+    let mut out = std::collections::BTreeSet::new();
+    for f in list {
+        let opaque = |x: u32, y: u32| {
+            x < img.width.min(f.width) && y < img.height.min(f.height) && f.rgba[(y * f.width + x) as usize * 4 + 3] != 0
+        };
+        for (x, y) in (0..img.height).flat_map(|y| (0..img.width).map(move |x| (x, y))).filter(|&(x, y)| opaque(x, y)) {
+            let around = [(x, y.wrapping_sub(1)), (x, y + 1), (x.wrapping_sub(1), y), (x + 1, y)];
+            out.extend((0..).zip(around).filter(|&(_, (x, y))| !opaque(x, y)).map(|(k, _)| (k, x, y)));
+        }
+    }
+    out
+}
+
 #[test]
-fn unfolded_pixels_identical_to_extrusion() {
+fn runs_of_pixels_cover_the_sides_of_the_pixels() {
     let mut cases = 0;
     let mut fp = Fp::new();
     for (i, &(w, h)) in [(1, 1), (2, 2), (16, 16), (7, 5), (32, 16), (64, 64)].iter().enumerate() {
@@ -791,19 +812,23 @@ fn unfolded_pixels_identical_to_extrusion() {
             ];
             for frames in &frame_sets {
                 for force in [false, true] {
-                    let mut old = Vec::new();
-                    extrude(&img, frames, 5, 2, force, &mut old);
                     let p = pack_layer(&img, frames, 5, 2, force);
+                    let covered = p.edges.iter().flat_map(|e| {
+                        let (y, x, k) = ((e >> 42) as u32, (e >> 22 & 0xf_ffff) as u32, e >> 20 & 3);
+                        (0..(e & 0xf_ffff) as u32).map(move |i| if k < 2 { (k, x + i, y) } else { (k, x, y + i) })
+                    });
+                    let covered: std::collections::BTreeSet<_> = covered.collect();
+                    assert_eq!(covered, sides(&img, frames), "{w}×{h} density {fill} frames {}", frames.len());
                     let mut new = Vec::new();
                     unfold(&p, &mut new);
-                    assert_eq!(old, new, "{w}×{h} density {fill} frames {} forced {force}", frames.len());
+                    assert_eq!(new.len(), 2 + p.edges.len());
                     fp.add(&new);
                     cases += 1;
                 }
             }
         }
     }
-    eprintln!("{cases} identical extruded layers, fingerprint {:016x}", fp.0);
+    eprintln!("{cases} extruded layers, fingerprint {:016x}", fp.0);
     if cfg!(windows) {
         assert_eq!(fp.0, FP_EXTRUSION, "extruded quads changed: {:016x}", fp.0);
     }
@@ -850,7 +875,7 @@ fn game_quads_identical_in_each_shape() {
     // Recorded on Windows: the display rotations go through the C library's sin/cos, whose last
     // bits differ on Linux (the three shapes above still match each other there).
     if cfg!(windows) {
-        assert_eq!(fp.0, FP_QUADS_JAR, "quads of jar 26.3 changed: {:016x}", fp.0);
+        assert_eq!(fp.0, FP_QUADS_JAR, "quads of the game's jar changed: {:016x}", fp.0);
     }
     // Cache: each shape read back (with and without unfolding on re-read) gives the same quads and
     // is rewritten identically.

@@ -1,0 +1,217 @@
+{
+    block_entities: [
+        {
+            x: 0,
+            y: 64,
+            z: 0,
+            Items: [
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {
+                        "minecraft:tooltip_display": {
+                            hidden_components: [
+                                "minecraft:attack_animation",
+                                "minecraft:interact_animation",
+                                "minecraft:fire_resistant",
+                                "minecraft:damage_resistant",
+                                "minecraft:lock",
+                                "minecraft:consumable",
+                                "minecraft:lodestone_target",
+                                "minecraft:lodestone_tracker",
+                                "minecraft:custom_model_data",
+                                "minecraft:hide_tooltip",
+                                "minecraft:custom_name",
+                                "minecraft:block_transformer",
+                                "minecraft:food",
+                                "minecraft:instrument",
+                                "minecraft:weapon",
+                                "minecraft:tool",
+                                "minecraft:profile",
+                                "minecraft:jukebox_playable"
+                            ],
+                            hide_tooltip: 1b
+                        }
+                    },
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 1b,
+                    components: {
+                        "minecraft:tooltip_display": {
+                            hidden_components: [
+                                "minecraft:attack_animation",
+                                "minecraft:interact_animation",
+                                "minecraft:fire_resistant",
+                                "minecraft:damage_resistant",
+                                "minecraft:lock",
+                                "minecraft:consumable",
+                                "minecraft:lodestone_target",
+                                "minecraft:lodestone_tracker",
+                                "minecraft:custom_model_data",
+                                "minecraft:hide_tooltip",
+                                "minecraft:custom_name",
+                                "minecraft:block_transformer",
+                                "minecraft:food",
+                                "minecraft:instrument",
+                                "minecraft:weapon",
+                                "minecraft:tool",
+                                "minecraft:profile",
+                                "minecraft:jukebox_playable"
+                            ],
+                            hide_tooltip: 1b
+                        }
+                    },
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 2b,
+                    components: {
+                        "!minecraft:lodestone_target": {},
+                        "!minecraft:consumable": {},
+                        "!minecraft:block_transformer": {},
+                        "!minecraft:fire_resistant": {},
+                        "!minecraft:weapon": {},
+                        "!minecraft:tool": {},
+                        "!minecraft:food": {},
+                        "!minecraft:lodestone_tracker": {},
+                        "!minecraft:jukebox_playable": {},
+                        "!minecraft:attack_animation": {},
+                        "!minecraft:lock": {},
+                        "!minecraft:custom_model_data": {},
+                        "!minecraft:interact_animation": {},
+                        "!minecraft:custom_name": {},
+                        "!minecraft:instrument": {},
+                        "!minecraft:hide_tooltip": {},
+                        "!minecraft:profile": {},
+                        "!minecraft:damage_resistant": {}
+                    },
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 3b,
+                    components: {
+                        "!minecraft:lodestone_target": {},
+                        "!minecraft:consumable": {},
+                        "!minecraft:block_transformer": {},
+                        "!minecraft:fire_resistant": {},
+                        "!minecraft:weapon": {},
+                        "!minecraft:tool": {},
+                        "!minecraft:food": {},
+                        "!minecraft:lodestone_tracker": {},
+                        "!minecraft:jukebox_playable": {},
+                        "!minecraft:attack_animation": {},
+                        "!minecraft:lock": {},
+                        "!minecraft:custom_model_data": {},
+                        "!minecraft:interact_animation": {},
+                        "!minecraft:custom_name": {},
+                        "!minecraft:instrument": {},
+                        "!minecraft:hide_tooltip": {},
+                        "!minecraft:profile": {},
+                        "!minecraft:damage_resistant": {}
+                    },
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 4b,
+                    components: {
+                        "minecraft:tooltip_display": {
+                            hidden_components: [
+                                "minecraft:attack_animation",
+                                "minecraft:interact_animation",
+                                5,
+                                {a: 1},
+                                "minecraft:lock",
+                                "minecraft:UPPER case"
+                            ]
+                        }
+                    },
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 5b,
+                    components: {"minecraft:tooltip_display": {hidden_components: [1b, 2b]}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 6b,
+                    components: {"minecraft:tooltip_display": {hidden_components: "map_color"}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 7b,
+                    components: {"minecraft:tooltip_display": 5},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 8b,
+                    components: {"minecraft:tooltip_display": {hidden_components: []}},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 9b,
+                    components: {
+                        "minecraft:thing": 2,
+                        "othermod:thing": 1,
+                        "minecraft:attack_animation": {type: "a"},
+                        "minecraft:interact_animation": {type: "a"}
+                    },
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 10b,
+                    components: {
+                        "minecraft:container": [{item: {id: "minecraft:apple"}, slot: 0}],
+                        "minecraft:custom_name": "c",
+                        "minecraft:lore": ["b"]
+                    },
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 11b,
+                    components: {
+                        "!minecraft:custom_name": {b: 1},
+                        "minecraft:custom_name": "a",
+                        "!minecraft:": {},
+                        "minecraft:": 1
+                    },
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 12b,
+                    components: {"minecraft:attack_animation": {type: "z"}, "minecraft:interact_animation": 3},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 13b,
+                    components: {"minecraft:bundle_contents": [{id: "minecraft:apple"}]},
+                    id: "minecraft:stone"
+                },
+                {
+                    count: 1,
+                    Slot: 14b,
+                    components: {"!minecraft:interact_animation": {}, "!minecraft:attack_animation": {c: 1}},
+                    id: "minecraft:stone"
+                }
+            ],
+            id: "minecraft:chest"
+        }
+    ],
+    DataVersion: 4640,
+    blending_data: {max_section: 20, min_section: -4},
+    retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:full"},
+    status: "minecraft:noise_biomes"
+}

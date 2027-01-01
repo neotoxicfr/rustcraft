@@ -450,7 +450,7 @@ fn player_kills_cow_loot() {
             s.link.send_punch().unwrap();
         }
         run_ticks(&s, 18, |e| match e {
-            Event::Entity(EntityEvent::Damage(rc_proto_v777::entity::DamageEvent { id: i, .. })) if *i == id => hurts += 1,
+            Event::Entity(EntityEvent::Damage(rc_packets::entity::DamageEvent { id: i, .. })) if *i == id => hurts += 1,
             Event::Entity(EntityEvent::Event { id: i, event: 3 }) if *i == id => dead = true,
             Event::Entity(EntityEvent::Add(a)) if a.kind == item => items += 1,
             Event::Entity(EntityEvent::Add(a)) if a.kind == orb => orbs += 1,
@@ -629,7 +629,7 @@ fn parity_fall_and_blast() {
 /// and the item on the ground is announced with its stack (metadata 8).
 #[test]
 fn pickaxe_wear_and_drop_sent() {
-    use rc_proto_v777::item::Inventory;
+    use rc_packets::item::Inventory;
     let (Some(world), Some(data)) = (test_world(), rc_testdata::version_data()) else { return };
     let dir = prep(&world, "s4wear", 0, "normal", &[("iron_pickaxe", 1)]);
     allow_commands(&dir);
@@ -642,8 +642,8 @@ fn pickaxe_wear_and_drop_sent() {
     run_ticks(&s, 20, |_| {});
     let ground = [p.pos[0].floor() as i32 + 1, p.pos[1].floor() as i32 - 1, p.pos[2].floor() as i32];
     s.link.send_player_action(0, ground, 1, 3).unwrap();
-    // Grass with a pickaxe: 18 ticks. End sent after 70 % (otherwise deferred break, which the game never
-    // does for a recently connected player: see `delayed_destroy_uses_the_start_tick`). Counted in
+    // Grass with a pickaxe: 18 ticks. End sent after 70 % (otherwise deferred break, see
+    // `a_block_let_go_too_early_breaks_in_its_time`). Counted in
     // ticks: under load, 1.5 s of wall clock covered fewer than the 13 needed.
     run_ticks(&s, 30, |_| {});
     s.link.send_player_action(3, ground, 1, 4).unwrap();
@@ -659,7 +659,7 @@ fn pickaxe_wear_and_drop_sent() {
             Event::Entity(EntityEvent::Add(a)) if a.kind == item => item_add = Some(a.id),
             Event::Entity(EntityEvent::Data { id, values }) if Some(*id) == item_add => {
                 item_meta =
-                    values.iter().any(|(i, v)| *i == 8 && matches!(v, rc_proto_v777::entity::Meta::Item(Some(_))));
+                    values.iter().any(|(i, v)| *i == 8 && matches!(v, rc_packets::entity::Meta::Item(Some(_))));
             }
             _ => {}
         }
@@ -915,7 +915,7 @@ fn sulfur_punch_bounces() {
     let (mut hurt, mut moved) = (false, None);
     let mut on = |e: &Event| {
         match e {
-            Event::Entity(EntityEvent::Damage(rc_proto_v777::entity::DamageEvent { id: i, .. })) if *i == id => hurt = true,
+            Event::Entity(EntityEvent::Damage(rc_packets::entity::DamageEvent { id: i, .. })) if *i == id => hurt = true,
             Event::Entity(EntityEvent::Motion { id: i, velocity }) if *i == id && moved.is_none() => {
                 moved = Some(*velocity)
             }

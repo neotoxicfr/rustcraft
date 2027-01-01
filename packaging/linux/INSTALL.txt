@@ -3,11 +3,11 @@ Rustcraft for Linux (x86_64), trial version
 You must own Minecraft: Java Edition and have the official launcher installed on Linux.
 
 Installation
-1. In the official launcher, start version 26.3 once, then close the game.
+1. In the official launcher, start version 26.4.1 once, then close the game.
 2. Unpack the archive into a stable folder, for example ~/.local/share/rustcraft/bin/
    (keep rustcraft and rustcraft.sh together), then make them executable:
        chmod +x ~/.local/share/rustcraft/bin/rustcraft ~/.local/share/rustcraft/bin/rustcraft.sh
-3. Launcher > Installations > New installation: version release 26.3;
+3. Launcher > Installations > New installation: version release 26.4.1;
    More options > Java executable > choose rustcraft.sh (not rustcraft); Create.
 4. Play. The first start prepares the version's data (once, a few minutes).
 

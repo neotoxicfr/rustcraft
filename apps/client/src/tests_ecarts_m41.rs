@@ -21,7 +21,7 @@ const NONE: ModifiersState = ModifiersState::empty();
 pub(crate) const OPENED: Due = Due::Whole { back: false };
 const BACK: Due = Due::Whole { back: true };
 pub(crate) const KEYBOARD: Due = Due::Changed(Trigger::Keyboard);
-const MOUSE: Due = Due::Changed(Trigger::Mouse);
+pub(crate) const MOUSE: Due = Due::Changed(Trigger::Mouse);
 
 fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
@@ -354,7 +354,7 @@ fn the_rank_is_said_among_the_components_that_can_be_used() {
     // The tabs are the first element: the one under the mouse, else the one shown.
     let tabs = |hovered, focused| {
         let names = vec!["A".into(), "B".into()];
-        Extra::Tabs { names, shown: 0, hovered, focused, hint: "Hint".into() }
+        Extra::Tabs { bar: None, names, shown: 0, hovered, focused, hint: "Hint".into() }
     };
     p = Panel::new(vec![button(1)]);
     let heard = |tabs| Ears::new().hear(&lang, OPENED, |out| p.narrate_among(out, true, &[tabs], &|_, _| {}));
@@ -589,7 +589,7 @@ fn a_world_says_its_name_its_date_and_its_details() {
         hardcore: false,
         commands: false,
         experimental: false,
-        version_name: Some("26.3".into()),
+        version_name: Some(rc_data::game::VERSION.into()),
         series: "main".into(),
         data_version: 0,
         played_version: 0,
@@ -664,6 +664,8 @@ fn the_game_rules_are_read_by_row() {
         menus.key(&s.gui, &mut o, KeyCode::Tab, NONE);
         heard.push(ears.hear(&s.gui.lang, KEYBOARD, |out| menus.narrate(&s.gui, &o, false, out)));
     }
+    let search = s.with("gui.narrate.editBox", &[&s.t("gui.game_rule.search"), ""]);
+    assert!(heard.iter().any(|h| h.contains(&search)), "{search}\n{heard:#?}");
     let name = s.value("gamerule.minecraft.keep_inventory", "options.off");
     let rule = heard.iter().find(|h| h.contains(&s.button(&name)));
     let rule = rule.unwrap_or_else(|| panic!("{name}\n{heard:#?}"));
@@ -773,10 +775,18 @@ fn the_chat_says_how_to_use_it_then_what_is_typed() {
         Ears::new().hear(&s.gui.lang, OPENED, |out| crate::narrator_app::narrate_chat(typed, restricted, out))
     };
     let (title, usage) = (s.t("chat_screen.title"), s.t("chat_screen.usage"));
-    assert_eq!(hear("", false), [&*title, &usage].join(". "));
+    assert_eq!(hear("", None), [&*title, &usage].join(". "));
     let message = s.with("chat_screen.message", &["hello"]);
-    assert_eq!(hear("hello", false), [&*title, &message, &usage].join(". "));
-    assert_eq!(hear("", true), [&*title, &usage, &s.t("chat_screen.restricted.narration")].join(". "));
+    assert_eq!(hear("hello", None), [&*title, &message, &usage].join(". "));
+    use crate::chat::Restriction;
+    for (any, friends_only, key) in [
+        (true, false, "chat_screen.restricted.narration"),
+        (true, true, "chat_screen.restricted.narration"),
+        (false, true, "chat_screen.restricted_friends_only.narration"),
+    ] {
+        assert_eq!(hear("", Restriction::of(any, friends_only)), [&*title, &usage, &s.t(key)].join(". "));
+    }
+    assert_eq!(Restriction::of(false, false), None);
 }
 
 #[test]
@@ -813,7 +823,13 @@ fn containers_read_their_title_and_their_components() {
     let _one_at_a_time = world_inputs_lock();
     let world = TooltipWorld::new();
     let book = crate::recipe_book::RecipeBook::new();
-    let hear = |sp: Sp, step: Option<work::Step>, at: (i32, i32)| {
+    let rules = crate::screens::ItemRules {
+        infos: &world.data.items,
+        names: &world.item_names,
+        ids: &world.ids,
+        data: &world.data,
+    };
+    let hear_at = |sp: Sp, step: Option<work::Step>, at: (i32, i32), focus| {
         let mut inventory = PlayerInventory::default();
         inventory.open(1, Kind::Special(sp), Some(Component::text("Title")));
         if let Some(step) = step {
@@ -824,14 +840,37 @@ fn containers_read_their_title_and_their_components() {
         let mouse = Some(((corner.0 + at.0) as f32, (corner.1 + at.1) as f32));
         let mut ears = Ears::new();
         ears.hear(&s.gui.lang, OPENED, |out| {
-            crate::screens::narration::narrate(&s.gui, &inventory, &book, &|_| String::new(), mouse, out);
+            let (name_of, tooltip_of) = (&|_: &_| String::new(), &|_: &_| String::new());
+            let around = crate::slot_narration::Around { focus, mouse, name_of, tooltip_of, enchantments: &[], spectator: false };
+            crate::screens::narration::narrate(&s.gui, &inventory, &book, &rules, &around, out);
         })
     };
+    let hear = |sp: Sp, step, at| hear_at(sp, step, at, None);
     assert_eq!(hear(Sp::Loom, None, (0, 0)), s.opened("Title"));
+    // The name has the focus only once it is clicked.
+    assert_eq!(hear(Sp::Anvil, Some(work::naming(true)), (0, 0)), s.opened("Title"));
     let field = s.with("gui.narrate.editBox", &[&s.t("container.repair"), "Sting"]);
-    assert_eq!(hear(Sp::Anvil, Some(work::naming(true)), (0, 0)), format!("Title. {field}"));
+    let name = hear(Sp::Anvil, Some(work::naming(true)), (70, 28));
+    assert!(name.starts_with(&format!("Title. {field}")), "{name}");
+    // The offers are one element, like each group of slots (costs, result, inventory, hotbar).
     let offer = hear(Sp::Merchant, Some(work::merchant(1, true)), (10, 25));
-    assert_eq!(offer, format!("Title. {}", s.hovered("", (1, 2))));
+    let words = |s: &Stage, n: &str| s.with("narration.count_and_item", &[n, ""]);
+    let title = s.with("narration.trade_offer.one_cost", &[&words(&s, "20"), &words(&s, "6")]);
+    let list = |n: &str| s.with("narrator.position.list", &["1", n]);
+    let usage = s.t("narration.button.usage.hovered");
+    assert_eq!(offer, format!("Title. {title}. {}. {}. {usage}", s.rank(1, 5), list("2")));
+    let focus = Some(crate::slot_focus::Target::Button(0));
+    let focused = hear_at(Sp::Merchant, Some(work::merchant(1, true)), (0, 0), focus);
+    let arrows = s.t("narration.group_navigation.usage.direction.vertical");
+    assert!(focused.contains(&s.with("narration.group_navigation.usage.trade", &[&arrows])), "{focused}");
+    // The recipe chosen; the patterns; the enchantment nobody can read here, and its cost.
+    let recipe = hear(Sp::Stonecutter, Some(work::stonecutter(6, false)), (55, 20));
+    let name = s.with("narration.recipe", &[&s.with("gui.narrate.button", &[""])]);
+    assert!(recipe.starts_with(&format!("Title. {}. ", s.with("narrator.select", &[&name]))), "{recipe}");
+    let cell = s.with("narrator.position.grid", &["1", "4", "1", "2"]);
+    assert!(recipe.contains(&cell), "{recipe}");
+    let empty = hear(Sp::Loom, None, (14, 27));
+    assert!(empty.contains(&s.rank(1, 5)), "the list without patterns still counts: {empty}");
     // An effect of the beacon is not called a button.
     let effect = hear(Sp::Beacon, Some(work::beacon(4, None)), (60, 30));
     let name = s.t("effect.minecraft.speed");
@@ -843,8 +882,38 @@ fn a_link_is_read_before_it_opens() {
     let Some(s) = Stage::new() else { return };
     let mut confirm = crate::links::tests::link_confirmation("https://example.com");
     let heard = Ears::new().hear(&s.gui.lang, OPENED, |out| confirm.narrate(&s.gui, out));
-    let question = format!("{}. https://example.com", s.t("chat.link.confirm"));
+    let question =
+        format!("{}. https://example.com. {}. ", s.t("chat.link.confirm"), s.t("chat.link.warning"));
     assert!(heard.starts_with(&question), "{heard}");
+    // The same question out of a world, whose warning is optional.
+    let text = Component::text;
+    let plain = crate::server_list::Column::question(text("Title"), text("Text"), Vec::new());
+    let hear = |c: &crate::server_list::Column| Ears::new().hear(&s.gui.lang, OPENED, |out| c.narrate(out));
+    assert_eq!(hear(&plain), s.opened("Title. Text"));
+    assert_eq!(hear(&plain.with_warning(text("Beware"))), s.opened("Title. Text. Beware"));
+}
+
+/// Other players: the title with the server, then a row by its player and what its button does.
+#[test]
+fn a_player_is_said_with_its_state() {
+    let Some(s) = Stage::new() else { return };
+    let (mut ears, mut o) = (Ears::new(), options(1));
+    let mut menus = Menus::new(Vec::new());
+    menus.world.server_name = "Home".into();
+    menus.world.set_players(vec![crate::world_options::Player { uuid: 7, name: "Amy".into() }]);
+    menus.open(Id::Social, false);
+    let title = s.with("gui.player_interactions.title.full", &["Home"]);
+    let heard = ears.hear(&s.gui.lang, OPENED, |out| menus.narrate(&s.gui, &o, false, out));
+    assert!(heard.starts_with(&title), "{heard}");
+    // Tab shown, order, search, then the row.
+    let mut heard = String::new();
+    for _ in 0..4 {
+        menus.key(&s.gui, &mut o, KeyCode::Tab, NONE);
+        heard = ears.hear(&s.gui.lang, KEYBOARD, |out| menus.narrate(&s.gui, &o, false, out));
+    }
+    let button = s.with("gui.friends.narration.button.player_options", &["Amy"]);
+    let row = format!("Amy. {}. {}", s.t("gui.friends.presence.status.online"), s.button(&button));
+    assert!(heard.contains(&row), "{row}\n{heard}");
 }
 
 #[test]
@@ -945,10 +1014,10 @@ fn a_message_is_said_when_it_is_shown() {
     assert_eq!(chat.visible_messages(), before + 2);
 }
 
-/// Ctrl+B in the creative inventory: the tab of the search makes the field take what is typed, but only
-/// a click makes it the component of the screen with the focus.
+/// Ctrl+B in the creative inventory: the search has the focus from the opening of its tab on, until
+/// another tab, or the keyboard, takes it.
 #[test]
-fn the_search_of_the_creative_screen_holds_the_shortcut_once_clicked() {
+fn the_search_of_the_creative_screen_holds_the_shortcut() {
     use rc_data::CreativeKind::{Category, Search};
     let mut data = rc_data::VersionData::default();
     for kind in [Search, Category] {
@@ -957,37 +1026,42 @@ fn the_search_of_the_creative_screen_holds_the_shortcut_once_clicked() {
     let mut c = crate::creative_screen::CreativeScreen::default();
     let click = |c: &mut crate::creative_screen::CreativeScreen, x: f32| c.search_press((0, 0), (x, 10.0), false, false);
     assert_eq!(c.kind(&data), Search);
-    assert!(!c.typing(&data), "tab shown");
     assert!(!click(&mut c, 10.0) && !c.typing(&data), "beside the field");
     assert!(click(&mut c, 100.0) && c.typing(&data));
-    // Another tab hides it, coming back shows it with its focus.
+    // Another tab hides it; the tab just chosen has the focus.
+    c.search.set_value("stone");
     c.select(&data, 1, &[]);
     assert!(!c.typing(&data));
     c.select(&data, 0, &[]);
-    assert!(c.typing(&data));
-    // Laid out again, or opened again: a new field.
+    assert!(!c.typing(&data) && c.search.text.is_empty());
+    // Laid out again, or opened again: the focus of a new screen.
     c.laid_out_again(&data, &[]);
-    assert!(!c.typing(&data));
-    click(&mut c, 100.0);
+    assert!(c.typing(&data));
+    c.editing = false;
     let params = crate::creative::Params { features: Vec::new(), permission: false, generation: 0 };
     c.open_remembered_tab(&data, &Default::default(), params, &[]);
     c.tab = 0;
-    assert!(!c.typing(&data), "opened again");
+    assert!(c.typing(&data), "opened again");
 }
 
-/// Social interactions, a search nobody matches: the action of a tab clicked comes before the focus
-/// leaves the field, so "nobody found" is only said when the tab already had the focus.
+/// Other players, a search nobody matches: the action of a tab clicked comes before the focus leaves
+/// the field, so "nobody found" is only said when another component had it. The tab shown does nothing.
 #[test]
 fn a_tab_clicked_while_searching_does_not_say_that_nobody_was_found() {
     let Some(s) = Stage::new() else { return };
-    // Identifier of this test only: the hidden players are shared by the whole process.
+    // Identifier of this test only: the muted players are shared by the whole process.
     let uuid = 0x4d34_3100_0000_4000_8000_0000_0000_0001;
     rc_client::chat::set_hidden(uuid, true);
     let mut o = options(1);
+    const FIELD: (f32, f32) = (150.0, 62.0);
+    const ALL: (f32, f32) = (80.0, 29.0);
+    const MUTED: (f32, f32) = (140.0, 29.0);
+    const BLOCKED: (f32, f32) = (210.0, 29.0);
     let searching = |o: &mut Options| {
         let mut menus = Menus::new(Vec::new());
         menus.world.set_players(vec![crate::world_options::Player { uuid, name: "Amy".into() }]);
         menus.open(Id::Social, false);
+        menus.press(&s.gui, o, FIELD, 0, false);
         menus.typed(&s.gui, o, "zzz");
         menus
     };
@@ -995,28 +1069,32 @@ fn a_tab_clicked_while_searching_does_not_say_that_nobody_was_found() {
         let text = |a| if let crate::menus::Action::Say(t) = a { Some(t) } else { None };
         actions.into_iter().filter_map(text).collect()
     };
-    let nobody = s.t("gui.socialInteractions.search_empty");
-    const HIDDEN: (f32, f32) = (140.0, 55.0);
-    const BLOCKED: (f32, f32) = (210.0, 55.0);
+    let nobody = s.t("gui.player_interactions.search.no_results");
     let click = |menus: &mut Menus, o: &mut Options, m| said(menus.press(&s.gui, o, m, 0, false));
     let mut menus = searching(&mut o);
-    assert_eq!(click(&mut menus, &mut o, HIDDEN), [""; 0], "someone is hidden");
-    assert_eq!(click(&mut menus, &mut o, HIDDEN), [nobody.as_str()], "the tab had the focus");
+    assert_eq!(click(&mut menus, &mut o, MUTED), [""; 0], "someone is muted");
+    assert_eq!(click(&mut menus, &mut o, MUTED), [""; 0], "tab already shown");
+    assert_eq!(click(&mut menus, &mut o, ALL), [nobody.as_str()], "a tab had the focus");
     let mut menus = searching(&mut o);
-    assert_eq!(click(&mut menus, &mut o, BLOCKED), [s.t("gui.socialInteractions.empty_blocked")]);
-    // By the keyboard: from the field back to the tab before it.
+    let link = s.t("gui.player_interactions.empty_blocked.link");
+    assert_eq!(click(&mut menus, &mut o, BLOCKED), [s.with("gui.player_interactions.empty_blocked", &[&link])]);
+    // By the keyboard: from the field back to the order button, then to the tab shown, whose neighbour
+    // is shown by the arrow that reaches it.
     let mut menus = searching(&mut o);
-    assert_eq!(said(menus.key(&s.gui, &mut o, KeyCode::Tab, ModifiersState::SHIFT)), [""; 0]);
-    assert_eq!(said(menus.key(&s.gui, &mut o, KeyCode::Enter, NONE)), [nobody]);
+    let mut key = |k, mods| said(menus.key(&s.gui, &mut o, k, mods));
+    assert_eq!(key(KeyCode::Tab, ModifiersState::SHIFT), [""; 0]);
+    assert_eq!(key(KeyCode::Enter, NONE), [nobody.as_str()], "other order");
+    assert_eq!(key(KeyCode::Tab, ModifiersState::SHIFT), [""; 0]);
+    assert_eq!(key(KeyCode::ArrowRight, NONE), [nobody.as_str()]);
     rc_client::chat::set_hidden(uuid, false);
 }
 
-/// Social interactions, the only players hidden have left: the page is empty and shows "nobody hidden",
-/// but someone is, so nothing is said, on the tab nor at each letter of the search.
+/// Other players, the only ones muted have left: the page is empty and shows "nobody muted", but
+/// someone is, so nothing is said, on the tab nor at each letter of the search.
 #[test]
-fn a_hidden_player_who_left_keeps_the_empty_page_quiet() {
+fn a_muted_player_who_left_keeps_the_empty_page_quiet() {
     let Some(s) = Stage::new() else { return };
-    // Identifiers of this test only: the hidden players are shared by the whole process.
+    // Identifiers of this test only: the muted players are shared by the whole process.
     let gone = 0x4d34_3100_0000_4000_8000_0000_0000_0002;
     rc_client::chat::set_hidden(gone, true);
     let mut o = options(1);
@@ -1026,14 +1104,14 @@ fn a_hidden_player_who_left_keeps_the_empty_page_quiet() {
     let count = |actions: Vec<crate::menus::Action>| {
         actions.iter().filter(|a| matches!(a, crate::menus::Action::Say(_))).count()
     };
-    let tab = count(menus.press(&s.gui, &mut o, (140.0, 55.0), 0, false));
-    // Past the next tab, back to the field, then a letter.
+    let tab = count(menus.press(&s.gui, &mut o, (140.0, 29.0), 0, false));
+    // The order, the field, then a letter: the two other tabs are not on the way.
     for _ in 0..2 {
         menus.key(&s.gui, &mut o, KeyCode::Tab, NONE);
     }
     let letter = count(menus.typed(&s.gui, &mut o, "z"));
     assert_eq!([tab, letter], [0, 0]);
-    // The letter went to the field: from the tab before it, nobody is found.
+    // The letter went to the field: from the order before it, nobody is found.
     menus.key(&s.gui, &mut o, KeyCode::Tab, ModifiersState::SHIFT);
     assert_eq!(count(menus.key(&s.gui, &mut o, KeyCode::Enter, NONE)), 1);
     rc_client::chat::set_hidden(gone, false);

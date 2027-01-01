@@ -17,8 +17,8 @@ const OVERWORLD: &str = "minecraft:overworld";
 const THE_END: &str = "minecraft:the_end";
 
 fn version_data() -> Arc<rc_data::VersionData> {
-    let data = Arc::new(rc_testdata::version_data().expect("world clock tests: 26.3 data cache missing"));
-    assert!(crate::registries::client_jar(&data).is_some(), "world clock tests: 26.3 client jar missing");
+    let data = Arc::new(rc_testdata::version_data().expect("world clock tests: game data cache missing"));
+    assert!(crate::registries::client_jar(&data).is_some(), "world clock tests: client jar missing");
     data
 }
 
@@ -253,7 +253,10 @@ fn pace_survives_a_save_and_reopen() {
 fn write_clock_file(world: &Path, clocks: Vec<(&str, Vec<(&str, Nbt)>)>) {
     let compound = |fields: Vec<(&str, Nbt)>| Nbt::Compound(fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect());
     let data = Nbt::Compound(clocks.into_iter().map(|(name, fields)| (name.to_owned(), compound(fields))).collect());
-    let root = Nbt::Compound(vec![("data".to_owned(), data)]);
+    let root = Nbt::Compound(vec![
+        ("DataVersion".to_owned(), Nbt::Int(rc_data::game::DATA_VERSION)),
+        ("data".to_owned(), data),
+    ]);
     let path = world_clocks::file_path(world);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let bytes = crate::nbtio::gzip(&crate::nbtio::encode_root(&root));

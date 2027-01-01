@@ -2,7 +2,7 @@
 //! frames, armor stands, cushions, network data. World absent: tests ignored.
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::DKind;
 use crate::blocks::Dir;
@@ -144,6 +144,26 @@ fn item_frame_holds_rotates_and_breaks() {
     assert!(p.s.deco_attacked(id));
     assert!(decos(&p, DKind::Frame).is_empty());
     assert_eq!(dropped(&p, "minecraft:item_frame"), 1);
+    done(p, dir);
+}
+
+/// A painting is not hung across the world border; wholly inside, it holds.
+#[test]
+fn a_painting_is_not_hung_across_the_border() {
+    let Some((mut p, dir)) = probe("deco-painting-border") else { return };
+    p.run("fill 106 -58 103 106 -57 106 minecraft:stone\n");
+    let src = p.s.server_source();
+    assert!(p.s.perform(src, "worldborder center 100.0 100.0").0);
+    let variant = ("minecraft:painting/variant".to_owned(), Nbt::String("minecraft:fighters".into()));
+    // Four blocks wide, from z = 103 to z = 107: the first border ends at 106, the second at 107.
+    for (size, hung) in [(12, 0), (14, 1)] {
+        let src = p.s.server_source();
+        assert!(p.s.perform(src, &format!("worldborder set {size}")).0);
+        let components = Some(Nbt::Compound(vec![variant.clone()]));
+        p.s.slots[36 + p.s.held as usize] = Some(Stack { id: "minecraft:painting".into(), count: 1, components });
+        p.s.use_item_on_block([106, -58, 104], Dir::West, [0.0, 0.5, 0.5]);
+        assert_eq!(decos(&p, DKind::Painting).len(), hung, "border of {size}");
+    }
     done(p, dir);
 }
 

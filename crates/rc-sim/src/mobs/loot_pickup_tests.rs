@@ -511,7 +511,7 @@ fn a_bolt_keeps_its_tags_and_rotation_and_leaves_no_score() {
     let pack = dir.join("datapacks").join("t");
     let functions = pack.join("data").join("t").join("function");
     std::fs::create_dir_all(&functions).expect("pack folder");
-    std::fs::write(pack.join("pack.mcmeta"), r#"{"pack":{"min_format":121,"max_format":121,"description":"t"}}"#)
+    std::fs::write(pack.join("pack.mcmeta"), r#"{"pack":{"min_format":129,"max_format":129,"description":"t"}}"#)
         .expect("pack");
     let lines = [
         "tag @s add x",
@@ -625,7 +625,7 @@ fn saved_lightning_bolt_is_ignored_when_read() {
     p.s.life.drop_chunks.insert((0, 0));
     p.s.save(true);
     drop(p);
-    let data = std::sync::Arc::new(rc_testdata::version_data().expect("26.3 version data missing"));
+    let data = std::sync::Arc::new(rc_testdata::version_data().expect("version data missing"));
     let mut p = reopen(&dir, data);
     let bolts = |p: &Probe| {
         p.s.entities.values().flatten().filter(|(_, n)| crate::mobs::mounts::trap::is_lightning_bolt(n)).count()

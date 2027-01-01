@@ -8,7 +8,7 @@ use crate::commands::ents::E;
 use crate::player::Stack;
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 const BASE: &str = "fill 100 -60 100 131 -60 131 minecraft:stone\nfill 100 -59 100 131 -40 131 minecraft:air\n";
 
@@ -219,7 +219,7 @@ fn sounds(p: &Probe, ev: &[Event], name: &str) -> Vec<(i32, [f64; 3])> {
     let id = p.s.sound_id(name).expect("known sound");
     ev.iter()
         .filter_map(|e| match e {
-            Event::Sound(s) if s.sound == rc_proto_v777::play::SoundRef::Id(id) => Some((s.category, s.pos?)),
+            Event::Sound(s) if s.sound == rc_packets::play::SoundRef::Id(id) => Some((s.category, s.pos?)),
             _ => None,
         })
         .collect()

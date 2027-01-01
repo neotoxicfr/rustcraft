@@ -5,7 +5,7 @@
 
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::{CKind, Cart};
 use crate::blocks::entities::HopperReceiver;
@@ -211,6 +211,7 @@ impl Server {
             self.game_event_src("minecraft:explode", c.pos, src, None);
             self.blast_direct_next(by, c.id, |s| s.cart_to_nbt(c)); // L10-COMBAT
             self.proj.blast_by_next = Some(c.uuid);
+            self.proj.blast_silent_next = c.silent;
             self.proj.blast_name_next = by.is_none().then(|| {
                 let own = c.nbt.get("CustomName").and_then(rc_text::from_nbt);
                 self.thing_display("minecraft:tnt_minecart", c.uuid, own)
@@ -545,8 +546,7 @@ impl Server {
             if self.blast_may_hurt_object(c.uuid) {
                 self.cart_hurt(&mut c, ty, damage, by);
             }
-            c.vel = [c.vel[0] + dir[0] * power, c.vel[1] + dir[1] * power, c.vel[2] + dir[2] * power];
-            c.needs_sync = true;
+            self.blast_pushes_cart(&mut c, dir.map(|v| v * power));
             self.carts.list[i] = Some(c);
         }
     }
@@ -569,9 +569,9 @@ impl Server {
             }
             let dir = crate::mobs::mth::normalize([c.pos[0] - center[0], c.pos[1] + f64::from(0.595f32) - center[1], c.pos[2] - center[2]]);
             let kp = (1.0 - dist) * f64::from(self.seen_percent(center, &c.bbox())) * mult;
-            let Some(c) = self.carts.list[i].as_mut() else { continue };
-            c.vel = [c.vel[0] + dir[0] * kp, c.vel[1] + dir[1] * kp, c.vel[2] + dir[2] * kp];
-            c.needs_sync = true;
+            let Some(mut c) = self.carts.list[i].take() else { continue };
+            self.blast_pushes_cart(&mut c, dir.map(|v| v * kp));
+            self.carts.list[i] = Some(c);
         }
     }
 

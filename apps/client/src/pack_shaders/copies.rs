@@ -19,10 +19,6 @@ pub(crate) enum FullScreen {
     HandDepth,
     /// Improved transparency: bounds of the depths before their culling, in the four numbers of the game.
     Bounds,
-    /// Improved transparency: depth of the solids, for the clouds.
-    CloudDepth,
-    /// Improved transparency: depth of the solids, for the water hidden by the boats.
-    WaterDepth,
     /// Improved transparency: culling of the bounds, over a copy of them, by what lets nothing through.
     Cull,
     /// Improved transparency: all that it gathered, over the frame.
@@ -33,8 +29,8 @@ impl FullScreen {
     /// Images that it reads, under their names in its program.
     fn images(self) -> &'static [&'static str] {
         match self {
-            FullScreen::Cull => &["DepthBoundsSampler"],
-            FullScreen::Composite => &["Coeff0", "Coeff1", "Coeff2", "Coeff3", "DepthBoundsSampler", "Sampler0"],
+            FullScreen::Bounds | FullScreen::Cull => &["DepthBoundsSampler"],
+            FullScreen::Composite => &["Bins0", "Bins1", "DepthBoundsSampler", "AccumulateSampler"],
             _ => &["InSampler"],
         }
     }
@@ -45,16 +41,14 @@ impl FullScreen {
 }
 
 /// Pipeline of each and its fragment program; the vertex program is the same.
-const ALL: [(FullScreen, &str, &str); 7] = [
+const ALL: [(FullScreen, &str, &str); 5] = [
     (FullScreen::Outline, "minecraft:pipeline/entity_outline_blit", "minecraft:core/blit_screen"),
     (FullScreen::HandDepth, "minecraft:pipeline/integrate_depth", "minecraft:core/integrate_depth"),
-    (FullScreen::Bounds, "minecraft:pipeline/blit_depth_bounds", "minecraft:core/blit_screen"),
-    (FullScreen::CloudDepth, "minecraft:pipeline/blit_depth_during_depth_bounds", "minecraft:core/blit_depth"),
-    (FullScreen::WaterDepth, "minecraft:pipeline/blit_depth", "minecraft:core/blit_depth"),
+    (FullScreen::Bounds, "minecraft:pipeline/blit_depth_bounds", "minecraft:core/blit_depth_bounds"),
     (FullScreen::Cull, "minecraft:pipeline/oit_depth_bounds_cull", "minecraft:core/oit_depth_bounds_cull"),
     (FullScreen::Composite, "minecraft:pipeline/oit_composite", "minecraft:core/oit_composite"),
 ];
-const VERTEX: &str = "minecraft:core/screenquad";
+const VERTEX: &str = "minecraft:core/screentriangle";
 
 enum State {
     /// Not replaced by the packs, or impossible to draw their way.
@@ -132,7 +126,7 @@ impl Copies {
     ) {
         let asked: Vec<usize> = (0..ALL.len()).filter(|&n| asked(ALL[n].0)).collect();
         if asked.iter().any(|&n| matches!(self.states[n], State::Unused)) {
-            let table = rc_data::shader_table("26.3").map_err(|e| e.to_string());
+            let table = rc_data::shader_table(rc_data::game::VERSION).map_err(|e| e.to_string());
             let build = Build { device, format, judge: judge(), sources, table };
             for &n in &asked {
                 if matches!(self.states[n], State::Unused) {
@@ -247,7 +241,7 @@ impl Copies {
 /// Names (`minecraft:core/…`) of the programs of the packs behind a copy that `judge` cannot translate.
 pub(super) fn left_out(replaced: &Replaced, judge: &Judge) -> Vec<String> {
     let copies = Copies::new(replaced);
-    let Some(table) = copies.any().then(|| rc_data::shader_table("26.3").ok()).flatten() else { return Vec::new() };
+    let Some(table) = copies.any().then(|| rc_data::shader_table(rc_data::game::VERSION).ok()).flatten() else { return Vec::new() };
     let mut names = Vec::new();
     for ((copy, name, fragment), state) in ALL.iter().zip(&copies.states) {
         let pipeline = table.pipelines.iter().find(|p| p.name == *name).filter(|_| matches!(state, State::Unused));
@@ -342,7 +336,6 @@ impl Build<'_> {
                 all & crate::entity_outline::WRITTEN,
             )],
             FullScreen::Bounds => vec![target(bounds, None, all)],
-            FullScreen::CloudDepth => vec![target(bounds, None, wgpu::ColorWrites::empty())],
             _ => Vec::new(),
         };
         let writes_depth = !matches!(copy, FullScreen::Outline | FullScreen::Bounds);

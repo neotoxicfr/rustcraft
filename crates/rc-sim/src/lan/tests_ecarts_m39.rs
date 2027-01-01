@@ -50,7 +50,7 @@ fn added(events: &[Event]) -> Vec<i32> {
 /// The same for the guest's client.
 fn added_to_guest(t: &T, packets: &[Vec<u8>]) -> Vec<i32> {
     let add = ids(t).add_entity;
-    let read = |p: &Vec<u8>| rc_proto_v777::entity::read_add_entity(&mut rc_proto::Reader::new(body(p)));
+    let read = |p: &Vec<u8>| rc_packets::entity::read_add_entity(&mut rc_proto::Reader::new(body(p)));
     packets.iter().filter(|p| id_of(p) == add).map(|p| read(p).expect("entity read back").id).collect()
 }
 
@@ -70,7 +70,7 @@ fn removed_from_guest(t: &T, g: &G) -> (Vec<i32>, bool) {
             return (removed, true);
         }
         if id_of(&p) == ids.remove_entities {
-            let list = rc_proto_v777::entity::read_remove_entities(&mut rc_proto::Reader::new(body(&p)));
+            let list = rc_packets::entity::read_remove_entities(&mut rc_proto::Reader::new(body(&p)));
             removed.extend(list.expect("removal read back"));
         }
     }
@@ -155,7 +155,7 @@ fn a_removed_host_sees_nothing_until_its_respawn() {
     let from_guest: Vec<i32> = packets
         .iter()
         .filter(|p| id_of(p) == gone)
-        .flat_map(|p| rc_proto_v777::entity::read_remove_entities(&mut rc_proto::Reader::new(body(p))).expect("removal"))
+        .flat_map(|p| rc_packets::entity::read_remove_entities(&mut rc_proto::Reader::new(body(p))).expect("removal"))
         .collect();
     for (what, id) in entities {
         assert_eq!(removed.iter().filter(|r| **r == id).count(), 1, "the {what} in {removed:?}");

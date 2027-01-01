@@ -74,7 +74,7 @@ impl Server {
                 _ => None,
             };
             let on_interact = crate::nbtio::int(e, "equip_on_interact").is_some_and(|v| v != 0);
-            let sound = e.get("equip_sound").and_then(Nbt::as_str).map(str::to_owned);
+            let sound = e.get("equip_sound").and_then(crate::sound_word::sound_word_nbt);
             return Some(Equippable { slot, allowed, on_interact, sound });
         }
         let v = self.life.items.default_component(s, "minecraft:equippable")?;
@@ -85,10 +85,7 @@ impl Server {
             _ => None,
         };
         let on_interact = v["equip_on_interact"].as_bool().unwrap_or(false);
-        let sound = match &v["equip_sound"] {
-            serde_json::Value::String(t) => Some(t.clone()),
-            o => o["sound_id"].as_str().map(str::to_owned),
-        };
+        let sound = crate::sound_word::sound_word(&v["equip_sound"]).map(std::borrow::Cow::into_owned);
         Some(Equippable { slot, allowed, on_interact, sound })
     }
 
@@ -261,7 +258,9 @@ impl Server {
             "minecraft:item.golden_dandelion.unuse"
         };
         let p = m.block_pos().map(|v| f64::from(v) + 0.5);
-        self.world_sound(s, 7, p, 1.0, 1.0);
+        if !m.x.silent {
+            self.world_sound(s, 7, p, 1.0, 1.0);
+        }
         true
     }
 

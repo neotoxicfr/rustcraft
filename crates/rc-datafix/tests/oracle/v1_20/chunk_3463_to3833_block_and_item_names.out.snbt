@@ -14,7 +14,12 @@
             id: "minecraft:jigsaw"
         },
         {
-            sherds: ["minecraft:turtle_scute", "minecraft:short_grass", "minecraft:brick", "Bad Name"],
+            sherds: [
+                "minecraft:turtle_scute",
+                "minecraft:short_grass",
+                "minecraft:brick",
+                "minecraft:Bad Name"
+            ],
             x: 6,
             y: 64,
             z: 0,

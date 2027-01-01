@@ -2312,9 +2312,9 @@ dependencies = [
  "rc-light",
  "rc-mesh",
  "rc-pack-shaders",
+ "rc-packets",
  "rc-physics",
  "rc-proto",
- "rc-proto-v777",
  "rc-sim",
  "rc-testdata",
  "rc-text",
@@ -2370,6 +2370,7 @@ dependencies = [
 name = "rc-capture"
 version = "0.1.0"
 dependencies = [
+ "rc-data",
  "rc-net",
  "rc-proto",
  "rc-testdata",
@@ -2394,8 +2395,8 @@ dependencies = [
  "rc-commands",
  "rc-data",
  "rc-net",
+ "rc-packets",
  "rc-proto",
- "rc-proto-v777",
  "rc-testdata",
  "rc-text",
  "rc-world",
@@ -2412,8 +2413,8 @@ version = "0.1.0"
 dependencies = [
  "hashbrown 0.17.2",
  "rc-data",
+ "rc-packets",
  "rc-proto",
- "rc-proto-v777",
  "rc-testdata",
  "rc-text",
  "unicode_names2",
@@ -2464,8 +2465,8 @@ dependencies = [
  "mimalloc",
  "rayon",
  "rc-data",
+ "rc-packets",
  "rc-proto",
- "rc-proto-v777",
  "rc-testdata",
  "rc-world",
 ]
@@ -2483,9 +2484,9 @@ dependencies = [
  "rayon",
  "rc-assets",
  "rc-data",
+ "rc-packets",
  "rc-physics",
  "rc-proto",
- "rc-proto-v777",
  "rc-testdata",
  "rc-world",
  "wgpu",
@@ -2525,6 +2526,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rc-packets"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "libdeflater",
+ "mimalloc",
+ "rayon",
+ "rc-data",
+ "rc-proto",
+ "rc-testdata",
+ "rc-world",
+]
+
+[[package]]
 name = "rc-physics"
 version = "0.1.0"
 dependencies = [
@@ -2542,20 +2557,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rc-proto-v777"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "libdeflater",
- "mimalloc",
- "rayon",
- "rc-data",
- "rc-proto",
- "rc-testdata",
- "rc-world",
-]
-
-[[package]]
 name = "rc-sim"
 version = "0.1.0"
 dependencies = [
@@ -2566,7 +2567,6 @@ dependencies = [
  "hashbrown 0.17.2",
  "libdeflater",
  "mimalloc",
- "rand_core 0.10.1",
  "rayon",
  "rc-client",
  "rc-commands",
@@ -2575,15 +2575,14 @@ dependencies = [
  "rc-env",
  "rc-light",
  "rc-net",
+ "rc-packets",
  "rc-physics",
  "rc-proto",
- "rc-proto-v777",
  "rc-testdata",
  "rc-text",
  "rc-world",
  "rc-worldgen",
  "ring",
- "rsa",
  "serde_json",
  "smallvec",
  "thiserror 2.0.25",

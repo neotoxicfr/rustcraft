@@ -227,16 +227,16 @@ mod tests {
     /// About forty real `.ogg` files spread in alphabetical order, plus the smallest music
     /// file; `None` (or failure under `RUSTCRAFT_OPT_REQUIRE=1`) without the game installed.
     fn real_oggs() -> Option<Vec<(String, Vec<u8>)>> {
-        let install = rc_testdata::need(rc_data::locate("26.3").ok(), "installed 26.3 game")?;
-        let index = Some(rc_testdata::need(install.asset_index(), "26.3 sound files and fonts (asset index)")?);
+        let install = rc_testdata::need(rc_data::locate(rc_data::game::VERSION).ok(), "installed game")?;
+        let index = Some(rc_testdata::need(install.asset_index(), "game sound files and fonts (asset index)")?);
         let assets = rc_testdata::need(
             rc_assets::Assets::for_install(&install.client_jar, &[], index.as_ref().map(|(i, o)| (i.as_path(), o.as_path())))
                 .ok(),
-            "26.3 game resources",
+            "game resources",
         )?;
         let mut all = assets.list("assets/minecraft/sounds/", ".ogg");
         all.sort();
-        let all = rc_testdata::need((all.len() > 400).then_some(all), "26.3 game sounds")?;
+        let all = rc_testdata::need((all.len() > 400).then_some(all), "game sounds")?;
         let mut pick: Vec<String> = all.iter().step_by(all.len() / 40).cloned().collect();
         let music = all.iter().filter(|p| p.contains("/music/")).min_by_key(|p| assets.read(p).map_or(usize::MAX, |b| b.len()));
         pick.extend(music.cloned());

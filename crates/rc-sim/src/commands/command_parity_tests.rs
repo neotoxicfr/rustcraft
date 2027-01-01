@@ -229,10 +229,32 @@ fn command_stacks_are_checked_strictly() {
     let said = w.chat();
     assert!(said.iter().any(|m| m.contains("Item stack with count of 2 was larger than maximum: 1")), "{said:?}");
     assert!(!w.run("item replace entity @s weapon.mainhand with minecraft:diamond_sword[max_stack_size=2]").0);
+    // Worn to its end (since 26.4.1): refused, one use before is not.
+    let _ = w.chat();
+    assert!(!w.run("give @s minecraft:diamond_sword[damage=1561]").0, "a broken sword is refused");
+    let said = w.chat();
+    let reason = "Item stack damage 1561 was equal to or greater than maximum: 1561";
+    assert!(said.iter().any(|m| m.contains("arguments.item.malformed") && m.contains(reason)), "{said:?}");
+    assert!(w.run("give @s minecraft:diamond_sword[damage=1560]").0, "one use left");
+    assert!(w.run("give @s minecraft:diamond_sword[damage=1561,unbreakable={}]").0, "nothing wears an unbreakable one");
     assert!(!w.run("give @s minecraft:stone[enchantments=\"x\"]").0, "a plain value for a compound refused");
     let said = w.chat();
     assert!(said.iter().any(|m| m.contains("arguments.item.component.malformed") && m.contains("Not a map")), "{said:?}");
     assert!(w.run("give @s minecraft:stone[enchantments={\"minecraft:sharpness\":2}]").0, "a compound is accepted");
+}
+
+/// Predicates ask for the saddle an entity wears, like its other equipment (since 26.4.1).
+#[test]
+fn a_predicate_asks_for_the_saddle() {
+    let mut w = world("saddle");
+    assert!(w.run("summon minecraft:pig ~ ~ ~ {equipment:{saddle:{id:\"minecraft:saddle\"}}}").0);
+    let ask = |item: &str| {
+        let worn = format!("{{\"minecraft:equipment\":{{saddle:{{items:\"{item}\"}}}}}}");
+        let pig = "execute as @e[type=minecraft:pig] if predicate";
+        format!("{pig} {{type:\"minecraft:entity_properties\",entity:\"this\",predicate:{worn}}}")
+    };
+    assert!(w.run(&ask("minecraft:saddle")).0, "saddled");
+    assert!(!w.run(&ask("minecraft:stone")).0, "no stone on its back");
 }
 
 /// The components of `/particle item{…}` go to the client with the item: it draws the shards of

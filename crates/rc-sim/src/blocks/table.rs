@@ -90,6 +90,8 @@ pub(crate) enum Kind {
     Leaves,
     Ice,
     FrostedIce,
+    /// Brittle ice: cracks under the living that walk on it.
+    BrittleIce,
     Farmland,
     Fire,
     SoulFire,
@@ -164,10 +166,9 @@ pub(crate) enum Kind {
     Skull,
     /// Beehive and bee nest.
     Beehive,
-    /// G6-F09a: speleothems (pointed dripstone if `dripstone`, sulfur spike otherwise): placement,
-    /// survival, fall, growth (`speleothem.rs`).
+    /// G6-F09a: speleothems: placement, survival, fall, growth (`speleothem.rs`).
     Speleothem {
-        dripstone: bool,
+        sort: Spel,
     },
     /// G6-F09a: active sulfur (state from the water and the block below, ticking block entity).
     PotentSulfur,
@@ -176,6 +177,14 @@ pub(crate) enum Kind {
     Jigsaw,
     Test,
     TestInstance,
+}
+
+/// The speleothems, which share most of their rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Spel {
+    Dripstone,
+    Sulfur,
+    Icicle,
 }
 
 /// Paths of the property reads and writes of the server, read once when the table is made.
@@ -265,6 +274,9 @@ pub(crate) struct Ids {
     pub snow: u16,
     pub ice: u16,
     pub frosted_ice: u16,
+    pub brittle_ice: u16,
+    pub packed_ice: u16,
+    pub icicle: u16,
     pub netherrack: u16,
     pub redstone_block: u16,
     pub observer: u16,
@@ -347,8 +359,6 @@ pub(crate) struct Table {
     pub fluid_kind: Vec<u8>,
     /// Per fluid: 1 if the name contains `water`, 2 if it contains `lava` (mob view).
     pub fluid_mob: Vec<u8>,
-    /// Per fluid: exactly `minecraft:water` (source).
-    pub fluid_water_source: Vec<bool>,
     /// Per block: tints the beacon beam (beacon, stained glass and panes).
     pub beam: Vec<bool>,
     /// Per block: oxidation stage (0..3) of an aging (unwaxed) copper block, including
@@ -461,6 +471,7 @@ fn kind_of(name: &str) -> Kind {
         "crimson_nylium" | "warped_nylium" => return Nylium,
         "ice" => return Ice,
         "frosted_ice" => return FrostedIce,
+        "brittle_ice" => return BrittleIce,
         "snow" => return Snow,
         "farmland" => return Farmland,
         "fire" => return Fire,
@@ -504,8 +515,9 @@ fn kind_of(name: &str) -> Kind {
         "chorus_plant" => return ChorusPlant,
         "budding_amethyst" => return BuddingAmethyst,
         "beehive" | "bee_nest" => return Beehive,
-        "pointed_dripstone" => return Speleothem { dripstone: true },
-        "sulfur_spike" => return Speleothem { dripstone: false },
+        "pointed_dripstone" => return Speleothem { sort: Spel::Dripstone },
+        "sulfur_spike" => return Speleothem { sort: Spel::Sulfur },
+        "icicle" => return Speleothem { sort: Spel::Icicle },
         "potent_sulfur" => return PotentSulfur,
         "structure_block" => return Structure,
         "jigsaw" => return Jigsaw,
@@ -702,6 +714,9 @@ impl Table {
             snow: f("snow"),
             ice: f("ice"),
             frosted_ice: f("frosted_ice"),
+            brittle_ice: f("brittle_ice"),
+            packed_ice: f("packed_ice"),
+            icicle: f("icicle"),
             netherrack: f("netherrack"),
             redstone_block: f("redstone_block"),
             observer: f("observer"),
@@ -780,13 +795,12 @@ impl Table {
             .fluids
             .iter()
             .map(|n| match n.as_str() {
-                "minecraft:water" | "minecraft:flowing_water" => 1,
-                "minecraft:lava" | "minecraft:flowing_lava" => 2,
+                "minecraft:water" => 1,
+                "minecraft:lava" => 2,
                 _ => 0,
             })
             .collect();
         let fluid_mob = fluid_mob(d);
-        let fluid_water_source = d.fluids.iter().map(|n| n == "minecraft:water").collect();
         // Blocks that the beacon beam passes through while tinting it: the beacon, stained glass and
         // stained glass panes.
         let beam = d
@@ -813,7 +827,6 @@ impl Table {
             face_masks: super::fluid::face_masks(d),
             fluid_kind,
             fluid_mob,
-            fluid_water_source,
             by_name,
         };
         table.liquid_states = table.legacy_liquid_states(d);
@@ -1214,7 +1227,7 @@ mod view_bench {
     #[test]
     #[ignore = "measurement bench"]
     fn bench_block_view() {
-        let Some(data) = rc_testdata::need(rc_testdata::version_data(), "26.3 data cache") else { return };
+        let Some(data) = rc_testdata::need(rc_testdata::version_data(), "game data cache") else { return };
         let table = Arc::new(Table::new(&data));
         let data = Arc::new(data);
         let states = data.states.len() as u32;
@@ -1356,7 +1369,7 @@ mod view_bench {
     #[ignore = "measurement bench"]
     fn bench_property_paths() {
         use super::PropSwitches;
-        let Some(data) = rc_testdata::need(rc_testdata::version_data(), "26.3 data cache") else { return };
+        let Some(data) = rc_testdata::need(rc_testdata::version_data(), "game data cache") else { return };
         let cores = rc_data::env_str!("RUSTCRAFT_THREADS")
             .and_then(|v| v.parse().ok())
             .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, std::num::NonZero::get));

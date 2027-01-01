@@ -13,7 +13,7 @@
             {
                 id: "minecraft:furnace",
                 n: "amounts",
-                RecipesUsed: {"a:b:c": 1, UPPER: 1, "minecraft:long": 2, "minecraft:": 1}
+                RecipesUsed: {"a:b:c": 1, "minecraft:UPPER": 1, "minecraft:long": 2, "minecraft:": 1}
             },
             {
                 RecipeLocation1: "minecraft:b",

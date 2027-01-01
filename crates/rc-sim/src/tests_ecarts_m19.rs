@@ -182,7 +182,7 @@ fn spectate_looks_for_its_target_first() {
 // ---- /datapack --------------------------------------------------------------------------------
 
 fn write_pack(world: &Path, name: &str, files: &[(&str, &str)]) {
-    let meta = r#"{"pack":{"description":"p","min_format":121,"max_format":121}}"#;
+    let meta = r#"{"pack":{"description":"p","min_format":129,"max_format":129}}"#;
     for (path, text) in files.iter().copied().chain([("pack.mcmeta", meta)]) {
         let file = world.join("datapacks").join(name).join(path);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();

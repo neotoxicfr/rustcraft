@@ -658,7 +658,7 @@ impl Server {
         self.ensure_loaded(&near);
     }
 
-    fn in_height(&self, y: i32) -> bool {
+    pub(crate) fn in_height(&self, y: i32) -> bool {
         let h = self.dim.height;
         (h.min_y..h.min_y + h.sections as i32 * 16).contains(&y)
     }
@@ -801,9 +801,6 @@ impl Server {
             let was = self.on_ground;
             // Sent back, the player still lands if it said it was on the ground.
             if on_ground {
-                if self.life.vit.fall != 0.0 && self.player_move_resets_fall(start, m) {
-                    self.life.vit.fall = 0.0;
-                }
                 self.on_ground = true;
                 self.fall_after_move(0.0);
             }
@@ -830,10 +827,10 @@ impl Server {
     /// Player raised by `dy`: fully relative teleport (position,
     /// rotation, momentum kept), the expected position is the absolute one.
     pub(crate) fn teleport_up(&mut self, dy: f64) {
-        use rc_proto_v777::play::relative as r;
+        use rc_packets::play::relative as r;
         let all = r::X | r::Y | r::Z | r::YAW | r::PITCH | r::DELTA_X | r::DELTA_Y | r::DELTA_Z | r::ROTATE_DELTA;
         self.begin_teleport([self.pos[0], self.pos[1] + dy, self.pos[2]], all);
-        let _ = self.send(Event::Teleport(rc_proto_v777::play::PlayerPosition {
+        let _ = self.send(Event::Teleport(rc_packets::play::PlayerPosition {
             id: self.teleport_id,
             pos: [0.0, dy, 0.0],
             delta: [0.0; 3],
@@ -915,7 +912,7 @@ impl Server {
         self.state_at(p).is_none_or(|s| self.view().is_air(s))
     }
 
-    /// Mining `player_action` (§ 6.1), 26.3 network numbering: 0 start, 1 face
+    /// Mining `player_action` (§ 6.1), network numbering: 0 start, 1 face
     /// change, 2 abort, 3 finish.
     pub(crate) fn on_action(&mut self, action: i32, pos: [i32; 3], face: u8, seq: i32) {
         if !(0..=3).contains(&action) {
@@ -1022,7 +1019,8 @@ impl Server {
     }
 
     /// Mining tick (§ 6.1): the deferred break goes first; otherwise the hit in progress emits
-    /// every tick event 2019 (pieces on the face), 2020 every 4 ticks (with the sound).
+    /// every tick event 2019 (pieces on the face), 2020 every 4 ticks (with the sound), as long as
+    /// the block should not have broken yet.
     pub(crate) fn tick_mining(&mut self) {
         self.mine_ticks += 1;
         let Some(mut m) = self.mining else { return };
@@ -1030,10 +1028,9 @@ impl Server {
             if self.is_air_at(pos) {
                 m.delayed = None;
             } else {
-                // Quirk of 26.3: the START tick is passed as the hit's duration; the
-                // progress no longer grows, the break falls on the next tick or never.
                 let state = self.state_at(pos).unwrap_or(0);
-                if self.destroy_stage(&mut m, state, pos, start) >= 1.0 {
+                let spent = self.mine_ticks - start;
+                if self.destroy_stage(&mut m, state, pos, spent) >= 1.0 {
                     m.delayed = None;
                     self.mining = Some(m);
                     self.player_destroy_block(pos);
@@ -1050,8 +1047,10 @@ impl Server {
                 let event = if spent % 4 == 0 { 2020 } else { 2019 };
                 let state = self.state_at(m.pos).unwrap_or(0);
                 let at = m.pos;
-                self.destroy_stage(&mut m, state, at, spent);
-                self.level_event(event, m.pos, i32::from(m.face));
+                // Past the end, the client is about to say the block is broken: no more pieces.
+                if (0.0..=1.0).contains(&self.destroy_stage(&mut m, state, at, spent)) {
+                    self.level_event(event, m.pos, i32::from(m.face));
+                }
             }
         }
         self.mining = Some(m);
@@ -1122,7 +1121,7 @@ impl Server {
         // A hive lets its bees out of where it still stands: its removal draws nothing.
         let hive = crate::mobs::wild::hive::is_hive_entity(self, pos);
         if survival && hive {
-            self.on_block_broken(pos, state, !self.debug_world, true);
+            self.on_block_broken(pos, state, true, true);
         }
         // Removal: contents thrown, linked halves, remaining fluid and notifications
         // (`blocks::placement`); then only wear, loot and experience, the block entity lent to them.
@@ -1242,13 +1241,15 @@ impl Server {
         }
     }
 
-    /// The stack of `hand` puts a block or a liquid into the world, and is not cooling down. The
+    /// The stack of `hand` puts a block, a liquid or a fire into the world, and is not cooling down. The
     /// sulfur cube bucket holds no liquid: it does not count.
     fn block_in_hand(&self, hand: i32) -> bool {
         let Some(held) = &self.slots[self.hand_slot(hand)] else { return false };
         let bucket = matches!(held.id.as_str(), "minecraft:water_bucket" | "minecraft:lava_bucket")
             || crate::mobs::sealife::fish::bucket_kind(&held.id).is_some();
-        (bucket || self.bs.t.block_id(rc_data::rules::placed_block(&held.id)) != u16::MAX) && !self.on_cooldown(held)
+        let lighter = matches!(held.id.as_str(), "minecraft:flint_and_steel" | "minecraft:fire_charge");
+        let block = self.bs.t.block_id(rc_data::rules::placed_block(&held.id)) != u16::MAX;
+        (bucket || lighter || block) && !self.on_cooldown(held)
     }
 
     /// Height limit message (action bar, red): ceiling or floor.
@@ -1372,7 +1373,7 @@ impl Server {
     /// Health (data 9), main arm (15) and skin parts (16) of the player's entity that its clients
     /// do not hold yet: at entry, and for the new entity of a respawn.
     pub(crate) fn send_model_data(&self) {
-        use rc_proto_v777::entity::Meta;
+        use rc_packets::entity::Meta;
         let (skin_parts, main_hand) = self.model;
         let values: Vec<(u8, Meta)> = {
             let held = self.entity_data.borrow();
@@ -1390,7 +1391,7 @@ impl Server {
     /// `client_information`: skin parts (metadata 16) and main arm (15) sent
     /// when they change; hat changed: player list updated for everyone.
     pub(crate) fn set_model(&mut self, skin_parts: u8, main_hand: i32) {
-        use rc_proto_v777::entity::Meta;
+        use rc_packets::entity::Meta;
         let (old_skin, old_hand) = self.model;
         self.model = (skin_parts, main_hand);
         let mut values = Vec::new();
@@ -1404,7 +1405,7 @@ impl Server {
             let _ = self.send(Event::Entity(rc_client::EntityEvent::Data { id: self.player_id, values }));
         }
         if (skin_parts ^ old_skin) & HAT != 0 {
-            use rc_proto_v777::players::{InfoEntry, InfoUpdate, action};
+            use rc_packets::players::{InfoEntry, InfoUpdate, action};
             let entries =
                 vec![InfoEntry { uuid: self.uuid, show_hat: Some(skin_parts & HAT != 0), ..Default::default() }];
             let _ = self.send(Event::PlayerInfo(InfoUpdate { actions: action::UPDATE_HAT, entries }));
@@ -1633,7 +1634,7 @@ impl Server {
 
     /// `light_update` of a column, sent with the next broadcast of the changed blocks. A parked
     /// world has no player to receive it.
-    fn queue_light_update(&mut self, x: i32, z: i32, light: Box<rc_proto_v777::chunk::LightData>) {
+    fn queue_light_update(&mut self, x: i32, z: i32, light: Box<rc_packets::chunk::LightData>) {
         if self.muted {
             return;
         }
@@ -1838,7 +1839,7 @@ mod tests {
 
     /// A new flat world (seed 0, no structures) opened by a probe.
     fn flat_probe(tag: &str) -> (crate::blocks::probe::Probe, std::path::PathBuf) {
-        let data = Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+        let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
         let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-play-{tag}-{}", std::process::id())));
         let mut w = crate::newworld::NewWorld::new(tag);
         w.preset = crate::newworld::Preset::Flat;

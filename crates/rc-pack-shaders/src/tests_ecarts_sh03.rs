@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use rc_assets::source::Assets;
 use rc_data::shader_table::{
-    Attribute, Component, Format, Pipeline, Resource as Given, ResourceKind, Topology, VertexBuffer,
+    Attribute, Clouds, Component, Format, Pipeline, Reload, Resource as Given, ResourceKind, Topology, VertexBuffer,
 };
 use rc_data::{Install, ShaderTable};
 use rc_testdata::{VERSION, need};
@@ -37,8 +37,8 @@ pub(crate) fn sources(vertex: &str, fragment: &str, includes: &[(&str, &str)]) -
 /// Name, type and number of components of vertex data.
 pub(crate) type Data<'a> = &'a [(&'a str, Component, u8)];
 
-/// Draws with `mine:v` and `mine:f`. `resources`: `B` block, `T` image, `X` or `F` buffer of whole or floating texels,
-/// then the name.
+/// Draws with `mine:v` and `mine:f`, in a pass that gives its attachments 0 and 2. `resources`: `B` block, `T` image,
+/// `I` attachment, `X`, `U` or `F` buffer of small, wide or floating texels, then the name.
 pub(crate) fn pipeline(data: Data<'_>, resources: &[&str]) -> Pipeline {
     let attributes = data
         .iter()
@@ -53,17 +53,20 @@ pub(crate) fn pipeline(data: Data<'_>, resources: &[&str]) -> Pipeline {
         kind: match text.as_bytes()[0] {
             b'B' => ResourceKind::UniformBlock,
             b'T' => ResourceKind::Texture,
+            b'I' => ResourceKind::InputAttachment,
+            b'U' => ResourceKind::TexelBuffer(Format { component: Component::Uint32, count: 4 }),
             b'F' => ResourceKind::TexelBuffer(Format { component: Component::Float32, count: 4 }),
             _ => ResourceKind::TexelBuffer(Format { component: Component::Sint8, count: 1 }),
         },
     };
     Pipeline {
         name: "mine:pipeline".into(),
-        required: true,
+        required: 1,
         vertex: "mine:v".into(),
         fragment: "mine:f".into(),
         defines: vec![],
         resources: resources.iter().map(resource).collect(),
+        inputs: vec![true, false, true],
         vertex_buffers: vec![VertexBuffer { slot: 0, stride: 0, step_rate: 0, attributes }],
         targets: vec![],
         depth: None,
@@ -85,7 +88,7 @@ fn assert_verdict(name: &str, found: Result<(), String>, expected: &str) {
 
 /// The installed game under a pack that has all its shaders, with one comment more in each.
 pub(crate) fn game_under_a_copy(test: &str) -> Option<(ShaderTable, Replaced)> {
-    let install = need(rc_data::locate(VERSION).ok(), "26.3 installation")?;
+    let install = need(rc_data::locate(VERSION).ok(), "game installation")?;
     let table = need(rc_data::shader_table(VERSION).ok(), "pipelines of the installed game")?;
     let game = Assets::for_install(&install.client_jar, &[], None).expect("game");
     let pack = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-pack-shaders-copy-{test}")));
@@ -107,6 +110,10 @@ pub(crate) fn passes(id: &str, chain: &Chain) -> Vec<Pipeline> {
     chain.passes.iter().enumerate().map(one).collect()
 }
 
+/// Without any of the options, then with all of them.
+const PLAIN: Reload = Reload { improved_transparency: false, improved_fog: false, multidraw: false, clouds: Clouds::Off };
+const FULL: Reload = Reload { improved_transparency: true, improved_fog: true, multidraw: true, clouds: Clouds::Fancy };
+
 /// Every pipeline and every pass of the game is accepted: none of our rules is stricter than the game's.
 #[test]
 fn the_shaders_of_the_game_are_accepted() {
@@ -117,7 +124,13 @@ fn the_shaders_of_the_game_are_accepted() {
         .flat_map(|p| [program(&p.vertex, Stage::Vertex), program(&p.fragment, Stage::Fragment)])
         .collect();
     assert!(used.is_subset(&copy.programs), "a pipeline left out of the judgment");
-    assert_eq!((table.pipelines.len(), judge.check(&table, &copy)), (192, Default::default()));
+    for reload in [PLAIN, FULL] {
+        assert_eq!(judge.check(&table, &copy, reload), Default::default());
+    }
+    assert_eq!(table.pipelines.len(), 286);
+    for pipeline in &table.pipelines {
+        assert_verdict(&pipeline.name, judge.pipeline(pipeline, &copy.sources), "yes");
+    }
 
     let passes: Vec<Pipeline> = copy.sources.chains.iter().flat_map(|(id, chain)| passes(id, chain)).collect();
     assert_eq!(passes.len(), 24);
@@ -128,14 +141,14 @@ fn the_shaders_of_the_game_are_accepted() {
     assert!(table.pipelines.iter().all(|p| p.push_constants == 0), "the size of the pushed constants matters now");
 }
 
-/// Only the pipelines of a replaced program are judged. A mistake refuses those that use it, by name, and so does a
-/// program hidden by a pack; for the wireframe terrain, optional, the reload goes on.
+/// Only the pipelines of a replaced program are judged, and among them only those that the options of the player ask
+/// for. A mistake refuses those that use it, by name, and so does a program hidden by a pack.
 #[test]
 fn a_mistake_refuses_the_pipelines_that_use_it() {
     let (Some(judge), Some((table, mut pack))) = (judge(), game_under_a_copy("mistake")) else { return };
-    let users = |program: &Program, required: bool| -> Vec<&str> {
-        let users = table.pipelines.iter().filter(|p| p.fragment == program.id && p.required == required);
-        users.map(|p| p.name.as_str()).collect()
+    let users = |program: &Program, reload| -> Vec<&str> {
+        let users = table.pipelines.iter().filter(|p| p.fragment == program.id && p.required_by(reload));
+        users.map(|p| p.game_name()).collect()
     };
     let names = |list: &[(String, String)]| list.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>();
     // Broken, but not marked as replaced: never looked at.
@@ -144,28 +157,34 @@ fn a_mistake_refuses_the_pipelines_that_use_it() {
 
     let text = program("minecraft:core/text", Stage::Fragment);
     pack.programs = BTreeSet::from([text.clone()]);
-    assert_eq!(judge.check(&table, &pack), Default::default());
+    assert_eq!(judge.check(&table, &pack, FULL), Default::default());
     pack.sources.programs.get_mut(&text).expect("text").push_str("\nmistake");
-    let verdict = judge.check(&table, &pack);
+    let verdict = judge.check(&table, &pack, FULL);
     assert_eq!(
         (verdict.refused.len(), names(&verdict.refused)),
-        (20, users(&text, true).into_iter().map(Into::into).collect())
+        (20, users(&text, FULL).into_iter().map(Into::into).collect())
     );
     assert!(verdict.refused.iter().all(|(_, why)| why.starts_with("minecraft:core/text (Fragment): ")));
-    assert!(verdict.optional_refused.is_empty());
 
     pack.sources.programs.remove(&text);
-    let verdict = judge.check(&table, &pack);
-    assert_eq!(verdict.refused.len(), 20);
+    let verdict = judge.check(&table, &pack, PLAIN);
+    assert_eq!(verdict.refused.len(), 8);
     assert_eq!(verdict.refused[0].1, "minecraft:core/text (Fragment): no such file");
 
     let terrain = program("minecraft:core/terrain", Stage::Fragment);
     pack.programs = BTreeSet::from([terrain.clone()]);
     pack.sources.programs.get_mut(&terrain).expect("terrain").push_str("\nmistake");
-    let verdict = judge.check(&table, &pack);
-    assert_eq!((verdict.refused.len(), verdict.optional_refused.len()), (12, 2));
-    assert_eq!(names(&verdict.refused), users(&terrain, true));
-    assert_eq!(names(&verdict.optional_refused), users(&terrain, false));
+    for (reload, count) in [(PLAIN, 4), (FULL, 10)] {
+        let verdict = judge.check(&table, &pack, reload);
+        assert_eq!((verdict.refused.len(), names(&verdict.refused)), (count, users(&terrain, reload).into_iter().map(Into::into).collect()));
+    }
+
+    // A mistake that only the draws of improved transparency see: nothing without the option.
+    let text = pack.sources.programs.get_mut(&terrain).expect("terrain");
+    *text = text.replace("\nmistake", "\n#ifdef OIT_ACCUMULATE\nmistake\n#endif\n");
+    let found = [PLAIN, FULL].map(|reload| names(&judge.check(&table, &pack, reload).refused));
+    let accumulate = "minecraft:pipeline/oit_accumulate_terrain_translucent_improved_fog_with_clouds_multi_draw";
+    assert_eq!(found, [vec![], vec![accumulate.to_owned(); 2]]);
 }
 
 /// Constructions the game's own shaders do not have, with a written verdict: `testdata/pack-cases.txt`.
@@ -307,7 +326,7 @@ fn varyings_the_game_refuses() {
 #[test]
 fn resources_the_game_refuses() {
     let Some(judge) = judge() else { return };
-    let pipeline = pipeline(&[], &["BBlock", "TImage", "XTexels"]);
+    let pipeline = pipeline(&[], &["BBlock", "TImage", "XTexels", "IPass"]);
     for (v, f, expected) in [
         ("uniform Block { vec4 a; };", "uniform Block { vec4 a; } b;", "yes"),
         ("", "uniform sampler2D Image;", "yes"),
@@ -331,8 +350,17 @@ fn resources_the_game_refuses() {
         ("", "uniform sampler Image;", "Image: Unsupported"),
         ("", "layout(push_constant) uniform Pushed { float a; };", "fragment program: pushed constants"),
         ("layout(push_constant) uniform Pushed { float a; };", "", "vertex program: pushed constants"),
-        // The game never looks at this one.
-        ("", "layout(input_attachment_index = 0) uniform subpassInput Anything;", "yes"),
+        ("", "layout(input_attachment_index = 0) uniform subpassInput Pass;", "yes"),
+        ("", "layout(input_attachment_index = 2) uniform subpassInput Pass;", "yes"),
+        ("", "layout(input_attachment_index = 1) uniform subpassInput Pass;", "Pass: the pass gives no attachment 1"),
+        ("", "layout(input_attachment_index = 3) uniform subpassInput Pass;", "Pass: the pass gives no attachment 3"),
+        ("", "layout(input_attachment_index = 0) uniform subpassInput Anything;", "Anything: unknown resource"),
+        (
+            "",
+            "layout(input_attachment_index = 0) uniform subpassInput Image;",
+            "Image: Attachment(Some(0)) instead of Texture",
+        ),
+        ("", "uniform sampler2D Pass;", "Pass: Texture(1) instead of InputAttachment"),
     ] {
         let programs = sources(&vertex(v), &fragment(f), &[]);
         assert_verdict(&format!("{v} / {f}"), judge.pipeline(&pipeline, &programs), expected);
@@ -457,7 +485,7 @@ fn only_the_library_of_the_game_is_taken() {
     assert!(library::extract(&other, &cache).is_err(), "another processor");
     std::fs::write(&other.version_json, "{").expect("list");
     let error = library::extract(&other, &cache).expect_err("list unreadable");
-    assert_eq!(error, "nothing for this system in the launcher's list of 26.3");
+    assert_eq!(error, format!("nothing for this system in the launcher's list of {VERSION}"));
 }
 
 /// SPIR-V written by hand: header, then instructions (number, words).

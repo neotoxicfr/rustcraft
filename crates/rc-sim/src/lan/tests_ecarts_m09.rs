@@ -108,10 +108,10 @@ pub(crate) fn guest_told(p: &Probe, g: &Guest) -> Vec<Told> {
         let mut r = rc_proto::Reader::new(&packet);
         let id = read_varint(&mut r).expect("packet identifier");
         if id == ids.add_entity {
-            let add = rc_proto_v777::entity::read_add_entity(&mut r).expect("entity read back");
+            let add = rc_packets::entity::read_add_entity(&mut r).expect("entity read back");
             out.push(Told::Added(add.id, add.pos));
         } else if id == ids.remove_entities {
-            let gone = rc_proto_v777::entity::read_remove_entities(&mut r).expect("removal read back");
+            let gone = rc_packets::entity::read_remove_entities(&mut r).expect("removal read back");
             out.extend(gone.into_iter().map(Told::Removed));
         }
     }
@@ -128,7 +128,7 @@ fn guest_blocks(p: &Probe, g: &Guest) -> Vec<([i32; 3], u32)> {
         .iter()
         .map(|b| {
             let (at, state) =
-                rc_proto_v777::play::read_block_update(&mut rc_proto::Reader::new(b)).expect("block read back");
+                rc_packets::play::read_block_update(&mut rc_proto::Reader::new(b)).expect("block read back");
             ([at.x, at.y, at.z], state)
         })
         .collect()
@@ -251,6 +251,7 @@ fn a_second_observer_is_given_the_place_the_first_one_knows() {
     c.pos[0] += 0.75;
     let g = add_guest(&mut p, "Guest", [1.5, -60.0, 1.5]);
     let _ = p.take_events();
+    p.s.carts_show();
     p.s.carts_track();
     assert_eq!(guest_told(&p, &g), [Told::Added(cart, [3.5, -60.0, 3.5])], "at the base the host holds");
     assert_eq!(host_told(&p), [], "nothing again for the host");
@@ -434,7 +435,7 @@ fn hold_map(p: &mut Probe, seat: usize, map: i32, pumpkin: bool) {
 /// Colour squares the guest received since the last call: their width and height.
 fn map_squares(p: &Probe, g: &Guest) -> Vec<(u8, u8)> {
     let read = |b: &Vec<u8>| {
-        let data = rc_proto_v777::map::read_map_item_data(&mut rc_proto::Reader::new(b)).expect("map read back");
+        let data = rc_packets::map::read_map_item_data(&mut rc_proto::Reader::new(b)).expect("map read back");
         data.patch.map(|square| (square.width, square.height))
     };
     bodies(g, p.s.peer.ids().map_item_data).iter().filter_map(read).collect()
@@ -769,4 +770,125 @@ fn a_held_map_loads_the_chunks_it_draws() {
     assert_eq!(most, 4, "chunks asked for in one tick");
     assert!(p.s.chunks.get(&chunk).is_some_and(Option::is_some), "loaded for the map");
     assert_ne!(p.s.maps.maps.get(&map).expect("map").colors[pixel], 0, "drawn");
+}
+
+/// Floor of the place [`guest_in_the_nether`] makes.
+const NETHER_FLOOR: f64 = 100.0;
+
+/// The host on the surface, a guest still on a floor of the Nether, its velocity settled.
+fn guest_in_the_nether(tag: &str) -> (Probe, Guest) {
+    let (mut p, _dir) = open(tag);
+    let _ = run(&mut p, "gamerule minecraft:advance_time false");
+    let at = [0.5, NETHER_FLOOR, 0.5];
+    let g = add_guest(&mut p, "Guest", at);
+    p.s.in_world(crate::dims::NETHER, |s| s.load_now(&around((0, 0), 3)));
+    guest_ctx(&mut p, 0).client_world = crate::dims::NETHER.to_owned();
+    for c in ["fill -8 100 -8 12 104 12 air", "fill -8 99 -8 12 99 12 stone"] {
+        let _ = run(&mut p, &format!("execute in minecraft:the_nether run {c}"));
+    }
+    p.s.as_guest(0, |s| s.on_move(Some(at), None, true, false));
+    step(&mut p, 3);
+    let _ = (p.take_events(), g.packets.try_iter().count());
+    (p, g)
+}
+
+/// A guest hit in the Nether while the host stands on the surface is sent the knockback as given, in the
+/// tick of the hit, before its own tick damps it, like in the host's world. Before: at the end of the
+/// next tick of the host's world, 0.2184 along the ground and 0.2752 upwards.
+#[test]
+fn a_guest_hit_in_another_world_is_told_in_the_tick_of_the_hit() {
+    let (mut p, g) = guest_in_the_nether("m09-nether-hit");
+    let me = guest_ctx(&mut p, 0).player_id;
+    let health = |p: &mut Probe| guest_ctx(p, 0).vit.health;
+    let full = health(&mut p);
+    p.s.in_world(crate::dims::NETHER, |s| {
+        let zombie = s.new_mob(crate::mobs::species::Kind::Zombie, [0.5, NETHER_FLOOR, 3.0], 180.0);
+        s.add_mob(zombie);
+    });
+    let velocities = |p: &mut Probe| -> Vec<[f64; 3]> {
+        let host = p.take_events();
+        assert!(!host.iter().any(|e| matches!(e, Event::Entity(EntityEvent::Motion { .. }))), "the host is told: {host:?}");
+        let read = |b: &Vec<u8>| rc_packets::entity::read_motion(&mut rc_proto::Reader::new(b)).expect("velocity read back");
+        let told = bodies(&g, p.s.peer.ids().set_entity_motion);
+        told.iter().map(read).filter(|(id, _)| *id == me).map(|(_, velocity)| velocity).collect()
+    };
+    let mut hit = Vec::new();
+    for _ in 0..200 {
+        step(&mut p, 1);
+        hit = velocities(&mut p);
+        if health(&mut p) < full {
+            break;
+        }
+        assert!(hit.is_empty(), "sent before the hit: {hit:?}");
+    }
+    assert!(health(&mut p) < full, "setup: the zombie hits");
+    let [[x, y, z]] = hit[..] else { panic!("one velocity: {hit:?}") };
+    let near = |a: f64, b: f64| (a - b).abs() < 1.0e-3;
+    assert!(near(x.hypot(z), 0.4) && z < 0.0 && near(y, 0.3608), "{hit:?}");
+    step(&mut p, 1);
+    assert!(velocities(&mut p).is_empty(), "sent again");
+    p.s.lan_close();
+}
+
+/// What a piston pushes is told where the push of that tick took it: the block entities tick before the
+/// world sends its changes, the host's world and the others. Of three pigs whose turns to be sent follow
+/// each other, one is sent in the tick of its last push; before, none was until the next tick.
+#[test]
+fn a_push_of_a_piston_is_sent_in_its_tick() {
+    use crate::dims::{NETHER, OVERWORLD};
+    let (mut p, g) = guest_in_the_nether("m09-piston-told");
+    let _ = run(&mut p, &format!("fill -8 {0} -8 12 {0} 12 stone", NETHER_FLOOR - 1.0));
+    p.s.pos = [0.5, NETHER_FLOOR, 0.5];
+    let ids = *p.s.peer.ids();
+    for world in [OVERWORLD, NETHER] {
+        let mut late = Vec::new();
+        let _ = run(&mut p, &format!("execute in {world} run setblock 4 100 4 piston[facing=east]"));
+        for turn in 0..3 {
+            let _ = run(&mut p, &format!("execute in {world} run summon pig 5.5 100 4.5 {{NoAI:1b}}"));
+            step(&mut p, 6 + turn);
+            let pig = |p: &mut Probe| {
+                p.s.in_world(world, |s| {
+                    let pig = s.mobs.of_kind(crate::mobs::species::Kind::Pig).next().expect("pig");
+                    (pig.id, pig.pos()[0])
+                })
+            };
+            let (id, mut x) = pig(&mut p);
+            let _ = run(&mut p, &format!("execute in {world} run setblock 4 101 4 redstone_block"));
+            let _ = (p.take_events(), g.packets.try_iter().count());
+            let (mut pushed, mut told) = (None, None);
+            for tick in 0..10 {
+                step(&mut p, 1);
+                let now = pig(&mut p).1;
+                if std::mem::replace(&mut x, now) != now {
+                    pushed = Some(tick);
+                }
+                let host = p.take_events().into_iter().any(|e| match e {
+                    Event::Entity(EntityEvent::Move(m)) => m.id == id && m.delta.is_some(),
+                    Event::Entity(EntityEvent::Sync(s)) => s.id == id,
+                    _ => false,
+                });
+                let of_pig = |b: &Vec<u8>| read_varint(&mut rc_proto::Reader::new(b)).ok() == Some(id);
+                let moves = [ids.move_entity_pos, ids.move_entity_pos_rot, ids.entity_position_sync];
+                let packets: Vec<Vec<u8>> = g.packets.try_iter().collect();
+                let guest = packets.iter().any(|packet| {
+                    let mut r = rc_proto::Reader::new(packet);
+                    let kind = read_varint(&mut r).unwrap_or(-1);
+                    moves.contains(&kind) && of_pig(&packet[packet.len() - r.remaining()..].to_vec())
+                });
+                if if world == NETHER { guest } else { host } {
+                    told = Some(tick);
+                }
+            }
+            let (Some(pushed), Some(told)) = (pushed, told) else {
+                panic!("{world}: last push {pushed:?}, last move sent {told:?}, pig at {x}");
+            };
+            late.push(told - pushed);
+            let _ = run(&mut p, &format!("execute in {world} run kill @e[type=pig]"));
+            let _ = run(&mut p, &format!("execute in {world} run setblock 4 101 4 air"));
+            step(&mut p, 25); // the dead pig gone
+        }
+        late.sort_unstable();
+        assert_eq!(late, [0, 1, 2], "{world}: ticks between the last push and the last move sent");
+    }
+    p.s.lan_close();
 }

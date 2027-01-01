@@ -262,7 +262,7 @@ fn crowd_on_course(n: usize, ticks: i32) -> (String, usize) {
 
 /// Expected crowd fingerprint (1,000 mobs, 400 ticks) and number of sounds, recorded on the new
 /// paths and identical with `RUSTCRAFT_OPT_SUPPORTSHARE`, `SIMWORLDCURSOR`, `MOBSTATES`,
-/// `FREEZESHARE`, `FREEZE_SKIP_UNFROZEN`, `DIMFLAGS` (removed since) and `STEPSOUNDREF` all at 0. Replaced on purpose
+/// `STEPSOUNDREF` and `FREEZESHARE`, `FREEZE_SKIP_UNFROZEN`, `DIMFLAGS` (removed since) all at 0. Replaced on purpose
 /// by L15-ENTITES: the crowd killed the player, who now leaves the world 20 ticks after its death
 /// (nothing simulated around it, the rest of the run frozen: "d2fe1e38…6724", 11,504 sounds), so
 /// the player takes no damage now; the value is the same with the removal neutralised (checked),
@@ -297,8 +297,19 @@ fn crowd_on_course(n: usize, ticks: i32) -> (String, usize) {
 /// 24,863 comes back (checked). Then by ECART-CP-11: items splash in the course's water; without
 /// their splash "f9a71bcd…69ff", 24,822 comes back (checked). Then by ECART-CP-06: the voice of a hurt
 /// player draws no pitch; with its two draws put back "fc1a90ca…3cde", 24,826 comes back (checked).
+/// Then by 26.4.1: the undead no longer freeze and a block without a fall sound sends none. With those
+/// two rules put in the 26.3 code, its trace is this one line by line, the numbers written as names, the
+/// ice of the course naming its own sounds (measured); "f2d72b63…21b1", 24,801 before.
+/// Then by the movement rules of 26.4.1: a fall counted at the end of the crossed blocks (mobs, items
+/// and orbs), out of a fluid only for who swims or jumps, freezing that slows in the air too, a new path
+/// that leaves the stuck counter alone, one hiss per second. With all of them put back "988ee49a…ef43",
+/// 24,968 comes back, with any one of them missing it does not (checked).
+/// Then the sine of 26.4.1, read at the nearest entry of its table; with the former one alone
+/// "f536810a…368e", 24,608 comes back (checked).
+/// Then the player pushes from where its own tick took its body; from the place its client gives
+/// "d874524d…5128", 24,771 comes back (checked).
 const CROWD_ON_COURSE: (&str, usize) =
-    ("f2d72b6323f860e4aea5c1f28afcfdcd262fae768874a16060b13b648fca21b1", 24_801);
+    ("d927930ff85e41806f9214a9c1bc1e62a5da6a0d670d3065e2b477e298242a67", 24_621);
 
 /// 1,000 mobs, 400 ticks on the course: same bodies and sounds as the stored fingerprint, in a
 /// fresh thread (the per-thread test seed restarts there).
@@ -583,7 +594,7 @@ fn bench_mob_body_reads() {
 #[ignore = "measurement bench"]
 fn bench_crowd_1000() {
     let Some(model) = rc_testdata::need(crate::tests_opt::model_dir(), "bench model world") else { return };
-    let Some(data) = rc_testdata::need(rc_testdata::version_data(), "26.3 data cache") else { return };
+    let Some(data) = rc_testdata::need(rc_testdata::version_data(), "game data cache") else { return };
     crate::mobs::index::set_verify(false);
     let data = Arc::new(data);
     let dir = crate::tests::plain_copy(&model, "c6m05crowd");

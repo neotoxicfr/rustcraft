@@ -47,7 +47,8 @@ impl PackShaders {
         }
         if env.dome {
             let [r, g, b, _] = env.sky;
-            pencils.disc(view, [r, g, b, 1.0], 16.0);
+            pencils.moved(view, [r, g, b, 1.0]);
+            pencils.draw(SKY, "sky_disc", &[], Vertices::Own(&disc()));
             pencils.sunrise(view, bodies.sunrise, rad(bodies.sun_deg));
             let around = view * Mat4::from_rotation_y(-FRAC_PI_2);
             let turned = |degrees| around * Mat4::from_rotation_x(rad(degrees));
@@ -60,8 +61,11 @@ impl PackShaders {
                 pencils.draw(SKY, "stars", &[], Vertices::Own(stars()));
             }
         }
-        if env.disc {
-            pencils.disc(view * Mat4::from_translation(Vec3::new(0.0, 12.0, 0.0)), [0.0, 0.0, 0.0, 1.0], -16.0);
+        if let Some(angles) = env.occluder {
+            let [r, g, b, _] = env.fog.color;
+            pencils.draws.set(Block::SkyOccluder(angles));
+            pencils.moved(view, [r, g, b, 1.0]);
+            pencils.draw(SKY, "sky_occluder", &[], Vertices::Numbered(3));
         }
     }
 
@@ -109,12 +113,6 @@ impl Pencils<'_> {
         self.draws.set(Block::Transforms(Transforms { model_view, color, ..Default::default() }));
     }
 
-    /// Disc of the sky, over the eyes or under them.
-    fn disc(&mut self, view: Mat4, color: [f32; 4], height: f32) {
-        self.moved(view, color);
-        self.draw(SKY, "sky", &[], Vertices::Own(&disc(height)));
-    }
-
     fn sunrise(&mut self, view: Mat4, color: [f32; 4], sun: f32) {
         let opacity = color[3];
         if opacity > 0.001 {
@@ -153,11 +151,11 @@ impl Pencils<'_> {
     }
 }
 
-/// Fan around the vertical, `height` over the eyes: turned so that it is seen from them.
-pub(super) fn disc(height: f32) -> [Vertex; 10] {
+/// Fan around the vertical, over the eyes.
+pub(super) fn disc() -> [Vertex; 10] {
     std::array::from_fn(|i| {
-        let around = |angle: f32| [height.signum() * 512.0 * table_cos(angle), height, 512.0 * table_sin(angle)];
-        let position = if i == 0 { [0.0, height, 0.0] } else { around(rad(45.0 * i as f32 - 225.0)) };
+        let around = |angle: f32| [512.0 * table_cos(angle), 16.0, 512.0 * table_sin(angle)];
+        let position = if i == 0 { [0.0, 16.0, 0.0] } else { around(rad(45.0 * i as f32 - 225.0)) };
         Vertex { position, ..Default::default() }
     })
 }

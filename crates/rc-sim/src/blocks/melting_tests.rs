@@ -35,6 +35,22 @@ fn in_both(w: &mut W, mut f: impl FnMut(&mut W) -> String) -> [String; 2] {
     [evaporating, f(w)]
 }
 
+/// A water bucket emptied where water evaporates is used up, but not above the world (26.3 emptied it
+/// there too).
+#[test]
+fn water_does_not_evaporate_above_the_world() {
+    let mut w = world("2641-evaporate");
+    let h = w.p.s.dim.height;
+    let top = h.min_y + h.sections as i32 * 16;
+    let emptied = in_both(&mut w, |w| {
+        let at = |y| [5, y, 5];
+        let done = [top - 1, top].map(|y| w.p.s.bucket_empty_at(at(y), true, None, None));
+        format!("{done:?} {}", w.name(at(top - 1)))
+    });
+    assert_eq!(emptied[0], "[true, false] minecraft:air");
+    assert!(emptied[1].starts_with("[true, false] minecraft:water"), "{}", emptied[1]);
+}
+
 /// Ice broken above a full block leaves water, except where water evaporates, which the type of
 /// the dimension says. Fails on the code before (only the dimension named `minecraft:the_nether`).
 #[test]
@@ -67,7 +83,7 @@ fn mud_above_a_stalactite_dries_by_the_dimension_type() {
         }
         let stalactite = w.p.s.get(tip);
         for _ in 0..300 {
-            w.p.s.speleothem_random_tick(stalactite, tip, true);
+            w.p.s.speleothem_random_tick(stalactite, tip, super::table::Spel::Dripstone);
         }
         w.name(mud)
     });

@@ -3,8 +3,14 @@
 //! of the track + 20 ticks), ejection with an empty hand, signal 15 during playback, comparator
 //! output specific to the track, disc returned when the block disappears.
 //!
-//! Block entity data (the game's save keys): `RecordItem` (the stack) and
-//! `ticks_since_song_started` (present only during playback). The current track
+//! Playlist (state `playlist_mode`): under a container of the tag `jukebox_containers` (a chest
+//! that is not half of a double one), a track that ends gives way to the next disc of the
+//! container, which takes the one played in exchange, or starts over if there is none; an empty
+//! jukebox takes the next disc by itself.
+//!
+//! Block entity data (the game's save keys): `RecordItem` (the stack),
+//! `ticks_since_song_started` (present only during playback) and `playlist_position` (slot of the
+//! container the disc came from, absent before the first). The current track
 //! (registry index, duration) is kept in the tickers table so the pack is not read again.
 
 use rc_data::PropKey;
@@ -12,10 +18,15 @@ use rc_proto::nbt::Nbt;
 
 use super::level::BeTick;
 use super::use_block::ItemOn;
-use super::{P, flag};
+use super::rules::ShapeRules;
+use super::{P, above, flag};
 use crate::mobs::mob::Ent;
 use crate::player::Stack;
 use crate::server::Server;
+
+/// Menu of a chest above a jukebox (`jukebox` of the menu registry): the 27 slots, and the place
+/// of the disc played last as its only data.
+pub(crate) const MENU_TYPE: i32 = 8;
 
 /// Current track: index in the `jukebox_song` registry, end ticks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,7 +103,9 @@ impl Server {
         if self.get(p) == be_state {
             be_state = self.view().set_bool(be_state, PropKey::HasRecord, item.is_some());
             self.set_block(p, be_state, flag::CLIENTS);
-            self.game_event_block("minecraft:block_change", p, None, Some(be_state));
+            if item.is_none() || !self.jukebox_in_playlist(p) {
+                self.game_event_block("minecraft:block_change", p, None, Some(be_state));
+            }
         }
         match song {
             Some((song, _)) if item.is_some() => self.jukebox_play(p, song),
@@ -129,31 +142,112 @@ impl Server {
         self.jukebox_song_changed(p);
     }
 
-    /// Neighbours notified (signal 15 / 0), then comparators (including
+    /// Has a disc, under a container of the playlist.
+    fn jukebox_loops(&self, p: P) -> bool {
+        self.jukebox_in_playlist(p) && self.jukebox_item(p).is_some_and(|it| self.jukebox_song_of(&it).is_some())
+    }
+
+    /// Slot the data slot of the open menu shows: that of the last disc taken, -1 before the first.
+    pub(crate) fn jukebox_playlist_position(&self, p: P) -> i32 {
+        self.be_get(p).and_then(|b| crate::nbtio::int(b, "playlist_position")).map_or(-1, |i| i as i32)
+    }
+
+    /// Slots of the container at `p` that hold a disc, one bit each. The saved stacks are read in
+    /// place; only one with its own `jukebox_playable` is decoded.
+    fn discs_of(&self, p: P, size: usize) -> u64 {
+        let is_disc = |st: &Stack| self.jukebox_song_of(st).is_some();
+        let Some(Nbt::List(items)) = self.be_get(p).and_then(|b| b.get("Items")).filter(|_| self.live_items(p).is_none())
+        else {
+            let slots = self.container_slots_as_read(p, size);
+            return (0..size).filter(|&i| slots[i].as_ref().is_some_and(is_disc)).fold(0, |discs, i| discs | 1 << i);
+        };
+        let mut discs = 0u64;
+        for it in items {
+            let slot = crate::nbtio::int(it, "Slot").filter(|i| (0..size as i64).contains(i));
+            let Some(slot) = slot.filter(|_| Stack::readable(it)) else { continue };
+            let own = matches!(it.get("components"), Some(Nbt::Compound(c)) if c.iter().any(|(k, _)| k.contains("jukebox_playable")));
+            let disc = if own {
+                Stack::from_nbt(it).as_ref().is_some_and(is_disc)
+            } else {
+                let id = it.get("id").and_then(Nbt::as_str).unwrap_or_default();
+                !self.life.items.defaults(id)["minecraft:jukebox_playable"].is_null()
+            };
+            // The last entry of a slot wins.
+            discs = discs & !(1 << slot) | u64::from(disc) << slot;
+        }
+        discs
+    }
+
+    /// Next disc of the container above, exchanged with the jukebox's; without any, the current
+    /// one starts over if `replay`.
+    fn jukebox_advance(&mut self, p: P, replay: bool) {
+        let up = above(p);
+        let Some(size) = self.container_size(self.get(up)).filter(|_| self.be_get(up).is_some()) else { return };
+        self.unseal_for_access(up);
+        let discs = self.discs_of(up, size);
+        let next = next_disc(self.jukebox_playlist_position(p), size, |i| discs & (1 << i) != 0);
+        // An empty jukebox looks at every tick: its chunk is only to be saved when the place moves.
+        let position = self.be_get(p).and_then(|b| crate::nbtio::int(b, "playlist_position"));
+        if position != next.map(|i| i as i64)
+            && let Some(be) = self.be_get_mut(p)
+        {
+            match next {
+                Some(i) => crate::nbtio::set(be, "playlist_position", Nbt::Int(i as i32)),
+                None => crate::nbtio::remove(be, "playlist_position"),
+            }
+        }
+        let current = self.jukebox_item(p);
+        if let Some(i) = next {
+            let disc = self.container_item(up, i, size);
+            self.container_set_item(up, i, size, current);
+            self.jukebox_set_item(p, disc, self.get(p));
+        } else if replay {
+            self.jukebox_set_item(p, current, self.get(p));
+        }
+    }
+
+    /// In playlist, a playback that stopped moves on to the next disc. Then
+    /// neighbours notified (signal 15 / 0), then comparators (including
     /// behind a full block), in the name of the jukebox itself even when the block was just
     /// replaced.
     fn jukebox_song_changed(&mut self, p: P) {
+        let playing = self.be_get(p).is_some_and(|b| b.get("ticks_since_song_started").is_some());
+        if !playing && self.jukebox_loops(p) {
+            self.jukebox_advance(p, true);
+        }
         let b = self.table().block_id("minecraft:jukebox");
         self.update_neighbors_at(p, b);
         self.update_neighbour_for_output_signal(p, b);
     }
 
-    /// Disc removed (stop), item placed above the block, neighbours notified.
+    /// Disc removed (stop), item placed above the block (above its container in playlist),
+    /// neighbours notified.
     fn jukebox_pop_out(&mut self, p: P, be_state: u32) {
         let Some(item) = self.jukebox_item(p) else { return };
         self.jukebox_set_item(p, None, be_state);
-        let r = &mut self.life.rng;
-        let ox = f64::from((r.next_float() - 0.5) * 0.7);
-        let oz = f64::from((r.next_float() - 0.5) * 0.7);
-        let at = [f64::from(p[0]) + 0.5 + ox, f64::from(p[1]) + 1.01, f64::from(p[2]) + 0.5 + oz];
+        let at = if self.jukebox_in_playlist(p) {
+            [f64::from(p[0]) + 0.5, f64::from(p[1]) + f64::from(2.2f32), f64::from(p[2]) + 0.5]
+        } else {
+            let r = &mut self.life.rng;
+            let ox = f64::from((r.next_float() - 0.5) * 0.7);
+            let oz = f64::from((r.next_float() - 0.5) * 0.7);
+            [f64::from(p[0]) + 0.5 + ox, f64::from(p[1]) + 1.01, f64::from(p[2]) + 0.5 + oz]
+        };
         self.spawn_item_random(at, item, 10);
         self.jukebox_song_changed(p);
     }
 
-    /// Block entity ticker (only with a disc): end of the track, or every 20
-    /// ticks the `jukebox_play` event and a note; then counter + 1.
+    /// Block entity ticker (with a disc, or in playlist): end of the track, or every 20
+    /// ticks the `jukebox_play` event and a note; then counter + 1. Nothing playing: next disc
+    /// of the playlist.
     pub(crate) fn jukebox_tick(&mut self, p: P, song: Option<Song>) {
-        let Some(song) = song else { return };
+        let Some(song) = song else {
+            let has_record = self.view().get_bool(self.get(p), PropKey::HasRecord);
+            if !has_record || self.jukebox_loops(p) {
+                self.jukebox_advance(p, has_record);
+            }
+            return;
+        };
         let Some(t) = self.be_get(p).and_then(|b| b.get("ticks_since_song_started")).and_then(Nbt::as_i64) else {
             return;
         };
@@ -166,7 +260,8 @@ impl Server {
             let s = self.get(p);
             self.game_event_block("minecraft:jukebox_play", p, None, Some(s));
             let color = self.life.rng.next_int_bound(4) as f32 / 24.0;
-            let at = [f64::from(p[0]) + 0.5, f64::from(p[1]) + f64::from(1.2f32), f64::from(p[2]) + 0.5];
+            let up = if self.jukebox_loops(p) { 1.2f32 + 1.0 } else { 1.2 };
+            let at = [f64::from(p[0]) + 0.5, f64::from(p[1]) + f64::from(up), f64::from(p[2]) + 0.5];
             self.particles("minecraft:note", at, [color, 0.0, 0.0], 1.0, 0);
         }
         if let Some(be) = self.be_get_mut(p) {
@@ -174,10 +269,10 @@ impl Server {
         }
     }
 
-    /// Ticker up to date after a state change: present while `has_record` (a new
+    /// Ticker up to date after a state change: present while `has_record` or `playlist_mode` (a new
     /// ticker at the end of the list when it reappears, like the game).
     pub(crate) fn jukebox_ticker_sync(&mut self, p: P, s: u32) {
-        let want = self.view().get_bool(s, PropKey::HasRecord);
+        let want = self.view().get_bool(s, PropKey::HasRecord) || self.view().get_bool(s, PropKey::PlaylistMode);
         let have = matches!(self.bs.be_ticks.get(&p), Some((_, BeTick::Jukebox(_))));
         if want && !have {
             // Playback in progress (counter present): the disc's track, kept by the ticker.
@@ -278,4 +373,11 @@ impl Server {
         self.game_event_block("minecraft:jukebox_stop_play", p, None, Some(old));
         self.level_event(1011, p, 0);
     }
+}
+
+/// Slot of the next disc after `from` (-1: before the first slot) among `size`, coming back round
+/// to `from` itself last.
+fn next_disc(from: i32, size: usize, is_disc: impl Fn(usize) -> bool) -> Option<usize> {
+    let start = from.clamp(-1, size as i32);
+    (1..=size as i32).map(|k| ((start + k) % size as i32) as usize).find(|&i| is_disc(i))
 }

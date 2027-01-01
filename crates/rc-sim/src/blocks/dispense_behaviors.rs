@@ -1,36 +1,33 @@
-//! Dispenser behaviours by item: each known item
-//! follows its rule, the others are thrown out in front (common fallback). The "optional" rules
-//! play click 1000 when they succeed, 1001 otherwise; all play smoke 2000
-//! (direction). Each rule returns the stack left in the slot.
+//! What dispensers and droppers do with an item: the behaviours its `dispense_behavior` component
+//! lists (an entry of the registry, or a list written in place) are tried one after the other until
+//! one succeeds or refuses for good. That one plays its smoke (2000, direction), then its click
+//! (1000, 1001 when refused) or its own sound; when none answers, click 1001 then smoke.
+
+use std::sync::Arc;
 
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
 use serde_json::Value;
 
 use super::{Dir, Kind, P, flag, rel};
-use crate::blocks::rules::*;
 use crate::commands::cmds_s9b::Slot;
 use crate::commands::ents::E;
 use crate::decoration::DKind;
-use crate::minecart::CKind;
 use crate::mobs::mob::{Mob, SLOT_NAMES};
 use crate::mobs::species::Kind as MobKind;
 use crate::player::Stack;
+use crate::projectiles::dispense::Shot;
 use crate::server::Server;
+use crate::sound_word::sound_word;
 
-/// Rules whose click depends on earlier shots, by any dispenser of any dimension: the game keeps
-/// one "failed" mark per rule and these two do not always write it.
-#[derive(Default)]
-pub(crate) struct KeptClicks {
-    /// A brush found no armadillo to brush: every brush clicks "failed" from then on.
-    brush_failed: bool,
-    /// The last TNT was refused by the rule: one a sulfur cube swallows leaves the mark as it is.
-    tnt_failed: bool,
-}
-
-/// Click of an "optional" rule.
-fn click(ok: bool) -> i32 {
-    if ok { 1000 } else { 1001 }
+/// What trying one behaviour gave.
+enum Outcome {
+    /// Nothing done: the next behaviour is tried.
+    Pass,
+    /// Refused for good: the stack stays whole and nothing else is tried.
+    Refused,
+    /// Done, with what is left in the slot.
+    Done(Option<Stack>),
 }
 
 /// The face's yaw: south 0, west 90, north 180, east 270 (up and down as east).
@@ -49,167 +46,224 @@ pub(super) fn shrink(mut s: Stack) -> Option<Stack> {
     (s.count > 0).then_some(s)
 }
 
-/// Full buckets emptied in front of the dispenser.
-fn filled_bucket(id: &str) -> bool {
-    matches!(id, "minecraft:water_bucket" | "minecraft:lava_bucket" | "minecraft:powder_snow_bucket")
-        || crate::mobs::sealife::fish::bucket_kind(id).is_some()
-}
-
 impl Server {
     /// Dispenses the stack `stack` from slot `i` of the dispenser at `p` facing `f`; returns
     /// the stack left in the slot.
     pub(crate) fn dispense_item(&mut self, p: P, f: Dir, i: usize, stack: Stack) -> Option<Stack> {
+        let list = self.dispense_list(&stack);
+        self.dispense_by(list.as_deref(), p, f, i, stack)
+    }
+
+    /// The dropper's own behaviours, whatever the item's.
+    pub(super) fn drop_from(&mut self, p: P, f: Dir, i: usize, stack: Stack) -> Option<Stack> {
+        let list = self.life.pack.get("dispense_behavior", "dropper");
+        self.dispense_by(list.as_deref(), p, f, i, stack)
+    }
+
+    /// Behaviours of a stack: `None` without the component (nothing is ever dispensed).
+    pub(crate) fn dispense_list(&self, stack: &Stack) -> Option<Arc<Value>> {
+        match self.comp_json(stack, "minecraft:dispense_behavior")? {
+            Value::String(id) => self.life.pack.get("dispense_behavior", id.trim_start_matches("minecraft:")),
+            list => Some(Arc::new(list)),
+        }
+    }
+
+    fn dispense_by(&mut self, list: Option<&Value>, p: P, f: Dir, i: usize, stack: Stack) -> Option<Stack> {
+        for behavior in list.and_then(Value::as_array).into_iter().flatten() {
+            let kind = behavior["type"].as_str().unwrap_or_default().trim_start_matches("minecraft:");
+            let (rest, done) = match self.dispense_try(kind, behavior, p, f, i, &stack) {
+                Outcome::Pass => continue,
+                Outcome::Refused => (Some(stack), false),
+                Outcome::Done(rest) => (rest, true),
+            };
+            // Nothing is seen nor heard of an item that goes into a container.
+            if kind != "insert_into_container" {
+                self.level_event(2000, p, f as i32);
+                if done {
+                    self.dispense_success_sound(kind, behavior, p, f);
+                } else {
+                    self.level_event(1001, p, 0);
+                }
+            }
+            return rest;
+        }
+        self.level_event(1001, p, 0);
+        self.level_event(2000, p, f as i32);
+        Some(stack)
+    }
+
+    /// Click 1000, or the sound of its own a behaviour has.
+    fn dispense_success_sound(&mut self, kind: &str, behavior: &Value, p: P, f: Dir) {
+        let step = f.step();
+        let mouth = [0, 1, 2].map(|a| f64::from(p[a]) + 0.5 + 0.5 * f64::from(step[a]));
+        match kind {
+            "fill_bottle" => self.play_sound("minecraft:item.bottle.fill", 4, mouth, 1.0, 1.0),
+            "ignite" => {
+                let pitch = self.bs.rng.next_float() * 0.4 + 0.8;
+                self.block_sound(rel(p, f), "minecraft:item.flintandsteel.use", 1.0, pitch);
+            }
+            "shoot_projectile" => match behavior.get("sound") {
+                None => self.play_sound("minecraft:block.dispenser.launch", 4, mouth, 1.0, 1.2),
+                Some(s) => {
+                    let Some(name) = sound_word(&s["sound"]) else { return };
+                    let rng = &mut self.bs.rng;
+                    let volume = crate::ench_fx::sample(&s["volume"], rng);
+                    let pitch = crate::ench_fx::sample(&s["pitch"], rng);
+                    self.play_sound(&name, 4, mouth, volume, pitch);
+                }
+            },
+            _ => self.level_event(1000, p, 0),
+        }
+    }
+
+    fn dispense_try(&mut self, kind: &str, behavior: &Value, p: P, f: Dir, i: usize, stack: &Stack) -> Outcome {
         let front = rel(p, f);
-        let id = stack.id.clone();
-        match id.as_str() {
-            pid if crate::projectiles::dispense::dispensable(pid) => {
-                let ev = self.dispense_projectile(p, f.step(), &stack);
-                self.dispense_sounds(p, f, ev);
-                shrink(stack)
+        // One item used when it worked, otherwise nothing done.
+        let used = |ok: bool| if ok { Outcome::Done(shrink(stack.clone())) } else { Outcome::Pass };
+        match kind {
+            "brush_armadillo" => {
+                if !self.dispense_brush(front, stack) {
+                    return Outcome::Pass;
+                }
+                Outcome::Done(self.hurt_dispensed(stack.clone(), 16))
             }
-            b if filled_bucket(b) => self.dispense_filled_bucket(p, f, i, stack),
-            "minecraft:bucket" => self.dispense_empty_bucket(p, f, i, stack),
-            "minecraft:flint_and_steel" => {
-                let (rest, ok) = self.dispense_flint(front, f, stack);
-                self.dispense_sounds(p, f, if ok { 1000 } else { 1001 });
-                rest
+            "charge_respawn_anchor" => {
+                let s = self.get(front);
+                if self.state_name(s) != "minecraft:respawn_anchor" {
+                    return Outcome::Pass;
+                }
+                let charges = self.view().get_int(s, PropKey::Charges);
+                if charges == 4 {
+                    return Outcome::Refused;
+                }
+                // The charge of a respawn anchor without a player.
+                let ns = self.view().set_int(s, PropKey::Charges, charges + 1);
+                self.set_block(front, ns, flag::ALL);
+                self.game_event_block("minecraft:block_change", front, None, Some(ns));
+                self.block_sound(front, "minecraft:block.respawn_anchor.charge", 1.0, 1.0);
+                used(true)
             }
-            "minecraft:bone_meal" => {
-                let ok = self.grow_with_bone_meal(front) || self.grow_water_plant(front, None);
-                if ok {
+            "convert_to_mud" => self.dispense_water_potion(p, f, i, stack),
+            "drop_item" => {
+                self.dispense_spawn_item(p, f, Stack { count: 1, ..stack.clone() });
+                used(true)
+            }
+            "empty_bucket" => self.dispense_filled_bucket(p, f, i, stack),
+            "equip" => used(self.dispense_equip(front, stack)),
+            "equip_chest" => used(stack.id == "minecraft:chest" && self.dispense_chest_on_mount(front)),
+            "equip_sulfur_cube" => {
+                let swallowable = self.item_tag(&stack.id, "minecraft:sulfur_cube_swallowable");
+                used(swallowable && self.dispense_to_sulfur_cube(front, stack))
+            }
+            "fill_bottle" => self.dispense_glass_bottle(p, f, i, stack),
+            // From the block in front (source, waterlogged block, powder snow, bubble column).
+            "fill_bucket" => {
+                let Some(filled) = self.bucket_pickup_at(front) else { return Outcome::Pass };
+                self.game_event_block("minecraft:fluid_pickup", front, None, None);
+                self.consume_with_remainder(p, f, i, stack, stack_of(filled))
+            }
+            "grow_plant" => {
+                let grown = self.grow_with_bone_meal(front) || self.grow_water_plant(front, None);
+                if grown {
                     self.level_event(1505, front, 15);
                 }
-                self.dispense_sounds(p, f, if ok { 1000 } else { 1001 });
-                if ok { shrink(stack) } else { Some(stack) }
+                used(grown)
             }
-            "minecraft:tnt" => {
+            "ignite" => {
+                if !self.dispense_flint(front, f) {
+                    return Outcome::Pass;
+                }
+                Outcome::Done(self.hurt_dispensed(stack.clone(), 1))
+            }
+            "insert_into_container" => match self.dispense_into_container(front, f, stack) {
+                None => Outcome::Pass,
+                Some(false) => Outcome::Refused,
+                Some(true) => used(true),
+            },
+            "place_armor_stand" => {
+                // The facing the game draws for every spawned entity, replaced by the face's.
+                let _ = self.bs.rng.next_float();
+                let at = [f64::from(front[0]) + 0.5, f64::from(front[1]), f64::from(front[2]) + 0.5];
+                let stood = self.stand_spawn(at, face_yaw(f), stack);
+                self.world_sound("minecraft:entity.armor_stand.place", 4, stood, 0.75, 0.8);
+                used(true)
+            }
+            "place_boat" => used(self.dispense_boat(p, f, stack)),
+            "place_minecart" => used(self.dispense_minecart(p, f, stack)),
+            "place_block" => used(self.dispense_block(front, f, stack)),
+            "shear" => {
+                if !self.dispense_shears(front, stack) {
+                    return Outcome::Pass;
+                }
+                Outcome::Done(self.hurt_dispensed(stack.clone(), 1))
+            }
+            "shoot_projectile" => used(self.dispense_projectile(p, f.step(), stack, &Shot::read(behavior))),
+            "spawn_golem_from_carved_pumpkin" => {
+                let ok = self.view().is_air(self.get(front)) && self.can_spawn_golem(front);
+                if ok {
+                    let st = self.default_state("minecraft:carved_pumpkin");
+                    self.set_update(front, st);
+                    self.game_event_block("minecraft:block_place", front, None, None);
+                }
+                used(ok)
+            }
+            "spawn_mob" => used(self.dispense_spawn_egg(p, f, stack)),
+            "spawn_tnt" => {
                 let ok = self.rule("minecraft:tnt_explodes", true);
-                if !ok {
-                    self.dims.dispenser_clicks.tnt_failed = true;
-                } else if !self.dispense_to_sulfur_cube(front, &stack) {
+                if ok {
                     self.tnt_prime(front);
                     let at = [f64::from(front[0]) + 0.5, f64::from(front[1]), f64::from(front[2]) + 0.5];
                     self.world_sound("minecraft:entity.tnt.primed", 4, at, 1.0, 1.0);
                     self.game_event_block("minecraft:entity_place", front, None, None);
-                    self.dims.dispenser_clicks.tnt_failed = false;
                 }
-                self.dispense_sounds(p, f, click(!self.dims.dispenser_clicks.tnt_failed));
-                if ok { shrink(stack) } else { Some(stack) }
+                used(ok)
             }
-            "minecraft:armor_stand" => {
-                // The facing the game draws for every spawned entity, replaced by the face's.
-                let _ = self.bs.rng.next_float();
-                let at = [f64::from(front[0]) + 0.5, f64::from(front[1]), f64::from(front[2]) + 0.5];
-                self.stand_spawn(at, face_yaw(f), &stack);
-                self.dispense_sounds(p, f, 1000);
-                shrink(stack)
-            }
-            "minecraft:chest" => {
-                if !self.dispense_chest_on_mount(front) {
-                    return self.dispense_default(p, f, stack);
-                }
-                self.dispense_sounds(p, f, 1000);
-                shrink(stack)
-            }
-            "minecraft:brush" => {
-                let ok = self.dispense_brush(front, &stack);
-                self.dims.dispenser_clicks.brush_failed |= !ok;
-                let rest = if ok { self.hurt_dispensed(stack, 16) } else { Some(stack) };
-                self.dispense_sounds(p, f, click(!self.dims.dispenser_clicks.brush_failed));
-                rest
-            }
-            "minecraft:wither_skeleton_skull" | "minecraft:carved_pumpkin" => {
-                let skull = id == "minecraft:wither_skeleton_skull";
-                let placed = self.view().is_air(self.get(front))
-                    && if skull { self.wither_can_spawn_mob(front) } else { self.can_spawn_golem(front) };
-                let ok = if placed {
-                    if skull {
-                        self.wither_dispense_skull(front, f.step());
-                    } else {
-                        let st = self.default_state("minecraft:carved_pumpkin");
-                        self.set_update(front, st);
-                        self.game_event_block("minecraft:block_place", front, None, None);
-                    }
-                    true
-                } else {
-                    self.dispense_equip(front, &stack)
-                };
-                self.dispense_sounds(p, f, if ok { 1000 } else { 1001 });
-                if ok { shrink(stack) } else { Some(stack) }
-            }
-            s if s.ends_with("shulker_box") => {
-                let ok = self.dispense_shulker_box(front, f, &stack);
-                self.dispense_sounds(p, f, if ok { 1000 } else { 1001 });
-                if ok { shrink(stack) } else { Some(stack) }
-            }
-            "minecraft:glass_bottle" => self.dispense_glass_bottle(p, f, i, stack),
-            "minecraft:glowstone" => {
-                let s = self.get(front);
-                if self.state_name(s) != "minecraft:respawn_anchor" {
-                    return self.dispense_default(p, f, stack);
-                }
-                let charges = self.view().get_int(s, PropKey::Charges);
-                let ok = charges != 4;
+            "spawn_wither_from_wither_skeleton_skull" => {
+                let ok = self.view().is_air(self.get(front)) && self.wither_can_spawn_mob(front);
                 if ok {
-                    // The charge of a respawn anchor without a player.
-                    let ns = self.view().set_int(s, PropKey::Charges, charges + 1);
-                    self.set_block(front, ns, flag::ALL);
-                    self.game_event_block("minecraft:block_change", front, None, Some(ns));
-                    self.block_sound(front, "minecraft:block.respawn_anchor.charge", 1.0, 1.0);
+                    self.wither_dispense_skull(front, f.step());
                 }
-                self.dispense_sounds(p, f, if ok { 1000 } else { 1001 });
-                if ok { shrink(stack) } else { Some(stack) }
+                used(ok)
             }
-            "minecraft:honeycomb" => {
-                let s = self.get(front);
-                let waxed = self.waxed_of(self.state_name(s)).and_then(|w| self.state_with(&w, &self.props_of(s)));
-                let Some(ns) = waxed else { return self.dispense_default(p, f, stack) };
-                self.set_update(front, ns);
-                self.level_event(3003, front, 0);
-                self.block_sound(front, "minecraft:item.honeycomb.wax_on", 1.0, 1.0);
-                self.dispense_sounds(p, f, 1000);
-                shrink(stack)
+            "transform_block" => {
+                let id = behavior["transformer"].as_str().unwrap_or_default().trim_start_matches("minecraft:");
+                let rest = self
+                    .life
+                    .pack
+                    .get("block_transformer", id)
+                    .and_then(|t| self.transform_block(None, stack, &t, front, f.opposite()));
+                rest.map_or(Outcome::Pass, Outcome::Done)
             }
-            "minecraft:shears" => {
-                let ok = self.dispense_shears(front, &stack);
-                let rest = if ok { self.hurt_dispensed(stack, 1) } else { Some(stack) };
-                self.dispense_sounds(p, f, if ok { 1000 } else { 1001 });
-                rest
-            }
-            "minecraft:potion" => self.dispense_water_potion(p, f, i, stack),
-            b if crate::boat::placement::boat_kind_of_item(b).is_some() => self.dispense_boat(p, f, stack),
-            c if let Some(kind) = Self::cart_kind_of_item(c) => self.dispense_minecart(p, f, kind, stack),
-            _ if self.stack_has(&stack, "minecraft:equippable") => {
-                if self.dispense_equip(front, &stack) {
-                    self.dispense_sounds(p, f, 1000);
-                    shrink(stack)
-                } else {
-                    self.dispense_default(p, f, stack)
-                }
-            }
-            s if self.item_tag(s, "minecraft:sulfur_cube_swallowable") => {
-                if self.dispense_to_sulfur_cube(front, &stack) {
-                    self.dispense_sounds(p, f, 1000);
-                    shrink(stack)
-                } else {
-                    self.dispense_default(p, f, stack)
-                }
-            }
-            _ if self.stack_has(&stack, "minecraft:entity_data") && id.ends_with("_spawn_egg") => {
-                let rest = if self.dispense_spawn_egg(p, f, &stack) { shrink(stack) } else { Some(stack) };
-                self.dispense_sounds(p, f, 1000);
-                rest
-            }
-            _ => self.dispense_default(p, f, stack),
+            _ => Outcome::Pass,
         }
     }
 
-    /// A boat or raft just outside the dispenser's face: on the water in front, or one block
-    /// lower over air with water under it; facing away from the dispenser. Anything else in front:
-    /// the item is thrown like any other, and the boat's own click and smoke still follow (the
-    /// game plays both pairs).
-    fn dispense_boat(&mut self, p: P, f: Dir, stack: Stack) -> Option<Stack> {
-        let Some(kind) = crate::boat::placement::boat_kind_of_item(&stack.id) else { return Some(stack) };
+    /// One item poured into the container in front, a block or else a container vehicle in that
+    /// cell (chest or hopper minecart, chest boat; the same search as a hopper's): `None` without a
+    /// container, false if it refuses the item.
+    fn dispense_into_container(&mut self, front: P, f: Dir, stack: &Stack) -> Option<bool> {
+        let one = Stack { count: 1, ..stack.clone() }.to_nbt(None);
+        if let Some(taken) = self.composter_put(front, &one, f.opposite()) {
+            return Some(taken);
+        }
+        let Some(dest) = self.container_at(front) else {
+            return self.cart_container_at(front).map(|cart| self.pour_one_into_cart(cart, stack));
+        };
+        self.unseal_all(&dest); // S8: sealed loot drawn
+        let was_empty = self.hopper_is_empty(front);
+        let ok = self.insert_one(&dest, &one, Some(f.opposite()));
+        if ok && was_empty {
+            self.hopper_filled(front, None);
+        }
+        Some(ok)
+    }
+
+    /// The boat or raft the stack's entity data names, just outside the dispenser's face: on the
+    /// water in front, or one block lower over air with water under it; facing away from the
+    /// dispenser. False anywhere else.
+    fn dispense_boat(&mut self, p: P, f: Dir, stack: &Stack) -> bool {
+        let named = self.egg_entity_type(stack);
+        let Some(kind) = named.and_then(|id| crate::boat::placement::boat_kind_of_item(&id)) else { return false };
         let front = rel(p, f);
         let below_front = [front[0], front[1] - 1, front[2]];
         let y_offset = if self.fluid_at(front).kind == 1 {
@@ -217,9 +271,7 @@ impl Server {
         } else if self.view().is_air(self.get(front)) && self.fluid_at(below_front).kind == 1 {
             0.0
         } else {
-            let rest = self.dispense_default(p, f, stack);
-            self.dispense_sounds(p, f, 1000);
-            return rest;
+            return false;
         };
         let step = f.step().map(f64::from);
         let outside = 0.5625 + crate::boat::WIDTH / 2.0;
@@ -229,15 +281,14 @@ impl Server {
             center[1] + step[1] * f64::from(1.125f32) + y_offset,
             center[2] + step[2] * outside,
         ];
-        self.place_vehicle_from_dispenser(kind, pos, Some(face_yaw(f)), &stack);
-        self.dispense_sounds(p, f, 1000);
-        shrink(stack)
+        self.place_vehicle_from_dispenser(kind, pos, Some(face_yaw(f)), stack);
+        true
     }
 
-    /// A minecart on the rail in front, or on the one a block lower over air. Anything else in
-    /// front: the item is thrown like any other, then the minecart's own click and smoke follow,
-    /// like the boat's.
-    fn dispense_minecart(&mut self, p: P, f: Dir, kind: CKind, stack: Stack) -> Option<Stack> {
+    /// The minecart the stack's entity data names, on the rail in front or on the one a block
+    /// lower over air. False anywhere else.
+    fn dispense_minecart(&mut self, p: P, f: Dir, stack: &Stack) -> bool {
+        let Some(kind) = self.egg_entity_type(stack).and_then(|id| Self::cart_kind_of_item(&id)) else { return false };
         let (front, rails) = (rel(p, f), crate::tag_bits::TagId::Rails);
         let below_front = super::below(front);
         let slope = |q: P| self.rail_shape_at(q).is_some_and(|shape| shape.is_slope());
@@ -246,9 +297,7 @@ impl Server {
         } else if self.view().is_air(self.get(front)) && self.btag_id(below_front, rails) {
             if f != Dir::Down && slope(below_front) { -0.4 } else { -0.9 }
         } else {
-            let rest = self.dispense_default(p, f, stack);
-            self.dispense_sounds(p, f, 1000);
-            return rest;
+            return false;
         };
         let step = f.step().map(f64::from);
         let pos = [
@@ -256,9 +305,8 @@ impl Server {
             f64::from(p[1]) + step[1] + y_offset,
             f64::from(p[2]) + 0.5 + step[2] * 1.125,
         ];
-        self.place_vehicle_from_dispenser(kind, pos, None, &stack);
-        self.dispense_sounds(p, f, 1000);
-        shrink(stack)
+        self.place_vehicle_from_dispenser(kind, pos, None, stack);
+        true
     }
 
     /// Runs `act` on each mob touching `cell` that passes `wanted`, in the list's order, taken
@@ -283,42 +331,37 @@ impl Server {
         false
     }
 
-    /// A chest on the first tamed donkey, mule or llama in front without one.
+    /// A chest on the first tamed donkey, mule or llama in front without one, with the sound its
+    /// species makes when a player does it, at the cell.
     fn dispense_chest_on_mount(&mut self, front: P) -> bool {
         use crate::mobs::mounts::{chested, create_inventory, is_tamed};
         let wanted = |m: &Mob| chested(m.kind) && m.alive() && !m.mount.chest && is_tamed(m);
-        self.first_mob_in(&cell_box(front), wanted, |_, m| {
+        self.first_mob_in(&cell_box(front), wanted, |s, m| {
             m.mount.chest = true;
             create_inventory(m);
+            let sound = match m.kind {
+                MobKind::Donkey => "minecraft:entity.donkey.chest",
+                MobKind::Mule => "minecraft:entity.mule.chest",
+                _ => "minecraft:entity.llama.chest",
+            };
+            let r = &mut s.bs.rng;
+            let pitch = (r.next_float() - r.next_float()) * 0.2 + 1.0;
+            s.block_sound(front, sound, 1.0, pitch);
             true
         })
     }
 
-    /// The first adult armadillo in front brushed.
+    /// The first adult armadillo alive in front brushed.
     fn dispense_brush(&mut self, front: P, brush: &Stack) -> bool {
         use crate::mobs::brainy::armadillo::brush_off;
-        self.first_mob_in(&cell_box(front), |m| m.kind == MobKind::Armadillo, |s, m| brush_off(s, m, Some(brush)))
+        let wanted = |m: &Mob| m.kind == MobKind::Armadillo && m.alive();
+        self.first_mob_in(&cell_box(front), wanted, |s, m| brush_off(s, m, Some(brush)))
     }
 
     /// One `item` given to the first sulfur cube in front that takes it.
     fn dispense_to_sulfur_cube(&mut self, front: P, item: &Stack) -> bool {
         let wanted = |m: &Mob| m.kind == MobKind::SulfurCube;
         self.first_mob_in(&cell_box(front), wanted, |s, m| s.sulfur_swallow(m, item))
-    }
-
-    /// Sound (`ev`) then oriented smoke (2000).
-    fn dispense_sounds(&mut self, p: P, f: Dir, ev: i32) {
-        self.level_event(ev, p, 0);
-        self.level_event(2000, p, f as i32);
-    }
-
-    /// Throwing one item in front of the dispenser:
-    /// item on the ground, click 1000 and smoke 2000. Returns the stack minus that item.
-    pub(crate) fn dispense_default(&mut self, p: P, f: Dir, stack: Stack) -> Option<Stack> {
-        let one = Stack { count: 1, ..stack.clone() };
-        self.dispense_spawn_item(p, f, one);
-        self.dispense_sounds(p, f, 1000);
-        shrink(stack)
     }
 
     /// The output of an item (precision 6): item on the ground 0.7 block from the centre towards `f`, lowered by 0.125
@@ -340,9 +383,9 @@ impl Server {
 
     /// One item consumed; the remainder (bucket, bottle) takes its place
     /// if the stack is empty, otherwise goes into the dispenser (empty slot or identical stack),
-    /// otherwise it is thrown in front (1000, 2000).
-    fn consume_with_remainder(&mut self, p: P, f: Dir, i: usize, stack: Stack, remainder: Stack) -> Option<Stack> {
-        let Some(rest) = shrink(stack) else { return Some(remainder) };
+    /// otherwise it is thrown in front, with its own click then smoke before the behaviour's.
+    fn consume_with_remainder(&mut self, p: P, f: Dir, i: usize, stack: &Stack, remainder: Stack) -> Outcome {
+        let Some(rest) = shrink(stack.clone()) else { return Outcome::Done(Some(remainder)) };
         let mut slots = self.slots(p);
         if let Some(s) = slots.get_mut(i) {
             *s = Some(rest.to_nbt(None));
@@ -371,14 +414,14 @@ impl Server {
         self.store_slots(p, &slots);
         if left.count > 0 {
             self.dispense_spawn_item(p, f, left);
-            self.dispense_sounds(p, f, 1000);
+            self.level_event(1000, p, 0);
+            self.level_event(2000, p, f as i32);
         }
-        Some(rest)
+        Outcome::Done(Some(rest))
     }
 
-    /// Full bucket emptied in front (then the bucket's mob); refusal: thrown by
-    /// the nested default rule, so click and smoke are played twice (26.3).
-    fn dispense_filled_bucket(&mut self, p: P, f: Dir, i: usize, stack: Stack) -> Option<Stack> {
+    /// Full bucket emptied in front (then the bucket's mob).
+    fn dispense_filled_bucket(&mut self, p: P, f: Dir, i: usize, stack: &Stack) -> Outcome {
         let front = rel(p, f);
         let done = match stack.id.as_str() {
             "minecraft:water_bucket" => self.bucket_empty_at(front, true, None, None),
@@ -394,50 +437,33 @@ impl Server {
                 ok
             }
             id => {
-                let Some(kind) = crate::mobs::sealife::fish::bucket_kind(id) else { return Some(stack) };
+                let Some(kind) = crate::mobs::sealife::fish::bucket_kind(id) else { return Outcome::Pass };
                 let sound = crate::mobs::brainy::bucket_empty_sound(kind).unwrap_or("minecraft:item.bucket.empty_fish");
                 let ok = self.empty_water(front, None, sound, false);
                 if ok {
                     // A mob bucket plays its own emptying sound instead of the water's, which gives
                     // off no `fluid_place`: only the mob placed is heard.
-                    self.spawn_from_bucket(kind, &stack, front);
+                    self.spawn_from_bucket(kind, stack, front);
                     self.game_event_block("minecraft:entity_place", front, None, None);
                 }
                 ok
             }
         };
         if !done {
-            let rest = self.dispense_default(p, f, stack);
-            self.dispense_sounds(p, f, 1000);
-            return rest;
+            return Outcome::Pass;
         }
-        let rest = self.consume_with_remainder(p, f, i, stack, stack_of("minecraft:bucket"));
-        self.dispense_sounds(p, f, 1000);
-        rest
+        self.consume_with_remainder(p, f, i, stack, stack_of("minecraft:bucket"))
     }
 
-    /// Empty bucket: filling from the block in front (source, waterlogged block, powder snow,
-    /// bubble column), `fluid_pickup` event; otherwise thrown.
-    fn dispense_empty_bucket(&mut self, p: P, f: Dir, i: usize, stack: Stack) -> Option<Stack> {
-        let front = rel(p, f);
-        let Some(filled) = self.bucket_pickup_at(front) else { return self.dispense_default(p, f, stack) };
-        self.game_event_block("minecraft:fluid_pickup", front, None, None);
-        let rest = self.consume_with_remainder(p, f, i, stack, stack_of(filled));
-        self.dispense_sounds(p, f, 1000);
-        rest
-    }
-
-    /// Flint and steel: a sulfur cube full of an explosive primed, otherwise fire in the air,
-    /// otherwise campfire or candle lit, otherwise primed TNT; one point of wear when it was used.
-    fn dispense_flint(&mut self, front: P, f: Dir, stack: Stack) -> (Option<Stack>, bool) {
-        // The cube found is enough: it wears the lighter even when the rule forbids explosions.
-        let explosive = |m: &Mob| m.kind == MobKind::SulfurCube && m.can_explode();
-        let prime = |s: &mut Server, m: &mut Mob| {
-            s.sulfur_prime(m, false);
-            true
+    /// Lights what is in front: a sulfur cube full of an explosive (the first one only), otherwise
+    /// fire in the air, otherwise a campfire or a candle, otherwise TNT. False if nothing took.
+    fn dispense_flint(&mut self, front: P, f: Dir) -> bool {
+        let explosive = |m: &&Mob| {
+            !m.removed && m.kind == MobKind::SulfurCube && m.can_explode() && m.bbox().intersects(&cell_box(front))
         };
-        if self.first_mob_in(&cell_box(front), explosive, prime) {
-            return (self.hurt_dispensed(stack, 1), true);
+        let first = self.mobs.list.iter().find(explosive).map(|m| m.id);
+        if self.first_mob_in(&cell_box(front), |m| Some(m.id) == first, |s, m| s.sulfur_prime(m, false)) {
+            return true;
         }
         let s = self.get(front);
         let v = self.view();
@@ -446,7 +472,7 @@ impl Server {
             && !v.get_bool(s, PropKey::Lit)
             && !v.get_bool(s, PropKey::Waterlogged)
             && (name.ends_with("campfire") || name.ends_with("candle") || name.ends_with("candle_cake"));
-        let ok = if self.fire_can_be_placed(front, f) {
+        if self.fire_can_be_placed(front, f) {
             let fire = self.fire_state_for(front);
             self.set_update(front, fire);
             self.game_event_block("minecraft:block_place", front, None, None);
@@ -456,98 +482,47 @@ impl Server {
             self.set_update(front, lit);
             self.game_event_block("minecraft:block_change", front, None, None);
             true
-        } else if v.kind(s) == Kind::Tnt {
-            let primed = self.tnt_prime_block(front, None);
-            if primed {
-                self.remove_block(front, false);
-            }
-            primed
-        } else {
-            // Nothing to light: success with no effect (the game does not put the failure back here).
+        } else if v.kind(s) == Kind::Tnt && self.tnt_prime_block(front, None) {
+            self.remove_block(front, false);
             true
-        };
-        if ok { (self.hurt_dispensed(stack, 1), true) } else { (Some(stack), false) }
+        } else {
+            false
+        }
     }
 
     /// `n` points of wear without a holder: durability drawn on the world random;
     /// worn down to the end, the item disappears.
-    fn hurt_dispensed(&mut self, s: Stack, n: i32) -> Option<Stack> {
+    pub(super) fn hurt_dispensed(&mut self, s: Stack, n: i32) -> Option<Stack> {
         match self.wear_stack(&s, n) {
             Some((left, _)) => left,
             None => Some(s),
         }
     }
 
-    /// Shulker box placed in front: facing `f` if the
-    /// cell below is empty, otherwise upwards; components copied into the block entity.
-    fn dispense_shulker_box(&mut self, front: P, f: Dir, it: &Stack) -> bool {
-        let block = self.table().block_id(&it.id);
-        if block == u16::MAX || !self.in_build_height(front[1]) {
-            return false;
-        }
-        let cur = self.get(front);
-        if !(self.view().is_air(cur) || self.view().replaceable(cur)) || self.view().block(cur) == block {
-            return false;
-        }
-        let face = if self.view().is_air(self.get(super::below(front))) { f } else { Dir::Up };
-        let st = self.view().set(self.view().default_state(block), PropKey::Facing, face.name());
-        if !self.can_place_at(st, front) || self.placement_obstructed(st, front) {
-            return false;
-        }
-        if !self.set_block(front, st, flag::ALL | 8) {
-            return false;
-        }
-        // A Shulker box has no update tag: its contents and name stay on the server.
-        if let Some(comps) = &it.components
-            && let Some(be) = self.be_get_mut(front)
-        {
-            crate::loot::be::apply(be, comps, false);
-        }
-        let placed = self.get(front);
-        if let Some(t) = self.data.states.get(placed as usize).and_then(|i| self.data.sound_types.get(usize::from(i.sound))).cloned() {
-            self.block_sound(front, &t.place, (t.volume + 1.0) / 2.0, t.pitch * 0.8);
-        }
-        self.game_event_block("minecraft:block_place", front, None, Some(placed));
-        true
-    }
-
-    /// Empty bottle: honey from a full beehive (bees released), otherwise water; otherwise thrown with
-    /// the failure click (the rule stays "failed" while throwing, like the game).
-    fn dispense_glass_bottle(&mut self, p: P, f: Dir, i: usize, stack: Stack) -> Option<Stack> {
+    /// Empty bottle: honey from a full beehive (bees released), otherwise water.
+    fn dispense_glass_bottle(&mut self, p: P, f: Dir, i: usize, stack: &Stack) -> Outcome {
         let front = rel(p, f);
         let filled = if self.hive_honey(front).is_some_and(|h| h >= 5) {
             self.hive_release_by_dispenser(front);
-            Some(stack_of("minecraft:honey_bottle"))
+            stack_of("minecraft:honey_bottle")
         } else if self.fluid_at(front).kind == 1 {
-            Some(water_bottle())
+            water_bottle()
         } else {
-            None
-        };
-        let Some(filled) = filled else {
-            let one = Stack { count: 1, ..stack.clone() };
-            self.dispense_spawn_item(p, f, one);
-            self.dispense_sounds(p, f, 1001);
-            return shrink(stack);
+            return Outcome::Pass;
         };
         self.game_event_block("minecraft:fluid_pickup", p, None, None);
-        let rest = self.consume_with_remainder(p, f, i, stack, filled);
-        self.dispense_sounds(p, f, 1000);
-        rest
+        self.consume_with_remainder(p, f, i, stack, filled)
     }
 
-    /// Water bottle on a block that turns into mud: splashes, sound, mud placed; otherwise thrown
-    /// (nested default rule: click and smoke doubled, like the full bucket).
-    fn dispense_water_potion(&mut self, p: P, f: Dir, i: usize, stack: Stack) -> Option<Stack> {
+    /// Water bottle on a block that turns into mud: splashes, sound, mud placed.
+    fn dispense_water_potion(&mut self, p: P, f: Dir, i: usize, stack: &Stack) -> Outcome {
         let front = rel(p, f);
-        let water = crate::items::component(&stack, "minecraft:potion_contents")
-            .and_then(|c| c.get("potion"))
-            .and_then(Nbt::as_str)
-            == Some("minecraft:water");
+        let water = self.comp_json(stack, "minecraft:potion_contents").is_some_and(|c| {
+            c.as_str().or_else(|| c["potion"].as_str()).is_some_and(|id| crate::resource_id::id_eq(id, "minecraft:water"))
+        });
         let b = self.view().block(self.get(front));
         if !water || !self.tag_id(crate::tag_bits::TagId::ConvertibleToMud, b) {
-            let rest = self.dispense_default(p, f, stack);
-            self.dispense_sounds(p, f, 1000);
-            return rest;
+            return Outcome::Pass;
         }
         for _ in 0..5 {
             let r = &mut self.bs.rng;
@@ -559,9 +534,7 @@ impl Server {
         self.game_event_block("minecraft:fluid_place", p, None, None);
         let mud = self.default_state("minecraft:mud");
         self.set_update(front, mud);
-        let rest = self.consume_with_remainder(p, f, i, stack, stack_of("minecraft:glass_bottle"));
-        self.dispense_sounds(p, f, 1000);
-        rest
+        self.consume_with_remainder(p, f, i, stack, stack_of("minecraft:glass_bottle"))
     }
 
     /// Shears: full beehive harvested (honeycombs, bees released), otherwise the first entity in

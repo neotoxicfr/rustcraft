@@ -1,6 +1,6 @@
 # Generation, part 2: terrain filling (singleplayer, `rc-sim`)
 
-Target version 26.3. Spec in our own words, drawn from reading the decompiled official game (kept outside the repository)
+Target version 26.4.1. Spec in our own words, drawn from reading the decompiled official game (kept outside the repository)
 and the `data/minecraft/worldgen/` data of the jar, which `rc-sim` reads at run time (architecture § 14).
 Goal: same seed → same blocks, block for block.
 
@@ -19,15 +19,18 @@ Goal: same seed → same blocks, block for block.
 0 (like Java) and `floor_div`/`floor_mod` toward −∞. "f32" flags a single-precision computation
 that must be reproduced as is; otherwise f64. `(int)` = truncation toward 0.
 **Table sine** (caves): `T[i] = (f32) sin(i / 10430.378350470453)` for `i ∈ [0, 65535]`;
-`sinT(a) = T[((i64)(a·10430.378350470453)) & 65535]`, `cosT(a)` the same with `+ 16384.0` before the
-truncation (argument in f64, result f32).
+the quarter turns are exact (`T[0] = T[32768] = 0`, `T[16384] = 1`, `T[49152] = −1`).
+`sinT(a) = ±T[((i64)(|a|·10430.378350470453 + 0.5)) & 65535]`, with the sign of `a` (nearest entry);
+`cosT(a) = T[((i64)(|a|·10430.378350470453 + 16384.0 + 0.5)) & 65535]` (argument in f64, result f32).
+Before 26.4.1: truncated, without the absolute value; a few cells at the edge of the caves tell.
 
 ---
 
 ## 1. Stages of a chunk (statuses)
 
-In 26.3 the old stages `noise`, `surface` and `carvers` are **merged** into a single
-`terrain` stage. Ordered list (index = rank):
+The old stages `noise`, `surface` and `carvers` are **merged** into a single `terrain` stage. The
+game of 26.4.1 names two stages for the biomes, `noise_biomes` (one per quart) then `biomes` (one per
+block, § 4.8), counted here as one. Ordered list (index = rank):
 
 | # | status | work | direct dependencies (status ≥, radius in chunks) | write radius | heightmaps held afterwards |
 |---|---|---|---|---|---|
@@ -35,7 +38,7 @@ In 26.3 the old stages `noise`, `surface` and `carvers` are **merged** into a si
 | 1 | `structure_starts` | structure starts (if the "generate structures" option is true) | — | — | WG |
 | 2 | `structure_references` | references | `structure_starts` r ≤ 8 | — | WG |
 | 3 | `biomes` | biome filling | `structure_starts` r ≤ 8 | — | WG |
-| 4 | `terrain` | noise → blocks (§ 3), surface (§ 4), carved caves (§ 7), then final maps | `structure_starts` r ≤ 8, `biomes` r ≤ 1 | 0 | final |
+| 4 | `terrain` | noise → blocks (§ 3), then surface (§ 4) and carved caves (§ 7) in one walk per column, then final maps | `structure_starts` r ≤ 8, `biomes` r ≤ 1 | 0 | final |
 | 5 | `features` | decoration elements + border ticks from blending | `structure_starts` r ≤ 8, `terrain` r ≤ 1 | 1 | final |
 | 6 | `initialize_light` | light sources | — | — | final |
 | 7 | `light` | propagation | `initialize_light` r ≤ 1 | — | final |
@@ -72,7 +75,7 @@ Details of the stages other than `terrain`:
 
 ## 2. Noise settings (`noise_settings`) relevant here
 
-Keys: `noise.min_y`, `noise.height` (generated volume), `default_block`, `default_fluid`,
+Keys: `noise.min_y`, `noise.height` (generated volume), `default_fluid`,
 `sea_level`, `aquifers` (absent = aquifers disabled), `material_rule` (reference to
 `worldgen/material_rule/`), `noise_router.final_density`, `noise_router.chunk_surface_level`,
 `legacy_random_source`, `disable_mob_generation`, `spawn_target` (spawn point, out of scope).
@@ -100,7 +103,7 @@ height (if the resulting height is ≤ 0, the `terrain` stage does nothing).
 ### 3.1 Iteration
 1. Final density `final_density` sampled per block over the whole volume (f32 values).
 2. For `z` from 0 to 15, then `x` from 0 to 15, then `y` **from top to bottom**:
-   `s = substance(x, y, z, density)` (§ 3.3); if `s` is empty → `default_block`.
+   `s = substance(x, y, z, density)` (§ 3.3); if `s` is empty → stone.
    If `s` is not air: write into the section (no other effect), update
    `OCEAN_FLOOR_WG` then `WORLD_SURFACE_WG` (§ 6), and if the aquifer asks for a fluid update
    and `s` contains a fluid → mark the position for post-processing (fluid tick when
@@ -191,7 +194,7 @@ cell `(floor_div(X,64), floor_div(Y,40), floor_div(Z,64))`, if `|lava(cell)| > 0
 
 ## 4. Material rules (surface)
 
-In 26.3, the old "surface rule" becomes a registry of **material rules**
+The old "surface rule" becomes a registry of **material rules**
 (`worldgen/material_rule/`) and **conditions** (`worldgen/material_condition/`), referenceable
 by identifier. They also carry bedrock, deepslate and ore veins.
 
@@ -206,26 +209,33 @@ by identifier. They also carry bedrock, deepslate and ore veins.
 - **Badlands bands**: array of 192 blocks (§ 4.5).
 
 ### 4.2 Iteration over a chunk
-The root rule is "compiled" once per chunk. For `x` from 0 to 15 then `z` from 0 to 15
-(local), `X, Z` absolute, `top(x, z)` = y of the highest non-air block according to `WORLD_SURFACE_WG`:
-1. `h0 = top(x, z) + 1`; `surfaceBiome` = biome at block (X, h0, Z) (§ 4.8).
+The root rule is "compiled" once per chunk, and the mask of the caves (§ 7) is known before the walk.
+Everything the rules look at is the **column of the noise**: neither the caves opened nor the blocks
+written above change what a cell sees. For `x` from 0 to 15 then `z` from 0 to 15 (local), `X, Z`
+absolute, `top(x, z)` = y of the highest non-air block according to `WORLD_SURFACE_WG`:
+1. `h0 = top(x, z) + 1`; `surfaceBiome` = biome of the block (X, h0, Z) (§ 4.8).
 2. If `surfaceBiome = eroded_badlands` → "pillars" extension (§ 4.6).
-3. `h = top(x, z) + 1` (re-read: the extension may have raised the column).
+3. `h = top(x, z)` (re-read: the extension may have raised the column).
 4. Slopes: `gX = top(min(x+1,15), z) − top(max(x−1,0), z)`, `gZ` likewise along z (the chunk alone,
-   bounds repeated).
-5. `stoneAbove = 0`, `waterY = −∞`, `ceiling = +∞`. For `y` from `h` down to the chunk's min:
-   - air → `stoneAbove = 0`, `waterY = −∞`;
-   - fluid → if `waterY = −∞`: `waterY = y + 1`;
+   bounds repeated), from the heights **of the noise**, whatever the columns already walked became.
+5. `stoneAbove = 0`, `waterY = −∞`, `ceiling = +∞`, `opened = false`. For `y` from `h` down to the
+   chunk's min:
+   - air → `stoneAbove = 0`, `waterY = −∞`; `opened` stays only if the mask holds the cell;
+   - fluid → if `waterY = −∞`: `waterY = y + 1`; `opened` likewise;
    - solid (neither air nor fluid):
      - if `ceiling ≥ y`: search below `y` (from `y−1` down to `min − 1`, air under the world
        stopping the search) for the first non-solid block `y'` → `ceiling = y' + 1`;
-     - `stoneAbove += 1`; `stoneBelow = y − ceiling + 1`;
-     - if `y` is in the world: `b = rule(X, y, Z)`; if not empty → place `b` (a placed fluid
-       is marked for post-processing).
+     - `stoneAbove += 1`; `stoneBelow = y − ceiling + 1`; `b = rule(X, y, Z)`;
+     - if the mask holds the cell and `b` is not in the tag `uncarvable`: `s = substance(X, y, Z,
+       density 0)` (§ 3.3, same aquifers as the filling); if not empty → place `s` (+ mark if fluid and
+       update requested), `opened = true` if `stoneAbove = 1`, next cell. Empty (aquifer barrier): the
+       cell goes on as if it was not in the mask;
+     - if `opened`: when `b` is dirt, ask the rule again with `stoneAbove = 1`; then `opened = false`;
+     - place `b`; **no rule: air** (a placed fluid is marked for post-processing).
 6. If `surfaceBiome ∈ {frozen_ocean, deep_frozen_ocean}` → "icebergs" extension (§ 4.6).
 
-Block placements update the WG maps (§ 1): a column's extensions therefore change the
-slopes seen by the columns processed after it.
+Up to 26.3 the caves were carved after every column, a cell without a rule kept the block of the noise,
+and the slopes and the walk read the blocks already written.
 
 Context seen by the conditions at block (X, y, Z): `sd`, `ss`, `smin`, `gX`, `gZ`, `stoneAbove`,
 `stoneBelow`, `waterY`, `y`, biome at the block (lazy).
@@ -282,8 +292,8 @@ cell `(y + o + 192) mod 192`.
 `p = min(|badlands_surface(X, 0, Z)·8.25|, badlands_pillar(X·0.2, 0, Z·0.2)·15)`; if `p > 0`:
 `r = |badlands_pillar_roof(X·0.75, 0, Z·0.75)·1.5|`;
 `top = 64 + min(p²·2.5, ⌈r·50⌉ + 24)`; `yd = ⌊top⌋`. If `h0 ≤ yd`: descend from `yd`: at the first
-`default_block` block we stop; if we meet **water** before, the column is abandoned.
-Then from `yd` downward, while the block is air: place `default_block`.
+stone block we stop; if we meet **water** before, the column is abandoned.
+Then from `yd` downward, while the block is air: place stone.
 
 **Frozen ocean icebergs** (after the column's rules):
 `i = min(|iceberg_surface(X, 0, Z)·8.25|, iceberg_pillar(X·1.28, 0, Z·1.28)·15)`; if `i > 1.8`:
@@ -292,7 +302,7 @@ if the temperature of the surface biome at (X, sea, Z) is > 0.1 → `t −= 2`. 
 `bottom = sea − t − 7`, `top = sea + t`; randomness `R.at(X, 0, Z)` (new draw):
 `snowMax = 2 + next_int(4)`, `snowMin = sea + 18 + next_int(10)`, `snow = 0`.
 For `y` **descending** from `max(h0, (int)top + 1)` down to `smin(X, Z)` inclusive: if
-(block air and `y < (int)top` and `next_double() > 0.01`) or (block water and `y > (int)bottom` and `y < sea` and
+(block air, **not in the mask of the caves**, and `y < (int)top` and `next_double() > 0.01`) or (block water and `y > (int)bottom` and `y < sea` and
 `next_double() > 0.15`) — short-circuit evaluation, a draw only happens if the previous tests
 pass — then: if `snow ≤ snowMax` and `y > snowMin` → `snow_block`, `snow += 1`; otherwise
 `packed_ice`.
@@ -374,8 +384,8 @@ veins, surface, underground.
 
 ### 4.8 Biome "at the block" (zoom blur)
 Reading used by the surface: zoom seed `gz` = first 8 bytes (little-endian) of the
-SHA-256 of the 8 little-endian bytes of the world seed (same value as the "hashed seed"
-sent to the client).
+SHA-256 of the 8 little-endian bytes of the world seed (done once, the
+result is stored per block).
 `lcg(r, c) = r·(r·6364136223846793005 + 1442695040888963407) + c` (wrapping i64).
 At block (x, y, z): `a = x−2, b = y−2, c = z−2`; parent `(a>>2, b>>2, c>>2)`, fractions
 `(a&3)/4` etc. For `i` from 0 to 7 (bit 4 → x, bit 2 → y, bit 1 → z; bit at 0 = parent, at 1 =
@@ -385,7 +395,7 @@ cx, cy, cz; `fx = jitter(r)`; `r = lcg(r, gz)`; `fy = jitter(r)`; `r = lcg(r, gz
 score = `(dz+fz)² + (dy+fy)² + (dx+fx)²` (in this order). Keep the first strictly
 minimal score; biome of the chosen quart (y clamped to the chunk's sections).
 During `terrain`, the quarts are read from the chunks of the region (biomes done at r ≤ 1);
-for the caves (§ 7), read directly from the biome source.
+for the caves a source chunk holds (§ 7.2), read directly from the biome source.
 
 ---
 
@@ -460,10 +470,9 @@ heavily biased low `min + next_int(next_int(next_int(max−min+1) + 1) + 1)`; un
 `next_int(max−min+1) + min` (if min > max → min, without a draw).
 
 ### 7.2 Loop per target chunk
-- Size mask: y from `minGenY + 1` to `minGenY + gen_depth − 1 − 7` (top 7 blocks protected;
-  0 if the chunk is being upgraded). In a world that ends below its generator, this mask goes above the
-  world: the game reads void there and ignores what it writes, but fails when the aquifer is asked for a
-  cell above its grid (under hills). Ours stops at the top of the world: same blocks, no failure.
+- Size mask: y from `max(minGenY, minY) + 1` to `min(minGenY + gen_depth, minY + height) − 1 − 7`, that
+  is the part of the world being generated less 7 blocks at its top (0 if the chunk is being upgraded).
+  Up to 26.3 only the generator counted, and a world ending below it was carved up to its top.
 - For `dx` from −8 to 8 then `dz` from −8 to 8: source chunk (sx, sz); the source's biome = biome at the
   quart `(x_min_s >> 2, 0, z_min_s >> 2)` read from the biome source without blur; its caves in the order
   of the list, `k` = rank (0, 1, 2…).
@@ -472,7 +481,7 @@ heavily biased low `min + next_int(next_int(next_int(max−min+1) + 1) + 1)`; un
   (Decoration seed, for the record: `reseed(g)`, `a = next_long()|1`, `b = next_long()|1`,
   `reseed((x·a + z·b) ^ g)`.)
 - If `next_float() ≤ probability` → size within the target chunk's mask.
-- If the mask is not empty → application (§ 7.5).
+- The mask is read by the walk of the columns (§ 7.5).
 
 ### 7.3 `cave`
 `D = 112` (reach 4 chunks: `(4·2 − 1)·16`). `n = count`. For each cave:
@@ -526,17 +535,11 @@ iterate ix, then iz, then y descending; `xd = (X + 0.5 − x)/rh`, `zd` likewise
 `xd² + zd² < 1`; `yd = (y − 0.5 − yc)/rv`; if not skipped → mask bit set.
 
 ### 7.5 Applying the mask
-Columns visited by increasing index (local x major, z minor) in contiguous ranges of bits; for
-each range, `grass = false`, then `y` from the top of the range downward:
-- block in the tag `minecraft:uncarvable` (bedrock only) → ignored;
-- if the block is grass_block or mycelium → `grass = true` (stays true until the end of the range);
-- `s = substance(X, y, Z, density 0)` (§ 3.3, same aquifers as the filling); if empty (aquifer
-  barrier) → block unchanged; otherwise place `s` (+ mark if fluid and update requested);
-- if `grass` and the block below is dirt: evaluate the root rule **at the block below** with
-  `stoneAbove = stoneBelow = 1`, `waterY = y_below + 1` if `s` is a fluid otherwise −∞, slopes
-  and `sd` of the column, biome at the block from the source without cache; if not empty → place (+ mark if
-  fluid).
-Blending with old chunks can filter positions (out of scope for a new world).
+The cells of the mask are opened during the walk of § 4.2, solid cells of the noise only: the block the
+rules would have given must not be in the tag `minecraft:uncarvable` (bedrock only), and the aquifers
+must give the cell air or a fluid at density 0. The ground just under an opened surface is asked again
+when it is dirt: that is how grass comes back at the bottom of a cave open to the sky.
+Next to old chunks the mask is filtered first (§ 11.4).
 
 ---
 
@@ -597,8 +600,8 @@ Junction: `beard(Δx, Δy, Δz, Δy)·0.4` (Δ from the source on the ground).
 - `features` writes at r ≤ 1: two chunks less than 3 apart cannot be decorated at the
   same time (region lock).
 - The imposed iteration orders: filling (z, x, y↓) — no effect on the result; surface
-  (x, z, y↓) — **with** effect (WG maps modified by the extensions, § 4.2); mask (x, z, y↓)
-  — with effect (grass → above).
+  (x, z, y↓), one column after the other: nothing it reads comes from another column but the heights
+  of the noise.
 
 ---
 
@@ -606,8 +609,8 @@ Junction: `beard(Δx, Δy, Δz, Δy)·0.4` (Δ from the source on the ground).
 
 An *old chunk* carries a readable `blending_data`: `min_section` and `max_section` (its *area*, both
 required) and optionally `heights` (16 floats; any other length makes the whole field unreadable). The
-conversion gives one to every overworld chunk written before version 4997 (`datafix.md`), so **every
-chunk of a 26.2 world is an old one**: what follows is met by any such world explored further. It
+conversion gives one to every overworld chunk written before version 5122 (`datafix.md`), so **every
+chunk of a 26.3 world is an old one**: what follows is met by any such world explored further. It
 counts for its neighbours if it had at least its biomes. Computation: `rc-worldgen/src/blend.rs`;
 search and reading: `rc-sim/src/old_chunks.rs`. Flat worlds: only § 11.5 and § 11.6. The other
 dimensions, and the chunks of this version: only § 11.6.
@@ -620,7 +623,7 @@ south for (0..3,4); (0,0) if north, west or north-west is new; (4,0) if east and
 (4,4) if east, south and south-east are.
 - **Height**: the saved one, otherwise the first block of a list of eleven (podzol, gravel, grass, stone,
   coarse dirt, sand, red sand, mycelium, snow block, terracotta, dirt) from the top of the area down
-  (an unfinished chunk: from its `WORLD_SURFACE_WG` at most); none: the bottom of the area.
+  (from its `WORLD_SURFACE_WG` at most, as long as the chunk has one: a full one has none); none: the bottom of the area.
 - **Density**, one value per 8 blocks: average of 15 readings of +1 (ground) or −1, ground being
   neither leaves, logs nor giant mushroom, with a collision shape; then the two values around the
   height are replaced so that the density crosses zero there. Read times 0.1.
@@ -644,6 +647,14 @@ at 1 or less), mixed up to distance 3. Biomes: that of the closest column at 27 
 `(d_min + 12 · noise) / 28 ≤ 0.5`, the noise being that of `minecraft:offset` from the fixed seed 42.
 Neither the climate, nor the biomes read by the sources of caves, nor the heights structures ask for
 are bent. The surface reads the biomes the 3 × 3 chunks really have.
+The column of biomes of a decorated old chunk, full or not, is that of the blocks two further on x, y
+and z, the chunk wrapping around: its far sides (block 15) give the biomes of block 1. One not decorated
+yet gives its quarts: the game drops them when the decoration begins.
+
+An unfinished chunk of any version which has its biomes and no terrain keeps them: its terrain is made from
+them, and its neighbours read them. Those of 26.3 come from another noise, and one ring of such chunks borders
+every explored area. Once finished, nothing says they were not of this version: a chunk made next to it in a later session
+reads, at the very border, the biomes this version draws there instead.
 
 ### 11.4 Carved caves
 With an old chunk in the 3 × 3, a cell is only carved **less than 4 blocks away** from the old area (its
@@ -652,7 +663,9 @@ position frayed by a noise of ±4). The caves of a new chunk next to an old one 
 ### 11.5 What an old chunk still lacks
 - `below_zero_retrogen`: the step its version had reached decides. Finished: only the part below 0
   (`generation-decoration.md` § 1.2), without first animals; terrain only: decorated over its whole
-  height like a new chunk; biomes only: a whole new terrain, under the old biomes above 0.
+  height like a new chunk; biomes only: a whole new terrain, under the old biomes above 0. Below 0, the
+  biomes of `generated_in_below_zero_retrogen` (the five of caves) stay where the noise puts them, the
+  old biome of the column at y = 0 takes the rest.
 - Structure starts: those the chunk recorded (§ 11.6), and for a chunk to complete those of the seed
   that hold between −64 and −1, the 12 blocks a structure that shapes the terrain reaches around
   itself included, and whose set has none yet.
@@ -690,18 +703,17 @@ places nothing.
 ## Verification (rc-worldgen, part 2)
 
 Implementation: `crates/rc-worldgen/src/{palette,proto,aquifer,material,carver,terrain}.rs`.
-Java probe kept outside the repository (mode `terrain`: filling, surface and caves called one by one on a
-proto-chunk, block tags bound from the data, biomes of the 3 × 3 chunks computed
-by the `biomes` stage); test `tests/terrain_ref.rs`: 51 chunks (surface 3 seeds, including 27
-chosen for their biome: eroded badlands, frozen oceans, peaks, swamps, sulfur caves…;
-large biomes, amplified, Nether, End), blocks, `WORLD_SURFACE_WG`, `OCEAN_FLOOR_WG` and
-post-processing marks: **0 differences** at each of the three sub-stages.
+`tools/extractor/reference/TerrainProbe.java`, mode `terrain` (whole chunks, with and without their caves,
+the biome of each block, three columns as a structure asks for them); test `tests/terrain_ref.rs`: 64
+chunks (surface 3 seeds, most of them chosen for their biome: eroded badlands, frozen oceans, peaks,
+swamps, sulfur and ice caves…; large biomes, amplified, Nether, End), blocks, biomes,
+`WORLD_SURFACE_WG`, `OCEAN_FLOOR_WG`, post-processing marks and columns: **0 differences** with 26.4.1.
 
 Points confirmed by this comparison: 2 (provided the **order** of the
 samplings is reproduced in a single context with per-chunk caches: aquifer → density → points →
 pre-filling of the veins over the reduced volume → lazy minimum surface → caves, whose
 "material above" recompiles the rule over a one-block volume), 3, 4, 5, 6, 8. Pitfalls:
-`default_block` is a string in 26.3; outside the server the block tags are not bound
+outside the server the block tags are not bound
 (the probe binds them itself, otherwise bedrock is carved and `OCEAN_FLOOR_WG` stays at the floor).
 
 ## Uncertain points
@@ -712,16 +724,18 @@ pre-filling of the veins over the reduced volume → lazy minimum surface → ca
 2. **Per-block vs per-point sampling**: I assume the values of the functions
    pre-sampled over a volume (final density, veins, surface max of the aquifers with step 4)
    identical to the point values; to confirm via `generation-noise.md` (cell interpolation).
-3. **Biome zoom seed**: byte order of the SHA-256 (little-endian assumed, like the
-   "hashed seed" of the login packet); to compare with the value received from a server.
+3. (Settled) **Order of the filling in 26.4.1**: one pass per column, § 4.2.
 4. **Precision**: density functions return f32; thresholds and products (f32 `×10` of the
    aquifer level, island `size`) reproduced as read; roundings untested.
 5. **Shortcut of the `biome` conditions** by the biomes of the 3×3 chunks: I believe it equivalent
    (the blur only reads within ±1 quart); if doubt remains, do not apply it.
 6. **Asymmetric slope** (`gX ≤ −4` or `gZ ≥ 4`) and the effect of the extensions on the slopes of the
    following columns: read, not verified by world comparison.
-7. **Next to old chunks** (§ 11): written from the reading, never compared with chunks the official
-   server made next to old ones, structures that go on included.
+7. (Settled) **Next to old chunks** (§ 11): compared with chunks the official server made next to
+   and in worlds of 26.3 (same seed, then another one) and of before 1.18 (scenes `worldgen/old-*` of `tools/compare`).
+   One thing depends on the order of the game: a decorated chunk of the old world gives its neighbours
+   its quarts or, once it has been read again up to its decoration, the biomes of its blocks (§ 11.3). We always give
+   those of the blocks.
 8. **Biome of the caves**: read at the quart y = 0 of the source chunk's corner, without blur; the value cached
    per chunk in the region is the same computation (assumed).
 9. Content specific to 26.3 (`sulfur_caves`, `cinnabar`, `sulfur`, `dappled_forest`): rules taken

@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicBool;
 use crossbeam_channel::{Receiver, Sender};
 use rc_client::{EntityEvent, Event};
 use rc_proto::varint::{read_varint, write_varint};
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use crate::effects::Inst;
 use crate::server::Server;
@@ -46,7 +46,7 @@ pub(super) fn open(tag: &str) -> T {
         world: dir.clone(),
         name: HOST_NAME.into(),
         uuid,
-        info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+        info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 12,
         packs: Default::default(),
     };
@@ -109,7 +109,7 @@ pub(super) struct G {
 pub(super) fn join(t: &mut T, name: &str, view: u8) -> G {
     let (out, from) = crossbeam_channel::unbounded();
     let (to, inp) = crossbeam_channel::unbounded();
-    let info = rc_proto_v777::play::ClientInformation { view_distance: view, ..Default::default() };
+    let info = rc_packets::play::ClientInformation { view_distance: view, ..Default::default() };
     let j = super::conn::Joined { name: name.into(), uuid: rc_client::offline_uuid(name), properties: Vec::new(), latency: 0, info, out, inp };
     t.s.lan_join(j);
     let l = t.s.lan.as_ref().unwrap();
@@ -367,7 +367,7 @@ pub(super) enum Told {
 /// client's decoder.
 pub(super) fn guest_told(t: &T, g: &G, entity: i32) -> Vec<Told> {
     let particle_names = &t.s.data.registry("minecraft:particle_type").expect("particle registry").entries;
-    let codec = rc_proto_v777::entity::MetaCodec::new(Default::default(), particle_names);
+    let codec = rc_packets::entity::MetaCodec::new(Default::default(), particle_names);
     let ids = ids(t);
     let mut told = Vec::new();
     for p in guest_packets(g) {
@@ -375,7 +375,7 @@ pub(super) fn guest_told(t: &T, g: &G, entity: i32) -> Vec<Told> {
         if packet == ids.add_entity && varint_at(body) == entity {
             told.push(Told::Added);
         } else if packet == ids.remove_entities
-            && rc_proto_v777::entity::read_remove_entities(&mut rc_proto::Reader::new(body))
+            && rc_packets::entity::read_remove_entities(&mut rc_proto::Reader::new(body))
                 .expect("removal read back")
                 .contains(&entity)
         {
@@ -910,16 +910,25 @@ fn stab_reaches_another_player_who_sees_the_swing() {
     assert_eq!(guest(&t), h1, "pvp forbidden");
 }
 
-/// The host's stab (`player_action` 8) with a full attack charge.
+/// The host's stab (`player_action` 9) with a full attack charge.
 pub(super) fn host_stab(t: &mut T) {
     t.s.mobs.attack_ticker = 100;
     let mut pkt = Vec::new();
     write_varint(&mut pkt, ids(t).player_action);
-    write_varint(&mut pkt, 8);
+    write_varint(&mut pkt, 9);
     pkt.extend(0i64.to_be_bytes());
     pkt.push(0);
     write_varint(&mut pkt, 0);
     assert!(t.s.life_packet(&pkt));
+}
+
+/// The push of an explosion told to the guest, itself the entity named.
+fn push_told(t: &T, packets: &[Vec<u8>]) -> [f64; 3] {
+    let push = ids(t).add_entity_motion;
+    let p = packets.iter().find(|p| id_of(p) == push).expect("push told to the other player");
+    let (id, push) = rc_packets::entity::read_motion(&mut rc_proto::Reader::new(body(p))).expect("push read back");
+    assert_eq!(id, t.s.lan.as_ref().unwrap().guests[0].ctx.as_ref().unwrap().player_id);
+    push
 }
 
 /// The velocity packets a guest received, as their bodies.
@@ -1067,23 +1076,20 @@ fn smash_and_wind_burst_reach_other_player() {
     assert!(v[2] > 0.0, "other player not pushed away: {v:?}");
     let motion = ids(&t).set_entity_motion;
     assert!(guest_packets(&g).iter().any(|p| id_of(p) == motion), "velocity not sent to the other player");
-    // Wind Burst centred between both players: each packet carries its own knockback.
+    // Wind Burst centred between both players: each hears of its own push.
     guest(&mut t).player_vel = [0.0; 3];
     t.s.wind_burst_with(None, None, [0.5, f64::from(FLOOR + 1) + 0.5, 2.5], 3.5, 1.2, "minecraft:entity.wind_charge.wind_burst", &mut []);
     let v = guest(&mut t).player_vel;
     assert!(v[2] > 0.0, "other player not pushed by the burst: {v:?}");
     let explode = ids(&t).explode;
     let ps = guest_packets(&g);
-    let p = ps.iter().find(|p| id_of(p) == explode).expect("explosion packet to the other player");
-    // Centre (3 doubles), radius (float), block count (int), then the knockback flag and vector.
-    let b = body(p);
-    assert_eq!(b[32], 1, "no knockback in the other player's packet");
-    let kz = f64::from_be_bytes(b[49..57].try_into().unwrap());
-    assert!((kz - v[2]).abs() < 1e-12, "the other player received another knockback: {kz} vs {}", v[2]);
+    assert!(ps.iter().any(|p| id_of(p) == explode), "no explosion packet to the other player");
+    let kz = push_told(&t, &ps)[2];
+    assert!((kz - v[2]).abs() < 1e-4, "the other player received another knockback: {kz} vs {}", v[2]);
 }
 
 /// L10-COMBAT: an ordinary explosion next to another player hurts and pushes that player like the
-/// host (its server velocity, and its own packet's knockback); the host, far away, is untouched.
+/// host (its server velocity, and the push it is told); the host, far away, is untouched.
 /// Before, only the current player was reached.
 #[test]
 fn ordinary_explosion_hurts_and_pushes_other_player() {
@@ -1103,11 +1109,9 @@ fn ordinary_explosion_hurts_and_pushes_other_player() {
     assert!(v[2] > 0.0, "other player not pushed: {v:?}");
     let explode = ids(&t).explode;
     let ps = guest_packets(&g);
-    let p = ps.iter().find(|p| id_of(p) == explode).expect("explosion packet to the other player");
-    let b = body(p);
-    assert_eq!(b[32], 1, "no knockback in the other player's packet");
-    let kz = f64::from_be_bytes(b[49..57].try_into().unwrap());
-    assert!((kz - v[2]).abs() < 1e-12, "packet knockback {kz} vs server velocity {}", v[2]);
+    assert!(ps.iter().any(|p| id_of(p) == explode), "no explosion packet to the other player");
+    let kz = push_told(&t, &ps)[2];
+    assert!((kz - v[2]).abs() < 1e-4, "packet knockback {kz} vs server velocity {}", v[2]);
 }
 
 /// L10-COMBAT: an explosion whose author is the host (its primed TNT) does not hurt another player
@@ -1211,16 +1215,45 @@ fn door_crack_to_nearby_players() {
     assert!(drain(&t).iter().any(|e| matches!(e, Event::BlockDestruction { .. })), "player near");
 }
 
-/// Singleplayer F3 "Biome builder" line: computed by the server at the requested block (world of
-/// seed 7, value read off this generator); nothing before the server's first loop turn.
+/// Singleplayer F3 generator facts: the debug functions of the Overworld, then the biome builder's
+/// categories, computed by the server at the requested block (world of seed 7, values read off this
+/// generator); nothing before the server's first loop turn.
 #[test]
-fn generator_biome_builder_line() {
+fn generator_facts_of_the_f3_screen() {
     let mut t = open("gendbg");
     let gd = t.s.gen_debug.clone();
     assert!(gd.request([0, 64, 0]).is_empty());
     t.s.locate_gen(); // generator built: F3 does not wait for it
     t.s.gen_debug_tick();
-    assert_eq!(gd.request([0, 64, 0]), ["Biome builder PV: Mid C: Ocean E: 3 T: 2 H: 0".to_owned()]);
+    let facts = gd.request([0, 64, 0]);
+    let facts: Vec<(&str, &str)> = facts.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+    let (functions, builder) = facts.split_at(9);
+    let labels: Vec<&str> = functions.iter().map(|f| f.0).collect();
+    assert_eq!(
+        labels,
+        [
+            "Final Density",
+            "Temperature",
+            "Vegetation",
+            "Continents",
+            "Erosion",
+            "Depth",
+            "Ridges",
+            "Peaks/Valleys",
+            "Prelim Surface"
+        ]
+    );
+    assert!(functions.iter().all(|(_, v)| v.rsplit_once('.').is_some_and(|(_, d)| d.len() == 3)), "{functions:?}");
+    assert_eq!(
+        builder,
+        [
+            ("(BB) Peaks/Valleys", "Mid"),
+            ("(BB) Continents", "Ocean"),
+            ("(BB) Erosion", "3"),
+            ("(BB) Temperature", "2"),
+            ("(BB) Humidity", "0")
+        ]
+    );
 }
 
 /// Singleplayer F3: a chunk converted from an old world (it keeps `blending_data`) adds
@@ -1234,7 +1267,7 @@ fn generator_lines_tell_an_old_generation_chunk() {
     t.s.locate_gen(); // generator built: F3 does not wait for it
     t.s.gen_debug_tick();
     let current = gd.request([0, 64, 0]);
-    assert!(!current.is_empty() && !current.iter().any(|l| l.starts_with("Blending")), "{current:?}");
+    assert!(!current.is_empty() && !current.iter().any(|(name, _)| name == "Blending"), "{current:?}");
     let Some(Some(c)) = t.s.chunks.get_mut(&(0, 0)) else { panic!("chunk (0, 0) not loaded") };
     let Nbt::Compound(root) = &mut c.root else { panic!("chunk compound") };
     let blending = vec![("min_section".to_owned(), Nbt::Int(0)), ("max_section".to_owned(), Nbt::Int(16))];
@@ -1244,7 +1277,7 @@ fn generator_lines_tell_an_old_generation_chunk() {
     t.s.gen_debug_tick();
     let lines = gd.request([1, 64, 0]);
     assert_eq!(lines.len(), current.len() + 1, "{lines:?}");
-    assert_eq!(lines.last().map(String::as_str), Some("Blending: Old"), "{lines:?}");
+    assert_eq!(lines.last(), Some(&("Blending".to_owned(), "Old".to_owned())), "{lines:?}");
 }
 
 /// Hands swapped by the host: the guest receives event 55 and no update of the two hands;
@@ -1457,8 +1490,8 @@ pub(super) fn sound_ids(events: &[Event]) -> Vec<i32> {
         .iter()
         .filter_map(|e| match e {
             Event::Sound(s) => match s.sound {
-                rc_proto_v777::play::SoundRef::Id(i) => Some(i),
-                rc_proto_v777::play::SoundRef::Named(_) => None,
+                rc_packets::play::SoundRef::Id(i) => Some(i),
+                rc_packets::play::SoundRef::Named(_, _) => None,
             },
             _ => None,
         })

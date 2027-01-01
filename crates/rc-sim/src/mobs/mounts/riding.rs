@@ -244,6 +244,11 @@ impl Server {
         }
     }
 
+    /// A player or a mob steers this vehicle.
+    pub(crate) fn is_steered(v: &Mob) -> bool {
+        Self::player_controls(v) || Self::mob_controller(v).is_some()
+    }
+
     /// Cut goal flags: movement, jump, look if a
     /// mob steers.
     pub(crate) fn control_flags(v: &Mob) -> u8 {
@@ -816,7 +821,8 @@ impl Server {
         }
         m.body_yaw = m.yaw;
         m.head_yaw = m.yaw;
-        if self.mobs.mounts.riding.keys & 1 == 0 {
+        // Not galloping forward: both keys held cancel out.
+        if self.mobs.mounts.riding.keys & 3 != 1 {
             m.mount.gallop_counter = 0;
         }
         m.vel = [0.0; 3];
@@ -904,7 +910,7 @@ impl Server {
     /// Sending of the syncable attributes: all (`changed_only` false) or only those whose
     /// fingerprint changed since the last send (end-of-tick tracking, like the game).
     pub(crate) fn send_mob_attributes(&self, m: &mut Mob, changed_only: bool) {
-        use rc_proto_v777::play::{Attribute, Modifier};
+        use rc_packets::play::{Attribute, Modifier};
         let prints = super::super::mob::syncable_fingerprint(&m.attrs);
         let old = std::mem::replace(&mut m.track.attr_hash, prints);
         let keep = |i: usize| !changed_only || old[i] != prints[i];
@@ -1123,8 +1129,7 @@ impl Server {
         self.note_known_movement(moved);
         self.note_movement();
         // Its fall and its landing are those its client tells, like the player's own.
-        let effect_pos = self.mob_below(&v, 0.2);
-        self.land_and_fall(&mut v, moved, effect_pos);
+        self.mob_falls(&mut v, moved[1]);
         self.mobs.list.put(i, v);
     }
 

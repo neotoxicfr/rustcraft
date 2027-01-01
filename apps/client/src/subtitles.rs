@@ -270,11 +270,11 @@ mod tests {
 
     /// The game's language files, `None` (test skipped with a message) without a 26.3 install.
     fn languages() -> Option<(Lang, Lang)> {
-        let install = rc_testdata::need(rc_data::locate("26.3").ok(), "installed 26.3 game")?;
-        let index = rc_testdata::need(install.asset_index(), "26.3 asset index (languages)")?;
+        let install = rc_testdata::need(rc_data::locate(rc_data::game::VERSION).ok(), "installed game")?;
+        let index = rc_testdata::need(install.asset_index(), "asset index (languages)")?;
         let assets = rc_testdata::need(
             rc_assets::Assets::for_install(&install.client_jar, &[], Some((index.0.as_path(), index.1.as_path()))).ok(),
-            "26.3 game resources",
+            "game resources",
         )?;
         let read = |p: &str| assets.read(p);
         let deprecated = read("assets/minecraft/lang/deprecated.json");

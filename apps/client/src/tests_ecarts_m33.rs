@@ -4,7 +4,7 @@
 //! version data (`RUSTCRAFT_OPT_REQUIRE=1`: failure).
 
 use rc_assets::item::{EvalEnv, ItemModels, Layer, StackView};
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 use crate::hud::HotbarItems;
 use crate::stack::{ComponentIds, Hold, HudEnv, NoHolder, StackRef};
@@ -176,7 +176,7 @@ fn team_colours_of_the_holders() {
     let held = ItemStack { item: 1, count: 1, added: vec![], removed: vec![] };
     let mut ents = crate::entities::Entities { type_names: vec!["minecraft:zombie".into()], ..Default::default() };
     for id in 1..=3 {
-        let add = rc_proto_v777::entity::AddEntity {
+        let add = rc_packets::entity::AddEntity {
             id,
             uuid: id as u128,
             kind: 0,
@@ -193,7 +193,7 @@ fn team_colours_of_the_holders() {
     give(ents.map.get_mut(&1).expect("zombie"));
     give(ents.map.get_mut(&2).expect("zombie"));
     let mut scores = crate::scoreboard::Scoreboard::default();
-    let params = rc_proto_v777::scores::TeamParams {
+    let params = rc_packets::scores::TeamParams {
         display: None,
         prefix: None,
         suffix: None,
@@ -204,7 +204,7 @@ fn team_colours_of_the_holders() {
     };
     // The entities 1 (armed) and 3 (bare hands) are in the red team.
     let members = [1, 3].map(|id| format!("00000000-0000-0000-0000-{id:012x}")).to_vec();
-    scores.apply(rc_proto_v777::scores::ScoreEvent::Team { name: "red".into(), mode: 0, params: Some(params), members });
+    scores.apply(rc_packets::scores::ScoreEvent::Team { name: "red".into(), mode: 0, params: Some(params), members });
     let mut colours = hashbrown::HashMap::from([(9u128, 0u32)]);
     let players = crate::players::PlayerList::default();
     crate::app_entity_sets::fill_team_colors(&mut colours, &ents, &players, &scores);
@@ -215,9 +215,9 @@ fn team_colours_of_the_holders() {
 /// of the world eases it), and a half of a double chest has its own shape.
 #[test]
 fn chest_model_of_a_pack_opens() {
-    let installed = rc_data::locate("26.3").ok();
+    let installed = rc_data::locate(rc_data::game::VERSION).ok();
     let installed = installed.and_then(|i| rc_assets::Assets::for_install(&i.client_jar, &[], None).ok());
-    let (assets, data) = (rc_testdata::need(installed, "installed game 26.3"), rc_testdata::version_data());
+    let (assets, data) = (rc_testdata::need(installed, "installed game"), rc_testdata::version_data());
     let (Some(assets), Some(data)) = (assets, data) else { return };
     let special = crate::item_special::SpecialAssets::load(&assets, &data);
     let chest = |data: &[u32]| {

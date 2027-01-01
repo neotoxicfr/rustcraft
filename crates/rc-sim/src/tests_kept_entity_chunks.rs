@@ -155,7 +155,7 @@ fn sent_text(ev: &[Event], id: i32) -> Option<Nbt> {
         })
         .flatten()
         .filter_map(|(k, v)| match v {
-            rc_proto_v777::entity::Meta::Component(t) if *k == 23 => Some(t.clone()),
+            rc_packets::entity::Meta::Component(t) if *k == 23 => Some(t.clone()),
             _ => None,
         })
         .next_back()

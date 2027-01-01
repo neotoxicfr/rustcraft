@@ -4,7 +4,7 @@
 
 use rc_client::Event;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::play::SoundRef;
 
 use crate::blocks::probe::Probe;
 use crate::compare_probe::level_from;
@@ -185,7 +185,7 @@ fn a_map_which_leads_nowhere_takes_no_slot() {
 }
 
 /// What a barrel and a chest on rails hold is cut as in the game, which draws a spot for each empty slot
-/// too, and goes through the slots of a cart twice. Before: other piles.
+/// too, and goes through the slots of a cart once (twice up to 26.3). Before: other piles.
 #[test]
 fn scattered_contents_are_cut_like_the_game() {
     let (mut p, _dir) = new_world("cp11-scattered");
@@ -202,7 +202,7 @@ fn scattered_contents_are_cut_like_the_game() {
         assert_eq!(fallen(&mut p), expected, "seed {n}");
         assert_eq!(p.s.life.rng.next_int(), next, "seed {n}: draws");
     }
-    for (n, piles, next) in [(1, vec![10, 23, 28, 3], -342_389_666), (2, vec![27, 13, 24], -1_821_442_087)] {
+    for (n, piles, next) in [(1, vec![10, 23, 28, 3], -530_674_760), (2, vec![27, 13, 24], -640_719_738)] {
         run(&mut p, "summon chest_minecart 2.5 -60 2.5 {Tags:[t],Items:[{Slot:2b,id:\"minecraft:dirt\",count:64}]}");
         seeded(&mut p, n);
         run(&mut p, "damage @e[tag=t,limit=1] 1000");
@@ -415,18 +415,13 @@ fn a_new_brewing_stand_has_no_total() {
     }
 }
 
-/// In the world of every state nothing can be broken: a hive stays and gives nothing, like any other
-/// block. Before: it gave its loot and stayed.
+/// A hive lets its bees out of where it still stands, then goes and gives itself, once.
 #[test]
-fn a_hive_which_cannot_go_gives_nothing() {
+fn a_hive_gives_itself_once() {
     let (mut p, _dir) = new_world("cp11-hive");
     run(&mut p, "setblock 0 -60 2 beehive");
-    for (fixed, given) in [(true, vec![]), (false, vec!["beehive*1"])] {
-        p.s.debug_world = fixed;
-        p.s.player_destroy_block(AT);
-        assert_eq!(fallen(&mut p), given, "fixed {fixed}");
-        p.s.debug_world = false;
-    }
+    p.s.player_destroy_block(AT);
+    assert_eq!(fallen(&mut p), ["beehive*1"]);
 }
 
 /// The experience of a creaking heart is drawn before its resin. Before: after it, another amount.

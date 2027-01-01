@@ -24,6 +24,29 @@ pub fn sound_type(data: &VersionData, state: u32) -> Option<&SoundType> {
     data.states.get(state as usize).and_then(|s| data.sound_types.get(usize::from(s.sound)))
 }
 
+/// `data` with the block sound sets a server sent; `None` when they are the game's.
+fn with_block_sounds(data: &VersionData, entries: &rc_client::RegistryEntries) -> Option<VersionData> {
+    let sound_types = rc_data::replaced_block_sounds(data, &rc_client::world_types::block_sounds(entries))?;
+    Some(VersionData { sound_types, ..data.clone() })
+}
+
+impl crate::App {
+    /// Block sound sets of the server joined: the game's, or what its data packs put in their place.
+    pub(crate) fn set_block_sounds(&mut self, entries: &rc_client::RegistryEntries) {
+        self.restore_block_sounds();
+        if let Some(data) = with_block_sounds(&self.data, entries) {
+            self.own_data = Some(std::mem::replace(&mut self.data, data.into()));
+        }
+    }
+
+    /// The game's own block sound sets again: they do not follow the player to the next world.
+    pub(crate) fn restore_block_sounds(&mut self) {
+        if let Some(own) = self.own_data.take() {
+            self.data = own;
+        }
+    }
+}
+
 fn is_air(data: &VersionData, state: u32) -> bool {
     data.states.get(state as usize).is_none_or(|s| s.flags & flags::AIR != 0)
 }

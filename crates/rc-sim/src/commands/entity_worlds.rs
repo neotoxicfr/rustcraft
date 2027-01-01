@@ -532,7 +532,7 @@ mod tests {
         let pack = dir.join("datapacks").join("t");
         let functions = pack.join("data").join("t").join("function");
         std::fs::create_dir_all(&functions).expect("pack folder");
-        std::fs::write(pack.join("pack.mcmeta"), r#"{"pack":{"min_format":121,"max_format":121,"description":"t"}}"#)
+        std::fs::write(pack.join("pack.mcmeta"), r#"{"pack":{"min_format":129,"max_format":129,"description":"t"}}"#)
             .expect("pack");
         let within = |p: &mut Probe, text: &str| {
             let mut src = p.s.server_source();

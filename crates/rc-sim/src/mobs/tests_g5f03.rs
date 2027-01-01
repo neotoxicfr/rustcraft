@@ -4,7 +4,7 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::jrand::JRand;
 use super::mob::Mob;
@@ -204,7 +204,11 @@ fn sheep_dye_in_off_hand() {
     assert!(p.s.player_interact(sheep, 1), "dyeing in the off hand refused");
     assert_eq!(with(&mut p, sheep, |m| m.wool), 11);
     assert_eq!(count_of(&p, 45), 2);
-    assert!(!p.s.player_interact(sheep, 1), "same colour accepted");
+    let _ = p.take_events();
+    assert!(p.s.player_interact(sheep, 1), "same colour: the click is spent");
+    assert_eq!(count_of(&p, 45), 2, "for nothing");
+    let swings = |e: &rc_client::Event| matches!(e, rc_client::Event::Entity(rc_client::EntityEvent::Animate { .. }));
+    assert!(!p.take_events().iter().any(swings), "without a swing");
     with(&mut p, sheep, |m| m.sheared = true);
     p.s.slots[45] = Some(Stack { id: "minecraft:red_dye".into(), count: 1, components: None });
     assert!(!p.s.player_interact(sheep, 1), "sheared sheep dyed");
@@ -233,9 +237,12 @@ fn wolf_collar_and_armor() {
         m.attrs.max_health.base = 40.0;
         m.health = 40.0;
     });
-    hold(&mut p, "minecraft:blue_dye", 1);
+    let slot = hold(&mut p, "minecraft:blue_dye", 2);
     assert!(p.s.player_interact(wolf, 0));
-    assert_eq!(with(&mut p, wolf, |m| m.collar), 11);
+    assert_eq!(with(&mut p, wolf, |m| (m.collar, m.ordered_to_sit)), (11, false));
+    assert!(p.s.player_interact(wolf, 0));
+    assert!(with(&mut p, wolf, |m| m.ordered_to_sit), "same colour: sits");
+    assert_eq!(count_of(&p, slot), 1);
     // Armour.
     let slot = hold(&mut p, "minecraft:wolf_armor", 1);
     assert!(p.s.player_interact(wolf, 0), "armour refused");

@@ -28,7 +28,7 @@ crossbeam-channel.workspace = true
 # Contacts of a mob push stored in place (`RUSTCRAFT_OPT_PUSH_CONTACTS_INLINE`).
 smallvec.workspace = true
 rc-client.workspace = true
-rc-proto-v777.workspace = true
+rc-packets.workspace = true
 rc-text.workspace = true
 ring.workspace = true
 rc-physics.workspace = true
@@ -39,9 +39,7 @@ rc-worldgen = { path = "../rc-worldgen" }
 rc-commands.workspace = true
 rc-net.workspace = true
 # Authenticated, encrypted LAN (lan/auth.rs); world icon in the status.
-rsa.workspace = true
 getrandom.workspace = true
-rand_core.workspace = true
 base64.workspace = true
 
 [dev-dependencies]

@@ -24,7 +24,7 @@ mod tests;
 mod world_tests;
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::goals::{Goal, TBase, Who};
 use super::mob::{Ent, Mob};
@@ -702,7 +702,7 @@ impl Server {
         if !m.track.paired() {
             return;
         }
-        let list: rc_proto_v777::entity::Equipment =
+        let list: rc_packets::entity::Equipment =
             slots.iter().map(|&i| (i as u8, m.equipment[i].as_ref().and_then(|s| self.net(Some(s))))).collect();
         let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Equipment { id: m.id, slots: list }));
     }

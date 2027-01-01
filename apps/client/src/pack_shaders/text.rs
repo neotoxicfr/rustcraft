@@ -46,12 +46,12 @@ pub(crate) enum Mode {
 impl Mode {
     fn pipeline(self, grey: bool) -> &'static str {
         match (self, grey) {
-            (Mode::Normal, false) => "text",
-            (Mode::Normal, true) => "text_grayscale",
-            (Mode::SeeThrough, false) => "text_see_through",
-            (Mode::SeeThrough, true) => "text_grayscale_see_through",
-            (Mode::Nearer, false) => "text_polygon_offset",
-            (Mode::Nearer, true) => "text_grayscale_polygon_offset",
+            (Mode::Normal, false) => "text_world",
+            (Mode::Normal, true) => "text_world_grayscale",
+            (Mode::SeeThrough, false) => "text_world_see_through",
+            (Mode::SeeThrough, true) => "text_world_grayscale_see_through",
+            (Mode::Nearer, false) => "text_world_polygon_offset",
+            (Mode::Nearer, true) => "text_world_grayscale_polygon_offset",
         }
     }
 

@@ -843,7 +843,7 @@ mod tests {
         players.map.insert(5, member);
         let bar = |color: Option<i32>, alpha: f32| {
             let mut scores = Scoreboard::default();
-            let params = rc_proto_v777::scores::TeamParams {
+            let params = rc_packets::scores::TeamParams {
                 display: None,
                 prefix: None,
                 suffix: None,

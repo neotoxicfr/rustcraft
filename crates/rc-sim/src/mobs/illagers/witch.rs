@@ -3,7 +3,7 @@
 //! thrown potions (common projectile engine).
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::super::mob::{Ent, Mob};
 use super::super::mth::dist2;

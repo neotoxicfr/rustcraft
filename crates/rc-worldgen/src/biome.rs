@@ -33,11 +33,11 @@ pub fn quantize(v: f32) -> i64 {
     (v * 10_000.0) as i64
 }
 
-/// F3 "Biome builder" line (singleplayer, multi-noise source, also in the Nether): categories of
-/// the surface biome builder for a quantised climate in the order of
+/// F3 "(BB)" facts, name and value (singleplayer, multi-noise source, also in the Nether):
+/// categories of the surface biome builder for a quantised climate in the order of
 /// [`BiomeSource::climate_at`]. Each value is dequantised (f32 / 10000) then requantised before
 /// being compared with the slices' upper bounds, like the game.
-pub fn builder_line(c: [i64; 6]) -> String {
+pub fn builder_facts(c: [i64; 6]) -> [(&'static str, String); 5] {
     let unq = |v: i64| v as f32 / 10_000.0;
     // Peaks and valleys of a weirdness.
     let pv = |w: f32| -((w.abs() - 0.666_666_7).abs() - 0.333_333_34) * 3.0;
@@ -62,13 +62,13 @@ pub fn builder_line(c: [i64; 6]) -> String {
         }
     };
     const LAND: [&str; 7] = ["Mushroom fields", "Deep ocean", "Ocean", "Coast", "Near inland", "Mid inland", "Far inland"];
-    format!(
-        "Biome builder PV: {peaks} C: {} E: {} T: {} H: {}",
-        rank(c[2], &[-1.05, -0.455, -0.19, -0.11, 0.03, 0.3], Some(&LAND)),
-        rank(c[3], &[-0.78, -0.375, -0.2225, 0.05, 0.45, 0.55, 1.0], None),
-        rank(c[0], &[-0.45, -0.15, 0.2, 0.55, 1.0], None),
-        rank(c[1], &[-0.35, -0.1, 0.1, 0.3, 1.0], None),
-    )
+    [
+        ("(BB) Peaks/Valleys", peaks.to_owned()),
+        ("(BB) Continents", rank(c[2], &[-1.05, -0.455, -0.19, -0.11, 0.03, 0.3], Some(&LAND))),
+        ("(BB) Erosion", rank(c[3], &[-0.78, -0.375, -0.2225, 0.05, 0.45, 0.55, 1.0], None)),
+        ("(BB) Temperature", rank(c[0], &[-0.45, -0.15, 0.2, 0.55, 1.0], None)),
+        ("(BB) Humidity", rank(c[1], &[-0.35, -0.1, 0.1, 0.3, 1.0], None)),
+    ]
 }
 
 /// Exact inverse of `l → (f32)l / 10000` (values written by the official report).
@@ -77,13 +77,13 @@ fn unquantize_inverse(f: f32) -> Option<i64> {
     (guess - 2..=guess + 2).find(|l| (*l as f32) / 10_000.0 == f)
 }
 
-/// Distance of a target to one parameter's bounds. Differences, squares and sums of the distance
+/// Distance of a target to one parameter's bounds, the upper one excluded: 1 on it. Differences, squares and sums of the distance
 /// functions wrap modulo 2⁶⁴ explicitly, like the game's `long`: a build that checks overflow
 /// (debug, tests) gives the same result as the release build, and nothing changes while the
 /// operations do not overflow (see [`SMALL`]).
 #[inline]
 fn param_distance(p: Param, t: i64) -> i64 {
-    let above = t.wrapping_sub(p.1);
+    let above = t.wrapping_sub(p.1).wrapping_add(1);
     let below = p.0.wrapping_sub(t);
     if above > 0 { above } else { below.max(0) }
 }
@@ -118,6 +118,8 @@ pub struct Tree {
     root: u32,
     /// All bounds within `±SMALL` (see [`SMALL`]).
     small: bool,
+    /// No leaf is ever nearer than this: the distance the offsets alone leave (1 for an offset of 0).
+    floor: i64,
 }
 
 /// No-overflow regime: bounds and target within `±2²⁹`, hence differences `≤ 2³⁰`, squares `≤ 2⁶⁰` and
@@ -132,7 +134,8 @@ fn small_space(s: &Space) -> bool {
 /// Search paths (switches `RUSTCRAFT_OPT_BTREE_*`), all with the same result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TreePaths {
-    /// Distance of the candidate carried with it; stop at a zero distance (no-overflow regime).
+    /// Distance of the candidate carried with it; stop at the smallest distance a leaf can have
+    /// (no-overflow regime).
     pub early: bool,
     /// Flattened tree: contiguous children, i32 bounds as a structure of arrays.
     pub soa: bool,
@@ -174,8 +177,10 @@ struct Flat {
     orig: Vec<u32>,
     of_old: Vec<u32>,
     /// AVX2 batches allowed: bounds within `±SMALL` and `lo ≤ hi` everywhere (then
-    /// `max(t − hi, lo − t, 0)` is exactly the distance of a parameter).
+    /// `max(t + 1 − hi, lo − t, 0)` is exactly the distance of a parameter).
     simd: bool,
+    /// [`Tree::floor`].
+    floor: i64,
 }
 
 impl Flat {
@@ -220,7 +225,7 @@ impl Flat {
             lo[d].extend([0; 8]);
             hi[d].extend([0; 8]);
         }
-        Some(Flat { lo, hi, first, count, orig: order, of_old, simd })
+        Some(Flat { lo, hi, first, count, orig: order, of_old, simd, floor: tree.floor })
     }
 
     /// Same computation as [`space_distance`] (differences and squares in i64).
@@ -236,7 +241,7 @@ impl Flat {
 
     /// Search of the original tree on the internal node `node`, same tests in the same order.
     /// `EARLY`: `cand_d` is the distance of `cand` (otherwise recomputed like the old code) and, in
-    /// no-overflow regime (`small`), a zero distance ends the search. `batch`: distances of the
+    /// no-overflow regime (`small`), the smallest possible distance ends the search. `batch`: distances of the
     /// children in AVX2 (target `t32`). `SAB`: sabotage for the tests (`≥` instead of `>` at the
     /// two comparisons: a tie changes the winner).
     #[allow(clippy::too_many_arguments)]
@@ -259,7 +264,7 @@ impl Flat {
         let mut min = if EARLY { cand_d } else { cand.map_or(i64::MAX, |c| self.dist(c as usize, t)) };
         let mut closest = cand;
         for (j, &dj) in dists.iter().enumerate().take(k) {
-            if EARLY && small && min == 0 {
+            if EARLY && small && min <= self.floor {
                 break;
             }
             let c = a + j;
@@ -299,11 +304,11 @@ fn simd_dists<const SKIP_DEPTH: bool>(f: &Flat, a: usize, k: usize, t: &[i32; 7]
                 if SKIP_DEPTH && d == column_search::DEPTH {
                     continue;
                 }
-                let tv = _mm256_set1_epi32(td);
+                let (tv, past) = (_mm256_set1_epi32(td), _mm256_set1_epi32(td + 1));
                 let (lo, hi) = (&f.lo[d][a + j..a + j + 8], &f.hi[d][a + j..a + j + 8]);
                 // SAFETY: slices of 8 i32 (32 bytes) checked above, unaligned read.
                 let (lo, hi) = unsafe { (_mm256_loadu_si256(lo.as_ptr().cast()), _mm256_loadu_si256(hi.as_ptr().cast())) };
-                let x = _mm256_max_epi32(_mm256_max_epi32(_mm256_sub_epi32(tv, hi), _mm256_sub_epi32(lo, tv)), zero);
+                let x = _mm256_max_epi32(_mm256_max_epi32(_mm256_sub_epi32(past, hi), _mm256_sub_epi32(lo, tv)), zero);
                 even = _mm256_add_epi64(even, _mm256_mul_epi32(x, x));
                 let xo = _mm256_srli_epi64(x, 32);
                 odd = _mm256_add_epi64(odd, _mm256_mul_epi32(xo, xo));
@@ -372,7 +377,9 @@ impl Tree {
         let mut ids: Vec<u32> = (0..nodes.len() as u32).collect();
         let root = Self::build(&mut nodes, &mut ids);
         let small = nodes.iter().all(|n| small_space(n.space()));
-        Tree { nodes, root, small }
+        let offset = |n: &Node| param_distance(n.space()[6], 0);
+        let least = nodes.iter().filter(|n| matches!(n, Node::Leaf { .. })).map(offset).min().unwrap_or(0);
+        Tree { nodes, root, small, floor: least.wrapping_mul(least) }
     }
 
     fn push_sub(nodes: &mut Vec<Node>, children: Vec<u32>) -> u32 {
@@ -436,12 +443,12 @@ impl Tree {
 
     /// [`Self::search`] on an internal node, candidate distance carried (`cand_d` = distance of
     /// `cand`, `i64::MAX` without candidate: invariant held by the old code, which recomputes it);
-    /// in no-overflow regime (`small`), a zero distance is unbeatable and ends the search.
+    /// in no-overflow regime (`small`), the smallest possible distance ends the search.
     fn search_carry(&self, node: u32, t: &[i64; 7], cand: Option<u32>, cand_d: i64, small: bool) -> (Option<u32>, i64) {
         let Node::Sub { children, .. } = &self.nodes[node as usize] else { unreachable!("leaf") };
         let (mut min, mut closest) = (cand_d, cand);
         for &c in children {
-            if small && min == 0 {
+            if small && min <= self.floor {
                 break;
             }
             let cn = &self.nodes[c as usize];
@@ -1347,6 +1354,105 @@ pub fn zoom(zoom_seed: i64, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
     (if i & 4 == 0 { px } else { px + 1 }, if i & 2 == 0 { py } else { py + 1 }, if i & 1 == 0 { pz } else { pz + 1 })
 }
 
+/// Biomes of the 16×16×16 blocks of a section, one per block (index `(y · 16 + z) · 16 + x`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SectionBiomes {
+    /// The same everywhere.
+    One(u16),
+    Each(Box<[u16]>),
+}
+
+impl SectionBiomes {
+    #[inline]
+    pub fn get(&self, i: usize) -> u16 {
+        match self {
+            SectionBiomes::One(b) => *b,
+            SectionBiomes::Each(all) => all[i],
+        }
+    }
+}
+
+/// Biome of every block of the chunk `(cx, cz)`, section by section, from the quarts of the chunk
+/// and of its eight neighbours (`around`, [`ChunkBiomes`] order, neighbour `(dx, dz)` at
+/// `(dz + 1) · 3 + dx + 1`): the choice of [`zoom`], written once when the chunk gets its biomes
+/// and read back from then on. Only the outermost quart of a neighbour counts, and nothing changes
+/// below the lowest quart nor above the highest.
+///
+/// Where the eight quarts around a block agree there is nothing to choose. The three squares are
+/// added x, then y, then z, the other way round from [`zoom`]: the last bit of the sum decides
+/// between two quarts just as far.
+pub fn block_biomes(
+    zoom_seed: i64,
+    (cx, cz): (i32, i32),
+    min_qy: i32,
+    height_q: i32,
+    around: [&[u16]; 9],
+) -> Vec<SectionBiomes> {
+    const SIDE: i32 = 6;
+    // One quart of margin on each side, heights included.
+    let tall = height_q + 2;
+    let at = |x: i32, y: i32, z: i32| ((x * SIDE + z) * tall + y) as usize;
+    let mut quarts = vec![0u16; at(SIDE, 0, 0)];
+    for x in 0..SIDE {
+        for z in 0..SIDE {
+            let (qx, qz) = (x - 1, z - 1);
+            let from = around[(((qz >> 2) + 1) * 3 + (qx >> 2) + 1) as usize];
+            for y in 0..tall {
+                let qy = (y - 1).clamp(0, height_q - 1);
+                quarts[at(x, y, z)] = from[((qy * 4 + (qz & 3)) * 4 + (qx & 3)) as usize];
+            }
+        }
+    }
+    let mut offsets: Vec<[f64; 3]> = Vec::new();
+    (0..height_q / 4)
+        .map(|section| {
+            let base = section * 4;
+            let first = quarts[at(1, base + 1, 1)];
+            let mixed = (0..SIDE).any(|x| {
+                (0..SIDE).any(|z| quarts[at(x, base, z)..=at(x, base + SIDE - 1, z)].iter().any(|&b| b != first))
+            });
+            if !mixed {
+                return SectionBiomes::One(first);
+            }
+            if offsets.is_empty() {
+                let (qx, qy, qz) = (cx * 4 - 1, min_qy - 1, cz * 4 - 1);
+                offsets = (0..SIDE * SIDE * tall)
+                    .map(|i| corner_offsets(zoom_seed, qx + i / tall / SIDE, qy + i % tall, qz + i / tall % SIDE))
+                    .collect();
+            }
+            let mut blocks = vec![first; 4096].into_boxed_slice();
+            for (i, block) in blocks.iter_mut().enumerate() {
+                let i = i as i32;
+                // Two blocks further than the corner before: the position in the grid with its margin.
+                let (ax, az, ay) = ((i & 15) + 2, ((i >> 4) & 15) + 2, (i >> 8) + 2);
+                let corner = at(ax >> 2, base + (ay >> 2), az >> 2);
+                let step = [(SIDE * tall) as usize, 1, tall as usize];
+                let q = |n: usize| {
+                    corner + (n >> 2) * step[0] + ((n >> 1) & 1) * step[1] + (n & 1) * step[2]
+                };
+                let biome = quarts[corner];
+                if (1..8).all(|n| quarts[q(n)] == biome) {
+                    *block = biome;
+                    continue;
+                }
+                let inside = [ax, ay, az].map(|a| f64::from(a & 3) / 4.0);
+                let mut best = (corner, f64::INFINITY);
+                for n in 0..8 {
+                    let [ox, oy, oz] = offsets[q(n)];
+                    let side = |axis: usize, bit: usize| if n & bit == 0 { inside[axis] } else { inside[axis] - 1.0 };
+                    let (a, b, c) = (side(0, 4) + ox, side(1, 2) + oy, side(2, 1) + oz);
+                    let d = a * a + b * b + c * c;
+                    if best.1 > d {
+                        best = (q(n), d);
+                    }
+                }
+                *block = quarts[best.0];
+            }
+            SectionBiomes::Each(blocks)
+        })
+        .collect()
+}
+
 /// Shortcut: zoom with the world seed.
 pub fn zoom_world(seed: i64, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
     zoom(biome_zoom_seed(seed), x, y, z)
@@ -1383,120 +1489,70 @@ fn fiddled_distance(seed: i64, x: i32, y: i32, z: i32, dx: f64, dy: f64, dz: f64
     a * a + b * b + c * c
 }
 
-const MEMO_SLOTS: usize = 256;
-
-/// Zoom with memoised corner offsets (`RUSTCRAFT_OPT_ZOOM_MEMO`): direct cache of 256 corners,
-/// slot chosen by `(x & 3, z & 3, y & 15)` (a column walked in y reuses its 4
-/// columns of corners; scattered neighbouring positions share their corners). Same computations
-/// and same comparison order as [`zoom`], hence the same result bit for bit.
-#[derive(Debug, Clone)]
-pub struct ZoomMemo {
-    seed: i64,
-    keys: [[i32; 3]; MEMO_SLOTS],
-    vals: [[f64; 3]; MEMO_SLOTS],
-}
-
-impl ZoomMemo {
-    pub fn new(zoom_seed: i64) -> Box<Self> {
-        // All the slots hold the corner (0, 0, 0): correct content, no validity flag.
-        let v = corner_offsets(zoom_seed, 0, 0, 0);
-        Box::new(ZoomMemo { seed: zoom_seed, keys: [[0; 3]; MEMO_SLOTS], vals: [v; MEMO_SLOTS] })
-    }
-
-    pub fn seed(&self) -> i64 {
-        self.seed
-    }
-
-    /// Same result as `zoom(self.seed(), x, y, z)`.
-    pub fn zoom(&mut self, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
-        self.zoom_impl::<false>(x, y, z)
-    }
-
-    /// Sabotaged memo (key without z): the equivalence tests must reject it.
-    #[doc(hidden)]
-    pub fn zoom_sabotaged(&mut self, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
-        self.zoom_impl::<true>(x, y, z)
-    }
-
-    #[inline]
-    fn offsets<const SAB: bool>(&mut self, x: i32, y: i32, z: i32) -> [f64; 3] {
-        let i = (((x & 3) << 6) | ((z & 3) << 4) | (y & 15)) as usize;
-        let k = self.keys[i];
-        if k == [x, y, z] || (SAB && k[0] == x && k[1] == y) {
-            return self.vals[i];
-        }
-        let v = corner_offsets(self.seed, x, y, z);
-        self.keys[i] = [x, y, z];
-        self.vals[i] = v;
-        v
-    }
-
-    #[inline]
-    fn zoom_impl<const SAB: bool>(&mut self, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
-        let (ax, ay, az) = (x.wrapping_sub(2), y.wrapping_sub(2), z.wrapping_sub(2));
-        let (px, py, pz) = (ax >> 2, ay >> 2, az >> 2);
-        let fx = f64::from(ax & 3) / 4.0;
-        let fy = f64::from(ay & 3) / 4.0;
-        let fz = f64::from(az & 3) / 4.0;
-        let mut best = (0usize, f64::INFINITY);
-        for i in 0..8 {
-            let (xe, ye, ze) = (i & 4 == 0, i & 2 == 0, i & 1 == 0);
-            let cx = if xe { px } else { px + 1 };
-            let cy = if ye { py } else { py + 1 };
-            let cz = if ze { pz } else { pz + 1 };
-            let dx = if xe { fx } else { fx - 1.0 };
-            let dy = if ye { fy } else { fy - 1.0 };
-            let dz = if ze { fz } else { fz - 1.0 };
-            let [ox, oy, oz] = self.offsets::<SAB>(cx, cy, cz);
-            let (a, b, c) = (dz + oz, dy + oy, dx + ox);
-            let d = a * a + b * b + c * c;
-            if best.1 > d {
-                best = (i, d);
-            }
-        }
-        let i = best.0;
-        (if i & 4 == 0 { px } else { px + 1 }, if i & 2 == 0 { py } else { py + 1 }, if i & 1 == 0 { pz } else { pz + 1 })
-    }
-}
-
-/// [`zoom`] through the chosen path: with `RUSTCRAFT_OPT_ZOOM_MEMO` (default), memo of the current thread
-/// (recreated when the seed changes). For column walks (materials): on scattered
-/// positions (decoration) the memo loses on the micro-bench, they keep [`zoom`].
-pub fn zoom_cached(zoom_seed: i64, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
-    use std::cell::RefCell;
-    thread_local! {
-        static MEMO: RefCell<Option<Box<ZoomMemo>>> = const { RefCell::new(None) };
-    }
-    if !crate::opt::zoom_memo() {
-        return zoom(zoom_seed, x, y, z);
-    }
-    MEMO.with_borrow_mut(|m| match m {
-        Some(m) if m.seed == zoom_seed => m.zoom(x, y, z),
-        _ => m.insert(ZoomMemo::new(zoom_seed)).zoom(x, y, z),
-    })
-}
-
 #[cfg(test)]
 mod tests {
+    /// Quarts the 26.4.1 game chooses for these blocks, in the world of seed 12345: hard-coded, so
+    /// that the zoom stays compared with the game without the folder of the references.
+    #[test]
+    fn the_zoom_chooses_the_quarts_of_the_game() {
+        let seed = super::biome_zoom_seed(12345);
+        assert_eq!(seed, 293_737_985_876_514_017);
+        for ((x, y, z), quart) in [
+            ((0, 64, 0), (-1, 16, -1)),
+            ((13, 70, -7), (2, 17, -3)),
+            ((-101, -60, 255), (-26, -15, 63)),
+            ((1000, 5, -2000), (250, 1, -500)),
+            ((7, -64, 9), (1, -17, 2)),
+            ((-3, 319, 2), (-2, 79, 0)),
+        ] {
+            assert_eq!(super::zoom(seed, x, y, z), quart, "block {x} {y} {z}");
+        }
+    }
+
+    /// The biomes written once for a chunk are the ones [`super::zoom`] chooses block by block, the
+    /// quarts of the neighbours included, the lowest and highest quarts holding beyond the world.
+    #[test]
+    fn the_biome_of_each_block_is_the_one_the_zoom_chooses() {
+        use super::{SectionBiomes, block_biomes, zoom};
+        let (seed, cx, cz, min_qy, height_q) = (0x1234_5678_9abc_def0_i64, -3, 7, -16, 12);
+        // The second section and its surroundings hold one biome, the rest a mix of four.
+        let quart = |qx: i32, qy: i32, qz: i32| {
+            let y = qy.clamp(min_qy, min_qy + height_q - 1) - min_qy;
+            if (3..9).contains(&y) { 9 } else { (qx * 31 + y * 17 + qz * 7 + ((qx * qz) >> 1)).rem_euclid(4) as u16 }
+        };
+        let chunk = |dx: i32, dz: i32| -> Vec<u16> {
+            let at = |i: i32| quart((cx + dx) * 4 + (i & 3), min_qy + (i >> 4), (cz + dz) * 4 + ((i >> 2) & 3));
+            (0..height_q * 16).map(at).collect()
+        };
+        let all: [Vec<u16>; 9] = std::array::from_fn(|i| chunk(i as i32 % 3 - 1, i as i32 / 3 - 1));
+        let made = block_biomes(seed, (cx, cz), min_qy, height_q, std::array::from_fn(|i| &all[i][..]));
+        assert_eq!(made.len(), 3);
+        assert_eq!(made[1], SectionBiomes::One(9));
+        for (s, section) in made.iter().enumerate() {
+            for i in 0..4096 {
+                let (x, z, y) = (cx * 16 + (i & 15), cz * 16 + ((i >> 4) & 15), min_qy * 4 + s as i32 * 16 + (i >> 8));
+                let (qx, qy, qz) = zoom(seed, x, y, z);
+                assert_eq!(section.get(i as usize), quart(qx, qy, qz), "{x} {y} {z}");
+            }
+        }
+    }
+
     use super::*;
 
-    /// "Biome builder" line: builder slices, upper bound excluded, "?" beyond the last numbered
-    /// slice.
+    /// "(BB)" facts: builder slices, upper bound excluded, "?" beyond the last numbered slice.
     #[test]
-    fn biome_builder_line() {
-        assert_eq!(builder_line([0; 6]), "Biome builder PV: Valley C: Near inland E: 3 T: 2 H: 2");
+    fn biome_builder_facts() {
+        let values = |c| builder_facts(c).map(|(_, v)| v);
         assert_eq!(
-            builder_line([10_000, -5_000, -11_000, 9_000, 0, 6_667]),
-            "Biome builder PV: Peak C: Mushroom fields E: 6 T: ? H: 0"
+            builder_facts([0; 6]).map(|(name, _)| name),
+            ["(BB) Peaks/Valleys", "(BB) Continents", "(BB) Erosion", "(BB) Temperature", "(BB) Humidity"]
         );
+        assert_eq!(values([0; 6]), ["Valley", "Near inland", "3", "2", "2"]);
+        assert_eq!(values([10_000, -5_000, -11_000, 9_000, 0, 6_667]), ["Peak", "Mushroom fields", "6", "?", "0"]);
         // Bounds: -0.11 is already "Near inland", 0.3 "Far inland", -0.78 erosion 1.
-        assert_eq!(
-            builder_line([5_500, 3_000, -1_100, -7_800, 0, 3_000]),
-            "Biome builder PV: Mid C: Near inland E: 1 T: 4 H: 4"
-        );
-        assert_eq!(builder_line([0, 0, 3_000, 0, 0, 1_500]).split(" C: ").nth(1).unwrap(), "Far inland E: 3 T: 2 H: 2");
-        assert!(builder_line([0, 0, 0, 0, 0, 1_500]).contains("PV: Low "));
-        assert!(builder_line([0, 0, 0, 0, 0, 4_500]).contains("PV: High "));
+        assert_eq!(values([5_500, 3_000, -1_100, -7_800, 0, 3_000]), ["Mid", "Near inland", "1", "4", "4"]);
+        assert_eq!(values([0, 0, 3_000, 0, 0, 1_500]), ["Low", "Far inland", "3", "2", "2"]);
+        assert_eq!(values([0, 0, 0, 0, 0, 4_500])[0], "High");
     }
 
     /// A list of one point per temperature step of 1000 (the other parameters at 0).
@@ -1549,7 +1605,7 @@ mod tests {
             space[1] = (humidity, humidity);
             space
         };
-        let list = ClimateList::new(vec![(at(0), "a".into()), (at(1000), "b".into()), (at(9000), "c".into())]);
+        let list = ClimateList::new(vec![(at(0), "a".into()), (at(1001), "b".into()), (at(9000), "c".into())]);
         for p in path_sets() {
             let (mut s, tie) = (Searcher::default(), [0, 500, 0, 0, 0, 0]);
             let fresh = list.find_entry_with(tie, &mut Searcher::default(), p);
@@ -1563,17 +1619,47 @@ mod tests {
     /// far beyond the no-overflow regime must not panic where overflow is checked.
     #[test]
     fn distances_wrap_like_a_long() {
-        // `t - hi` wraps to -6 (not above), `lo - t` wraps to 1: the game computes the same.
+        // `t - hi + 1` wraps to -5 (not above), `lo - t` wraps to 1: the game computes the same.
         assert_eq!(param_distance((i64::MIN, i64::MIN + 5), i64::MAX), 1);
-        let mut space = [(0, 0); 7];
+        let mut space = [(0, 1); 7];
         space[0] = (i64::MIN, i64::MIN + 5);
         assert_eq!(space_distance(&space, &[i64::MAX, 0, 0, 0, 0, 0, 0]), 1);
-        // (2^40)² = 2^80 wraps to 0; a distance of 1 on the third parameter then gives 1.
-        space[0] = (0, 0);
-        space[1] = (0, 0);
+        // (2^40)² = 2^80 wraps to 0; a distance of 2 on the third parameter then gives 4.
+        space[0] = (0, 1);
+        space[1] = (0, 1);
         space[2] = (-3, 3);
         assert_eq!(space_distance(&space, &[1 << 40, 1 << 40, 0, 0, 0, 0, 0]), 0);
-        assert_eq!(space_distance(&space, &[1 << 40, 1 << 40, 4, 0, 0, 0, 0]), 1);
+        assert_eq!(space_distance(&space, &[1 << 40, 1 << 40, 4, 0, 0, 0, 0]), 4);
+    }
+
+    /// The upper bound of an interval is outside it: a target on the bound two biomes share is in the
+    /// second one only, whichever comes first in the list, and through every path.
+    #[test]
+    fn the_bound_two_biomes_share_belongs_to_the_upper_one() {
+        assert_eq!([-1, 0, 999, 1000, 1001].map(|t| param_distance((0, 1000), t)), [1, 0, 0, 1, 2]);
+        assert_eq!([-1, 0, 1].map(|t| param_distance((0, 0), t)), [1, 1, 2]);
+        let range = |lo: i64, hi: i64, name: &str| {
+            let mut space = [(-10_000, 10_000); 7];
+            space[2] = (lo, hi);
+            space[6] = (0, 0);
+            (space, name.to_owned())
+        };
+        for flip in [false, true] {
+            let mut entries = vec![range(-10_000, -1900, "lower"), range(-1900, 10_000, "upper")];
+            if flip {
+                entries.reverse();
+            }
+            let list = ClimateList::new(entries);
+            let upper = usize::from(!flip);
+            for p in path_sets() {
+                let at = |c: i64, s: &mut Searcher| list.find_entry_with([0, 0, c, 0, 0, 0], s, p);
+                assert_eq!(at(-1900, &mut Searcher::default()), upper, "{p:?} {flip}");
+                // Even when the last leaf is the lower one: this is no tie.
+                let mut s = Searcher::default();
+                assert_eq!(at(-1901, &mut s), 1 - upper, "{p:?} {flip}");
+                assert_eq!(at(-1900, &mut s), upper, "{p:?} {flip}");
+            }
+        }
     }
 
     /// Checkerboard: cells of 2^(scale + 2) quarts, Euclidean remainder, duplicates kept in the list,

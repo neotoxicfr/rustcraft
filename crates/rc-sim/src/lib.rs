@@ -11,6 +11,7 @@ mod fluid_use;
 mod player_footsteps; // footsteps of a player as the others hear them
 mod arm_swing; // the arm swing of a player: when one may start, who sees it
 pub mod chunk;
+mod biome_rerun; // the step the chunks of worlds older than 26.4 go through again as they are read
 mod chunk_disk;
 mod stored_light; // the game's reading of a chunk's light sheets, shared by every server reader
 mod relight_on_load; // light of the chunks saved without it
@@ -83,7 +84,7 @@ pub mod datapack;
 pub mod packs;
 mod world_presets; // world types, flat presets and biomes offered by the creation screen, data packs included
 mod pack_types; // dimension types, biomes and timelines in force, data packs included
-mod pack_check;
+pub mod pack_check;
 pub mod drops;
 mod block_loot;
 mod display; // G5-F05: display and interaction entities
@@ -184,6 +185,7 @@ pub mod randsrc;
 pub mod commands;
 // Advancements and statistics (S9).
 pub mod progress;
+pub(crate) mod sound_word; // sounds named by data: a registry entry, or one described in place
 mod resource_id; // identifiers compared and completed with their default namespace, without allocating
 pub mod stats;
 pub mod score_criteria;
@@ -331,6 +333,8 @@ mod tests_g3f03;
 mod tests_g6f11;
 #[cfg(test)]
 mod tests_g3f11;
+#[cfg(test)]
+mod tests_every_block; // every block and item of the installed game placed, used and ticked
 #[cfg(test)]
 mod tests_g3f13;
 #[cfg(test)]

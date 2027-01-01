@@ -548,13 +548,11 @@ impl Server {
         self.rider_touches(root, area)
     }
 
-    /// The box of `rider` (spectators have none here) or of one of its own riders touches `area`.
+    /// The box of `rider` (a spectator counts too) or of one of its own riders touches `area`.
     fn rider_touches(&self, rider: Passenger, area: &Aabb) -> bool {
         match rider {
-            Passenger::Player(id) if id == self.player_id => self.game_mode != 3 && self.player_aabb().intersects(area),
-            Passenger::Player(id) => {
-                self.lan_player(id).is_some_and(|(_, _, b, _, game_mode)| game_mode != 3 && b.intersects(area))
-            }
+            Passenger::Player(id) if id == self.player_id => self.player_aabb().intersects(area),
+            Passenger::Player(id) => self.lan_player(id).is_some_and(|(_, _, b, ..)| b.intersects(area)),
             Passenger::Mob(id) => self.mob_ref(id).is_some_and(|m| {
                 m.bbox().intersects(area) || m.mount.passengers.iter().any(|&r| self.rider_touches(r, area))
             }),
@@ -727,7 +725,21 @@ impl Server {
         let y = p.bbox().min[1];
         let from = [from[0], from[1] + y - p.pos[1], from[2]];
         let touched = self.portals_touched_swept(from, [p.pos[0], y, p.pos[2]], w, h, straight);
+        if p.kind == PKind::EnderPearl && touched.iter().any(|t| t.kind == crate::dims::PortalKind::Gateway) {
+            self.pearl_owner_enters_gateway(p);
+        }
         self.entity_portal_mark(p.id, &touched, crate::portal::PROJECTILE_COOLDOWN);
+    }
+
+    /// A pearl in a gateway: its player, wherever they are, counts as having entered that block
+    /// and forgets their fall.
+    fn pearl_owner_enters_gateway(&mut self, p: &Proj) {
+        let Some(seat) = p.owner.and_then(|owner| self.seat_of_uuid(owner)) else { return };
+        let gateway = self.view().default_state(self.bs.t.id.end_gateway);
+        self.as_player(seat, |s| {
+            s.life.vit.fall = 0.0;
+            s.trig_enter_block(gateway);
+        });
     }
 
     /// The block stepped on, then those crossed from `from` to its position, portals left aside (the
@@ -1182,10 +1194,6 @@ impl Server {
     /// The tick of a destructive projectile (dispenser, blaze, ghast). A removed author is no longer
     /// resolved (author absent): the ball continues without them, the removal test never plays.
     pub(crate) fn fireball_tick(&mut self, p: &mut Proj) {
-        // F14: wind charge risen to 30 above the world: burst.
-        if p.kind.wind() && self.wind_above_world(p) {
-            return;
-        }
         let v = p.vel;
         let n = crate::mobs::mth::normalize(v);
         // F14: inertia 1 (air and liquid) for the wind charge; F16: wither blue skull
@@ -1203,6 +1211,9 @@ impl Server {
         let c = ((p.pos[0].floor() as i32) >> 4, (p.pos[2].floor() as i32) >> 4);
         if !matches!(self.chunks.get(&c), Some(Some(_))) {
             p.removed = true;
+            return;
+        }
+        if self.proj_gone_too_high(p) {
             return;
         }
         let hit = self.hit_on_move(p, false);

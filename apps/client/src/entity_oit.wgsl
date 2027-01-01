@@ -1,9 +1,9 @@
 // Entities, improved transparency (continuation of entity.wgsl and oit.wgsl): translucent (models,
 // items, orbs), eyes, lightning, energy swirls, beams, shadows. Color without fog for
-// the steps; fog applied after accumulation towards its premultiplied color.
+// the steps on the alpha; the fog comes before the accumulation.
 
-fn fog_premultiplied(a: vec4<f32>, d: vec2<f32>) -> vec4<f32> {
-    return vec4<f32>(mix(a.rgb, cam.fog_color.rgb * a.a, fog_value(d)), a.a);
+fn with_fog(c: vec4<f32>, d: vec2<f32>) -> vec4<f32> {
+    return vec4<f32>(apply_fog(c.rgb, d), c.a);
 }
 
 // Like `shade_texel`, without the fog.
@@ -39,7 +39,7 @@ fn fs_translucent_trans(i: Out, @builtin(front_facing) front: bool) -> OitCoeffs
 
 @fragment
 fn fs_translucent_accum(i: Out, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    return fog_premultiplied(oit_accumulate(i.pos, translucent_color(i, front), false), i.fogd);
+    return oit_accumulate(i.pos, with_fog(translucent_color(i, front), i.fogd), false);
 }
 
 // Eyes: 0.1 cutout on the texture, without light. The game gives it to this pass because every
@@ -65,7 +65,7 @@ fn fs_eyes_trans(i: Out) -> OitCoeffs {
 
 @fragment
 fn fs_eyes_accum(i: Out) -> @location(0) vec4<f32> {
-    return fog_premultiplied(oit_accumulate(i.pos, eyes_color(i), false), i.fogd);
+    return oit_accumulate(i.pos, with_fog(eyes_color(i), i.fogd), false);
 }
 
 // Lightning (`bolt_color` in entity.wgsl): additive surface.
@@ -112,7 +112,7 @@ fn fs_swirl_trans(i: Out) -> OitCoeffs {
 
 @fragment
 fn fs_swirl_accum(i: Out) -> @location(0) vec4<f32> {
-    return fog_premultiplied(oit_accumulate(i.pos, swirl_color(i), true), i.fogd);
+    return oit_accumulate(i.pos, with_fog(swirl_color(i), i.fogd), true);
 }
 
 // Beams of the dying dragon (`rays_color` in entity.wgsl): additive.
@@ -152,10 +152,5 @@ fn fs_shadow_trans(i: ShadowOut) -> OitCoeffs {
 
 @fragment
 fn fs_shadow_accum(i: ShadowOut) -> @location(0) vec4<f32> {
-    return fog_premultiplied(oit_accumulate(i.pos, shadow_color(i), false), i.fogd);
-}
-
-// Water mask (depth only, no color).
-@fragment
-fn fs_water_mask(i: Out) {
+    return oit_accumulate(i.pos, with_fog(shadow_color(i), i.fogd), false);
 }

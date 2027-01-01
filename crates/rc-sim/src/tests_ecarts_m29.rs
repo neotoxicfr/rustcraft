@@ -32,7 +32,7 @@ fn server_chunk_levels_follow_the_view() {
     let aimed = |x: i32| view.get((x, 0)).and_then(|c| c.status);
     assert_eq!(
         [7, 8, 9, 10, 17].map(aimed),
-        [Status::InitializeLight, Status::Terrain, Status::Biomes, Status::StructureStarts, Status::StructureStarts]
+        [Status::InitializeLight, Status::Terrain, Status::NoiseBiomes, Status::StructureStarts, Status::StructureStarts]
             .map(Some)
     );
     // The other use and another dimension have their own answer.

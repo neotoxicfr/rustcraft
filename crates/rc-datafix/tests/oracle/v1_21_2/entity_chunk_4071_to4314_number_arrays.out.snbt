@@ -11,7 +11,7 @@
         },
         {ArmorItems: [I;], id: "minecraft:zombie", HandItems: [I; 1]},
         {
-            equipment: {saddle: {count: 1, id: "a b"}, body: {id: 5}},
+            equipment: {saddle: {count: 1, id: "minecraft:a b"}, body: {id: 5}},
             body_armor_item: {id: 5},
             id: "minecraft:zombie",
             saddle: "a b",

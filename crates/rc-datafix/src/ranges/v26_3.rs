@@ -5,7 +5,6 @@ use crate::ranges::*;
 pub(crate) const RULES: &[Rule] = &[
     rule(4996, 0, Kind::DataComponents, pot_decorations_to_sides).layouts(&[Kind::DataComponents]).whole(),
     fallible_rule(4996, 1, Kind::BlockEntity, pot_sherds_to_sides).layouts(&[Kind::BlockEntity]),
-    rule(4997, 0, Kind::Chunk, recreate_blending_data),
     rule(5001, 0, Kind::DebugProfile, rename_post_effect_entry),
     rule(5002, 0, Kind::BlockEntity, signs_allow_op_features),
     rule(5006, 0, Kind::BlockState, block_state_field_names),
@@ -93,11 +92,9 @@ fn block_state_field_names(state: &mut Nbt, _: &Step<'_>) {
 // ---- Item stacks ----
 
 /// 5007: the `swing_animation` component becomes both `attack_animation` and `interact_animation`.
-fn split_swing_animation(components: &mut Nbt, _: &Step<'_>) {
-    if let Some(animation) = remove(components, "minecraft:swing_animation") {
-        set(components, "minecraft:attack_animation", animation.clone());
-        set(components, "minecraft:interact_animation", animation);
-    }
+fn split_swing_animation(components: &mut Nbt, step: &Step<'_>) {
+    const HALVES: &[&str] = &["minecraft:attack_animation", "minecraft:interact_animation"];
+    step.rename_component(components, "minecraft:swing_animation", HALVES, true);
 }
 
 /// Per explorer decoration type (the `+` decoration of a filled map): the map's own item, and
@@ -139,8 +136,8 @@ fn explorer_map_items(stack: &mut Nbt, step: &Step<'_>) -> Fixed {
 }
 
 /// 5008: the `map_color` component is dropped.
-fn remove_map_color(components: &mut Nbt, _: &Step<'_>) {
-    remove(components, "minecraft:map_color");
+fn remove_map_color(components: &mut Nbt, step: &Step<'_>) {
+    step.rename_component(components, "minecraft:map_color", &[], true);
 }
 
 /// 5012: explorer map items take the name of what they lead to.
@@ -174,34 +171,9 @@ fn unfilled_buried_treasure_map(stack: &mut Nbt, step: &Step<'_>) -> Fixed {
 
 // ---- Chunks ----
 
-/// Statuses before any terrain: a chunk there has nothing to blend with.
-const BEFORE_TERRAIN: &[&str] =
-    &["minecraft:empty", "minecraft:structure_starts", "minecraft:structure_references", "minecraft:biomes"];
-
 /// The status in the field `name` with its namespace, `default` when it holds no text.
-fn status_of(value: &Nbt, name: &str, default: &str) -> String {
+pub(crate) fn status_of(value: &Nbt, name: &str, default: &str) -> String {
     namespaced_id(text_or(value, name, default)).into_owned()
-}
-
-fn blending_data(min_section: i32, max_section: i32) -> Nbt {
-    compound([("min_section", Nbt::Int(min_section)), ("max_section", Nbt::Int(max_section))])
-}
-
-/// 4997: the chunk's terrain blending data is dropped, then recreated in the overworld for a
-/// chunk past the biome step (blending the full height, sections -4 to 20), or one regenerated
-/// under y = 0 towards such a step (the old height, sections 0 to 16).
-fn recreate_blending_data(chunk: &mut Nbt, step: &Step<'_>) {
-    remove(chunk, "blending_data");
-    if chunk.get("Status").is_none() || step.dimension != Some("minecraft:overworld") {
-        return;
-    }
-    if !BEFORE_TERRAIN.contains(&status_of(chunk, "Status", "empty").as_str()) {
-        set(chunk, "blending_data", blending_data(-4, 20));
-    } else if let Some(retrogen) = chunk.get("below_zero_retrogen")
-        && !BEFORE_TERRAIN.contains(&status_of(retrogen, "target_status", "empty").as_str())
-    {
-        set(chunk, "blending_data", blending_data(0, 16));
-    }
 }
 
 /// 5009: the blending heights become floats; a height that is not a number (or the largest

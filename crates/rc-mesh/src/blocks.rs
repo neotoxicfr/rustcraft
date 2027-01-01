@@ -19,6 +19,16 @@ pub const NO_TINT: u32 = 0xffff_ffff;
 /// Default blend radius of the biome colours (2 → 5 × 5 blocks); setting: `MeshOptions::blend`.
 pub const BIOME_BLEND: i32 = 2;
 
+/// Ices that hide the faces between them, whichever they are (block tag `minecraft:face_occluding_ice_blocks`, as the
+/// game ships it).
+const FACE_OCCLUDING_ICE: [&str; 3] = ["minecraft:ice", "minecraft:brittle_ice", "minecraft:frosted_ice"];
+
+fn skip_groups(d: &VersionData) -> Vec<u16> {
+    let is_ice = |b: u16| FACE_OCCLUDING_ICE.contains(&d.blocks[b as usize].name.as_str());
+    let ice = d.states.iter().map(|s| s.block).find(|&b| is_ice(b));
+    d.states.iter().map(|s| ice.filter(|_| is_ice(s.block)).unwrap_or(s.block)).collect()
+}
+
 /// Per-state tables useful to the meshing, built once.
 pub struct Tables {
     pub models: Arc<BlockModels>,
@@ -28,7 +38,9 @@ pub struct Tables {
     /// Bit d (`Dir` order): face d of the state fully covers the side and hides the neighbour.
     pub covers: Vec<u8>,
     pub seed_offset: Vec<[i32; 3]>,
-    pub block: Vec<u16>,
+    /// Blocks of the same group hide the faces they share where [`ClientState::skip_self`] says so: the block itself,
+    /// and one group for [`FACE_OCCLUDING_ICE`].
+    pub skip_group: Vec<u16>,
     /// Empty if the client jar was missing at preparation (then no tint nor removal between identical blocks).
     pub client: Vec<ClientState>,
     pub fluid: crate::fluid::FluidTables,
@@ -681,7 +693,7 @@ impl Tables {
             models,
             covers,
             seed_offset: d.states.iter().map(|s| s.seed_offset()).collect(),
-            block: d.states.iter().map(|s| s.block).collect(),
+            skip_group: skip_groups(d),
             client: d.client_states.clone(),
             fluid,
         }
@@ -896,147 +908,13 @@ pub const SWAMP_GRASS: u32 = 0x0100_0000;
 const SWAMP_GRASS_COLD: u32 = 0x4c_763c;
 const SWAMP_GRASS_WARM: u32 = 0x6a_7039;
 
-/// Blurred biome zoom: quart (x, y, z in absolute quart coordinates) whose biome
-/// applies to the absolute block `(x, y, z)`, for the hashed seed received from the server. Each of the
-/// 8 corners of the neighbouring cell is moved by a pseudo-random offset; the nearest wins.
-pub fn biome_zoom(seed: i64, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
-    let (ax, ay, az) = (x.wrapping_sub(2), y.wrapping_sub(2), z.wrapping_sub(2));
-    let (px, py, pz) = (ax >> 2, ay >> 2, az >> 2);
-    let corner = zoom_corner(seed, ax, ay, az);
-    (px + i32::from(corner & 4 != 0), py + i32::from(corner & 2 != 0), pz + i32::from(corner & 1 != 0))
-}
-
-/// Index (bits x = 4, y = 2, z = 1) of the corner retained by the zoom, positions already offset by 2.
-fn zoom_corner(seed: i64, ax: i32, ay: i32, az: i32) -> u8 {
-    zoom_corner_with(ax, ay, az, |cx, cy, cz| corner_offsets(seed, cx, cy, cz))
-}
-
-/// Zoom corner, offsets of the 8 corners read by `offsets` (direct computation, or memo per lattice
-/// point): same f64 operations in the same order, hence the same corner.
-#[inline]
-fn zoom_corner_with(ax: i32, ay: i32, az: i32, mut offsets: impl FnMut(i32, i32, i32) -> [f64; 3]) -> u8 {
-    let (px, py, pz) = (ax >> 2, ay >> 2, az >> 2);
-    let fx = f64::from(ax & 3) / 4.0;
-    let fy = f64::from(ay & 3) / 4.0;
-    let fz = f64::from(az & 3) / 4.0;
-    let mut best = (0u8, f64::INFINITY);
-    for i in 0..8u8 {
-        let (xe, ye, ze) = (i & 4 == 0, i & 2 == 0, i & 1 == 0);
-        let (cx, cy, cz) = (px + i32::from(!xe), py + i32::from(!ye), pz + i32::from(!ze));
-        let dx = if xe { fx } else { fx - 1.0 };
-        let dy = if ye { fy } else { fy - 1.0 };
-        let dz = if ze { fz } else { fz - 1.0 };
-        let [ox, oy, oz] = offsets(cx, cy, cz);
-        let d = (dz + oz) * (dz + oz) + (dy + oy) * (dy + oy) + (dx + ox) * (dx + ox);
-        if best.1 > d {
-            best = (i, d);
-        }
-    }
-    best.0
-}
-
-/// Lowest corner (quart) of the lattice cell whose 8 corners the zoom of the absolute block `w`
-/// chooses from.
-#[inline]
-fn zoom_cell((x, y, z): (i32, i32, i32)) -> [i32; 3] {
-    [x.wrapping_sub(2) >> 2, y.wrapping_sub(2) >> 2, z.wrapping_sub(2) >> 2]
-}
-
-/// Corner `corner` (bits x = 4, y = 2, z = 1) of the lattice cell whose lowest corner is `lowest`.
-#[inline]
-fn cell_corner(lowest: [i32; 3], corner: u8) -> [i32; 3] {
-    let bit = |mask: u8| i32::from(corner & mask != 0);
-    [lowest[0] + bit(4), lowest[1] + bit(2), lowest[2] + bit(1)]
-}
-
-/// Zoom corners of the four blocks of a lattice cell row (x fractions 0, 1/4, 1/2 and 3/4) whose
-/// y and z fractions are `fy` and `fz`, from the offsets of the cell's 8 corners. Lane by lane
-/// these are the operations of [`zoom_corner_with`] in the same order (its sum adds the z and y
-/// terms first too) with the same strict comparison in corner order, hence the same corners.
-/// The winning corner is kept in 64-bit lanes, the width of the distance comparison, so that both
-/// updates are plain selects.
-#[inline(always)]
-fn zoom_corners_of_row(fy: f64, fz: f64, offsets: &[[f64; 3]; 8]) -> [u8; 4] {
-    let fractions = if sabotage() == 9 { [0.0; 4] } else { [0.0, 0.25, 0.5, 0.75] };
-    let mut best = [f64::INFINITY; 4];
-    let mut corner = [0u64; 4];
-    for (k, &[ox, oy, oz]) in offsets.iter().enumerate() {
-        let dy = if k & 2 == 0 { fy } else { fy - 1.0 };
-        let dz = if k & 1 == 0 { fz } else { fz - 1.0 };
-        let yz = (dz + oz) * (dz + oz) + (dy + oy) * (dy + oy);
-        for lane in 0..4 {
-            let fx = fractions[lane];
-            let dx = if k & 4 == 0 { fx } else { fx - 1.0 };
-            let d = yz + (dx + ox) * (dx + ox);
-            let closer = best[lane] > d;
-            best[lane] = if closer { d } else { best[lane] };
-            corner[lane] = if closer { k as u64 } else { corner[lane] };
-        }
-    }
-    corner.map(|k| k as u8)
-}
-
-/// Pseudo-random offset (x, y, z) of the lattice point (cx, cy, cz): six LCG steps on the
-/// coordinates, then one step per axis; depends only on the seed and the point.
-#[inline]
-fn corner_offsets(seed: i64, cx: i32, cy: i32, cz: i32) -> [f64; 3] {
-    let lcg = |r: i64, c: i64| {
-        r.wrapping_mul(r.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407))
-            .wrapping_add(c)
-    };
-    let fiddle = |r: i64| ((r >> 24).rem_euclid(1024) as f64 / 1024.0 - 0.5) * 0.9;
-    let mut r = seed;
-    for c in [cx, cy, cz, cx, cy, cz] {
-        r = lcg(r, i64::from(c));
-    }
-    let ox = fiddle(r);
-    r = lcg(r, seed);
-    let oy = fiddle(r);
-    r = lcg(r, seed);
-    [ox, oy, fiddle(r)]
-}
-
-/// Zoom cached per thread (direct-access table): the result only depends on the seed and
-/// the absolute position, so an entry is never stale; the blend re-reads each block
-/// up to (2r + 1)² times, and the client's main thread re-reads the same blocks every frame
-/// (moving blocks, rain columns, biome probe). 8 192 entries of 24 bytes (≈ 196 KB) per thread.
-pub fn biome_zoom_cached(seed: i64, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
-    let [qx, qy, qz] = cell_corner(zoom_cell((x, y, z)), cached_zoom_corner(seed, x, y, z));
-    (qx, qy, qz)
-}
-
-/// Corner of [`biome_zoom_cached`], through the same per-thread table.
-fn cached_zoom_corner(seed: i64, x: i32, y: i32, z: i32) -> u8 {
-    const N: usize = 1 << 13;
-    thread_local! {
-        static CACHE: std::cell::RefCell<Vec<(i64, [i32; 3], u8)>> = const { std::cell::RefCell::new(Vec::new()) };
-    }
-    let h = (x as u32).wrapping_mul(0x9e37_79b1)
-        ^ (z as u32).wrapping_mul(0x85eb_ca77)
-        ^ (y as u32).wrapping_mul(0xc2b2_ae3d);
-    let slot = (h >> 19) as usize & (N - 1);
-    CACHE.with_borrow_mut(|c| {
-        if c.is_empty() {
-            c.resize(N, (0, [i32::MIN; 3], 0));
-        }
-        let e = &mut c[slot];
-        if e.0 == seed && e.1 == [x, y, z] {
-            return e.2;
-        }
-        let k = zoom_corner(seed, x.wrapping_sub(2), y.wrapping_sub(2), z.wrapping_sub(2));
-        *e = (seed, [x, y, z], k);
-        k
-    })
-}
-
-/// Biome (network identifier) of an absolute quart; ordinate bounded to the world height like
-/// the game, `None` if the column is not supplied.
-fn biome_at_quart(job: &MeshJob, (qx, qy, qz): (i32, i32, i32)) -> Option<u32> {
-    let (col, lx, lz) = locate(job, qx * 4 - job.center.x * 16, qz * 4 - job.center.z * 16)?;
-    let top = col.sections.len() as i32 * 4 - 1;
-    let ly = (qy - (job.min_y >> 2)).clamp(0, top.max(0));
-    let s = col.sections.get((ly >> 2) as usize)?;
-    Some(s.biomes.get((((ly & 3) as usize) << 4) | ((lz >> 2) << 2) | (lx >> 2)))
+/// Biome (network identifier) of a block relative to the column; ordinate bounded to the world
+/// height like the game, `None` if its column is not supplied.
+fn biome_of_block(job: &MeshJob, (x, y, z): (i32, i32, i32)) -> Option<u32> {
+    let (col, lx, lz) = locate(job, x, z)?;
+    let ly = y.clamp(0, (col.sections.len() as i32 * 16 - 1).max(0)) as usize;
+    let s = col.sections.get(ly >> 4)?;
+    Some(s.biomes.get(rc_world::block_index(lx, ly & 15, lz)))
 }
 
 /// Swamp grass colour at the absolute block (x, z): biome information noise.
@@ -1109,35 +987,25 @@ fn biome_info_noise(u: f64, v: f64) -> f64 {
     f64::from((70.0 * (corner(g0, x0, y0) + corner(g1, x1, y1) + corner(gi2, x2, y2))) as f32)
 }
 
-/// Colour of a block relative to the column (zoomed biome), without blending.
-fn tint_at(job: &MeshJob, palette: &BiomePalette, kind: usize, (x, y, z): (i32, i32, i32), cached: bool) -> u32 {
-    let (wx, wy, wz) = (job.center.x * 16 + x, job.min_y + y, job.center.z * 16 + z);
-    let q = if cached {
-        biome_zoom_cached(job.biome_zoom_seed, wx, wy, wz)
-    } else {
-        biome_zoom(job.biome_zoom_seed, wx, wy, wz)
-    };
+/// Colour of a block relative to the column, without blending.
+fn tint_at(job: &MeshJob, palette: &BiomePalette, kind: usize, (x, y, z): (i32, i32, i32)) -> u32 {
     // Neighbouring column absent: the game reads an empty level, hence plains.
-    let b = biome_at_quart(job, q).unwrap_or(job.plains_biome);
+    let b = biome_of_block(job, (x, y, z)).unwrap_or(job.plains_biome);
     let c = palette.get(b as usize).map_or(0xff_ffff, |c| c[kind]);
-    if c == SWAMP_GRASS { swamp_grass(wx, wz) } else { c }
+    if c == SWAMP_GRASS { swamp_grass(job.center.x * 16 + x, job.center.z * 16 + z) } else { c }
 }
 
 /// Blended biome colour, like the game: integer average of the components over (2r + 1)²
-/// blocks at the same height, each block taking the biome of the blurred zoom.
+/// blocks at the same height, each block with its own biome.
 pub(crate) fn blended(job: &MeshJob, palette: &BiomePalette, kind: usize, x: i32, y: i32, z: i32) -> u32 {
-    blend_with(job, palette, kind, (x, y, z), true)
-}
-
-fn blend_with(job: &MeshJob, palette: &BiomePalette, kind: usize, (x, y, z): (i32, i32, i32), cached: bool) -> u32 {
     let rad = job.opts.blend.clamp(0, 7);
     if rad == 0 {
-        return tint_at(job, palette, kind, (x, y, z), cached);
+        return tint_at(job, palette, kind, (x, y, z));
     }
     let (mut r, mut g, mut b) = (0u32, 0u32, 0u32);
     for bz in z - rad..=z + rad {
         for bx in x - rad..=x + rad {
-            let c = tint_at(job, palette, kind, (bx, y, bz), cached);
+            let c = tint_at(job, palette, kind, (bx, y, bz));
             r += (c >> 16) & 0xff;
             g += (c >> 8) & 0xff;
             b += c & 0xff;
@@ -1151,48 +1019,34 @@ fn blend_with(job: &MeshJob, palette: &BiomePalette, kind: usize, (x, y, z): (i3
 /// in full.
 const SLIDING_SUMS_FROM: u16 = 32;
 
-/// Paths of the mesh's biome tint computation. Each returns the colours of [`blend_with`]
+/// Paths of the mesh's biome tint computation. Each returns the colours of [`blended`]
 /// bit for bit and is turned off by its switch (`=0`: old path), read once at startup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TintPaths {
-    /// Single-biome zone: palette colour without zoom or average (`RUSTCRAFT_OPT_TINTUNI`).
+    /// Single-biome zone: palette colour without average (`RUSTCRAFT_OPT_TINTUNI`).
     pub single_biome_zone: bool,
-    /// Zoom offsets memorised per lattice point (`RUSTCRAFT_OPT_TINTLATTICE`).
-    pub lattice: bool,
-    /// Lazy grid of the zoomed biomes per layer of the section, swamp grass kept per
+    /// Lazy grid of the biomes per layer of the section, swamp grass kept per
     /// (x, z) (`RUSTCRAFT_OPT_TINTGRID`).
     pub grid: bool,
-    /// Neighbouring column by direct access, biomes per quart kept for the section (`RUSTCRAFT_OPT_TINTIDX`).
+    /// Neighbouring column by direct access (`RUSTCRAFT_OPT_TINTIDX`).
     pub column_index: bool,
     /// Sliding sums of a whole layer from its `sliding_sums`-th request; 0 = off
     /// (`RUSTCRAFT_OPT_TINTBOX`, a numeric value fixes the threshold).
     pub sliding_sums: u16,
-    /// A lattice cell whose 8 corner quarts share one biome gives that biome to its 64 blocks
-    /// without computing their zoom (`RUSTCRAFT_OPT_TINTCELLUNIFORM`).
-    pub uniform_cells: bool,
-    /// A grid miss fills the four blocks of its lattice cell row at once: same 8 corner offsets,
-    /// zoom corners compared side by side (`RUSTCRAFT_OPT_TINTSIMD4`).
-    pub four_block_rows: bool,
 }
 
 impl TintPaths {
     pub const ALL: TintPaths = TintPaths {
         single_biome_zone: true,
-        lattice: true,
         grid: true,
         column_index: true,
         sliding_sums: SLIDING_SUMS_FROM,
-        uniform_cells: true,
-        four_block_rows: true,
     };
     pub const OLD: TintPaths = TintPaths {
         single_biome_zone: false,
-        lattice: false,
         grid: false,
         column_index: false,
         sliding_sums: 0,
-        uniform_cells: false,
-        four_block_rows: false,
     };
 
     /// Paths chosen by the environment: all active by default.
@@ -1202,39 +1056,19 @@ impl TintPaths {
             let on = |v: Option<&std::ffi::OsStr>| v.is_none_or(|v| v != "0");
             TintPaths {
                 single_biome_zone: on(rc_data::env_os!("RUSTCRAFT_OPT_TINTUNI")),
-                lattice: on(rc_data::env_os!("RUSTCRAFT_OPT_TINTLATTICE")),
                 grid: on(rc_data::env_os!("RUSTCRAFT_OPT_TINTGRID")),
                 column_index: on(rc_data::env_os!("RUSTCRAFT_OPT_TINTIDX")),
                 sliding_sums: rc_data::env_str!("RUSTCRAFT_OPT_TINTBOX")
                     .map_or(SLIDING_SUMS_FROM, |v| v.parse().unwrap_or(SLIDING_SUMS_FROM)),
-                uniform_cells: rc_data::opt_switch!("RUSTCRAFT_OPT_TINTCELLUNIFORM"),
-                four_block_rows: rc_data::opt_switch!("RUSTCRAFT_OPT_TINTSIMD4"),
             }
         })
     }
 }
 
-/// Bounds of the memos per lattice point (quarts) of a section: x and z ≤ 10 (32-block window
-/// at radius 7), y ≤ 7 (18 blocks).
-const LATTICE_SIDE: i32 = 10;
-const LATTICE_LAYERS: i32 = 7;
-const LATTICE_POINTS: usize = (LATTICE_SIDE * LATTICE_LAYERS * LATTICE_SIDE) as usize;
 /// Maximum side of the window of blocks read by the blend (18 + 2 × 7), and y layers of a section.
 const WINDOW_SIDE: usize = 32;
 const SECTION_LAYERS: usize = 18;
 const UNSET: u32 = u32::MAX;
-/// Lattice cell whose corners hold more than one biome (its blocks need the zoom). A biome that
-/// happened to have this number would only lose the shortcut, never get a wrong colour.
-const MIXED_CELL: u32 = u32::MAX - 1;
-
-/// Zoom requests of the mesh tints on one thread, by outcome (micro-bench hit rates).
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct TintCounters {
-    /// Blocks whose zoomed biome was asked for (grid misses, and blocks outside the grid).
-    pub zoomed_blocks: u64,
-    /// Of those, the blocks answered by a single-biome lattice cell.
-    pub uniform_cell_hits: u64,
-}
 
 /// Tint buffers, kept by the thread (`Scratch`), reset per section.
 #[derive(Default)]
@@ -1243,14 +1077,7 @@ struct TintBufs {
     base: i32,
     /// Single biome of the reachable zone of the section: `None` not searched yet.
     single_biome: Option<Option<u32>>,
-    /// Origin and size (quarts) of the memos per lattice point; size 0 if out of bounds.
-    lattice_origin: [i32; 3],
-    lattice_size: [i32; 3],
-    lattice_offsets: Vec<[f64; 3]>,
-    lattice_offsets_used: bool,
-    quart_biomes: Vec<u32>,
-    quart_biomes_used: bool,
-    /// Zoomed biome per (layer, z, x) of the window; layers filled (bits).
+    /// Biome per (layer, z, x) of the window; layers filled (bits).
     grid: Vec<u32>,
     grid_layers_used: u32,
     /// Swamp grass per (z, x) of the window (does not depend on y: kept for the column).
@@ -1260,11 +1087,6 @@ struct TintBufs {
     sliding_colors: Vec<u32>,
     sliding_layers_done: u128,
     sliding_requests: Vec<u16>,
-    /// Per lattice cell, indexed by its lowest corner like the lattice memos: the biome its 8
-    /// corners share, `MIXED_CELL`, or `UNSET` if not looked at yet.
-    cell_biomes: Vec<u32>,
-    cell_biomes_used: bool,
-    counters: TintCounters,
     /// Requests of the meshes made inside [`record_tint_requests`] (micro-bench replay).
     recorded_requests: Option<Vec<[i32; 4]>>,
 }
@@ -1275,8 +1097,7 @@ const SECTION_REQUEST: i32 = -1;
 
 // Test sabotages: 1 grid window shifted by one block, 2 y outside the section not folded,
 // 3 sliding-sum window shifted by one block, 4 single-biome zone without excluding the
-// swamp, 5 lattice offset memo not reset between sections, 6 uniform cell checked on 7 corners,
-// 9 every lane of a four-block row given the x fraction of the first block.
+// swamp.
 #[cfg(test)]
 thread_local! {
     static SABOTAGE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
@@ -1292,8 +1113,7 @@ fn sabotage() -> u8 {
 }
 
 /// Biome tints of a mesh (same colours as [`blended`]): single-biome zone,
-/// per-section memos of the zoom offsets, of the biomes per quart and of the zoomed biomes, sliding
-/// sums of the dense layers; explicit fallback to direct computation outside the section.
+/// per-section grid of the biomes, sliding sums of the dense layers; explicit fallback to direct computation outside the section.
 pub struct Tint<'a> {
     job: &'a MeshJob,
     palette: &'a BiomePalette,
@@ -1310,15 +1130,7 @@ fn lanes(c: u32) -> u64 {
     u64::from((c >> 16) & 0xff) << 42 | u64::from((c >> 8) & 0xff) << 21 | u64::from(c & 0xff)
 }
 
-/// Empties a memo per lattice point for a new section; `used` tells whether the memo holds anything.
-fn renew_lattice_memo<T: Copy>(memo: &mut [T], used: &mut bool, empty: T) {
-    if *used {
-        memo.fill(empty);
-        *used = false;
-    }
-}
-
-/// Empties the grid of zoomed biomes for a new section.
+/// Empties the grid of biomes for a new section.
 fn renew_grid(s: &mut TintBufs) {
     const LAYER: usize = WINDOW_SIDE * WINDOW_SIDE;
     let mut stale = s.grid_layers_used;
@@ -1355,22 +1167,6 @@ impl<'a> Tint<'a> {
         let p = self.paths;
         s.base = base;
         s.single_biome = None;
-        self.place_lattice(s, base);
-        if p.lattice && s.lattice_offsets.len() != LATTICE_POINTS {
-            s.lattice_offsets = vec![[f64::NAN; 3]; LATTICE_POINTS];
-        } else if sabotage() != 5 {
-            renew_lattice_memo(&mut s.lattice_offsets, &mut s.lattice_offsets_used, [f64::NAN; 3]);
-        }
-        if p.column_index && s.quart_biomes.len() != LATTICE_POINTS {
-            s.quart_biomes = vec![UNSET; LATTICE_POINTS];
-        } else {
-            renew_lattice_memo(&mut s.quart_biomes, &mut s.quart_biomes_used, UNSET);
-        }
-        if p.uniform_cells && s.cell_biomes.len() != LATTICE_POINTS {
-            s.cell_biomes = vec![UNSET; LATTICE_POINTS];
-        } else {
-            renew_lattice_memo(&mut s.cell_biomes, &mut s.cell_biomes_used, UNSET);
-        }
         if p.grid {
             if s.grid.len() != SECTION_LAYERS * WINDOW_SIDE * WINDOW_SIDE {
                 s.grid = vec![UNSET; SECTION_LAYERS * WINDOW_SIDE * WINDOW_SIDE];
@@ -1388,170 +1184,24 @@ impl<'a> Tint<'a> {
         }
     }
 
-    /// Origin and size (quarts) of the lattice zone that the zooms of the section's window can
-    /// reach; size 0 when it exceeds the memo bounds.
-    fn place_lattice(&self, s: &mut TintBufs, base: i32) {
-        let (j, r) = (self.job, self.rad);
-        let lo = |a: i32| a.wrapping_sub(2) >> 2;
-        let (wx, wz, wy) = (j.center.x * 16, j.center.z * 16, j.min_y + base);
-        let origin = [lo(wx - 1 - r), lo(wy - 1), lo(wz - 1 - r)];
-        s.lattice_origin = origin;
-        let end = [lo(wx + 16 + r), lo(wy + 16), lo(wz + 16 + r)];
-        s.lattice_size = [end[0] + 2 - origin[0], end[1] + 2 - origin[1], end[2] + 2 - origin[2]];
-        let [size_x, size_y, size_z] = s.lattice_size;
-        if size_x > LATTICE_SIDE || size_y > LATTICE_LAYERS || size_z > LATTICE_SIDE {
-            s.lattice_size = [0; 3];
-        }
-    }
-
-    /// Memo cell per lattice point (absolute quart `q`), `None` outside the section's zone.
-    #[inline]
-    fn lattice_index(s: &TintBufs, q: [i32; 3]) -> Option<usize> {
-        let (o, n) = (s.lattice_origin, s.lattice_size);
-        let d = [q[0] - o[0], q[1] - o[1], q[2] - o[2]];
-        ((0..n[0]).contains(&d[0]) && (0..n[1]).contains(&d[1]) && (0..n[2]).contains(&d[2]))
-            .then(|| ((d[1] * LATTICE_SIDE + d[2]) * LATTICE_SIDE + d[0]) as usize)
-    }
-
-    /// Biome (plains for an absent column) of absolute quart `q`.
-    #[inline]
-    fn quart_biome(&self, s: &mut TintBufs, q: [i32; 3]) -> u32 {
-        let direct = || biome_at_quart(self.job, (q[0], q[1], q[2])).unwrap_or(self.job.plains_biome);
-        if !self.paths.column_index {
-            return direct();
-        }
-        let Some(i) = Self::lattice_index(s, q) else { return direct() };
-        if s.quart_biomes[i] == UNSET {
-            s.quart_biomes[i] = direct();
-            s.quart_biomes_used = true;
-        }
-        s.quart_biomes[i]
-    }
-
-    /// Offsets of lattice point `p`: memorised for the section (lattice path) or computed.
-    #[inline]
-    fn corner_offset(&self, s: &mut TintBufs, p: [i32; 3]) -> [f64; 3] {
-        let seed = self.job.biome_zoom_seed;
-        if !self.paths.lattice {
-            return corner_offsets(seed, p[0], p[1], p[2]);
-        }
-        let Some(i) = Self::lattice_index(s, p) else { return corner_offsets(seed, p[0], p[1], p[2]) };
-        if s.lattice_offsets[i][0].is_nan() {
-            s.lattice_offsets[i] = corner_offsets(seed, p[0], p[1], p[2]);
-            s.lattice_offsets_used = true;
-        }
-        s.lattice_offsets[i]
-    }
-
-    /// Zoom corner of the absolute block `w`.
-    fn zoom_corner_of(&self, s: &mut TintBufs, (wx, wy, wz): (i32, i32, i32)) -> u8 {
-        if !self.paths.lattice {
-            return cached_zoom_corner(self.job.biome_zoom_seed, wx, wy, wz);
-        }
-        let (ax, ay, az) = (wx.wrapping_sub(2), wy.wrapping_sub(2), wz.wrapping_sub(2));
-        zoom_corner_with(ax, ay, az, |cx, cy, cz| self.corner_offset(s, [cx, cy, cz]))
-    }
-
-    /// Zoomed biome of the absolute block `w`.
-    fn zoomed(&self, s: &mut TintBufs, w: (i32, i32, i32)) -> u32 {
-        s.counters.zoomed_blocks += 1;
-        if self.paths.uniform_cells
-            && let Some(b) = self.uniform_cell_biome(s, w)
-        {
-            s.counters.uniform_cell_hits += 1;
-            return b;
-        }
-        let corner = self.zoom_corner_of(s, w);
-        self.quart_biome(s, cell_corner(zoom_cell(w), corner))
-    }
-
-    /// Biome shared by the 8 corners of the lattice cell serving the absolute block `w`: the zoom
-    /// always picks one of those corners, so when they agree no zoom is needed for any of the
-    /// cell's 64 blocks. `None` for a mixed cell or a cell outside the section's zone.
-    fn uniform_cell_biome(&self, s: &mut TintBufs, w: (i32, i32, i32)) -> Option<u32> {
-        let lowest = zoom_cell(w);
-        let i = Self::lattice_index(s, lowest)?;
-        if s.cell_biomes[i] == UNSET {
-            s.cell_biomes[i] = self.cell_corners_biome(s, lowest);
-            s.cell_biomes_used = true;
-        }
-        Some(s.cell_biomes[i]).filter(|&b| b != MIXED_CELL)
-    }
-
-    /// Biome of the 8 corners of the lattice cell whose lowest corner is `lowest` when they all
-    /// agree, `MIXED_CELL` otherwise.
-    fn cell_corners_biome(&self, s: &mut TintBufs, lowest: [i32; 3]) -> u32 {
-        let first = self.quart_biome(s, lowest);
-        let corners = if sabotage() == 6 { 1..7 } else { 1..8 };
-        for corner in corners {
-            if self.quart_biome(s, cell_corner(lowest, corner)) != first {
-                return MIXED_CELL;
-            }
-        }
-        first
-    }
-
-    /// Zoomed biome of the block (relative x, layer `ly` of the section, relative z).
+    /// Biome of the block (relative x, layer `ly` of the section, relative z).
     fn cell(&self, s: &mut TintBufs, x: i32, ly: i32, z: i32) -> u32 {
-        let j = self.job;
-        let r = self.rad;
-        let at = |s: &TintBufs, x: i32| (j.center.x * 16 + x, j.min_y + s.base - 1 + ly, j.center.z * 16 + z);
+        let y = s.base - 1 + ly;
+        let at = |x: i32| biome_of_block(self.job, (x, y, z)).unwrap_or(self.job.plains_biome);
         if self.paths.grid {
+            let r = self.rad;
             let (gx, gz) = (x + 1 + r, z + 1 + r);
             let gw = 18 + 2 * r;
             if (0..gw).contains(&gx) && (0..gw).contains(&gz) {
                 let i = (ly as usize * WINDOW_SIDE + gz as usize) * WINDOW_SIDE + gx as usize;
                 if s.grid[i] == UNSET {
-                    if self.paths.four_block_rows {
-                        self.fill_grid_row(s, x, ly, z);
-                    } else {
-                        let w = at(s, if sabotage() == 1 { x + 1 } else { x });
-                        s.grid[i] = self.zoomed(s, w);
-                    }
+                    s.grid[i] = at(if sabotage() == 1 { x + 1 } else { x });
                     s.grid_layers_used |= 1 << ly;
                 }
                 return s.grid[i];
             }
         }
-        let w = at(s, x);
-        self.zoomed(s, w)
-    }
-
-    /// Fills the grid entries of the four blocks sharing the lattice cell row of the relative
-    /// block (x, ly, z): same y, same z and same lattice x, so their zooms read the same 8 corner
-    /// offsets and only the x fraction differs. Blocks of the row outside the window are left out.
-    fn fill_grid_row(&self, s: &mut TintBufs, x: i32, ly: i32, z: i32) {
-        let (j, r) = (self.job, self.rad);
-        let (wx, wy, wz) = (j.center.x * 16 + x, j.min_y + s.base - 1 + ly, j.center.z * 16 + z);
-        // Relative x of the row's first block (x fraction 0).
-        let first = x - (wx.wrapping_sub(2) & 3);
-        let row = (wx - (x - first), wy, wz);
-        s.counters.zoomed_blocks += 4;
-        let uniform = if self.paths.uniform_cells { self.uniform_cell_biome(s, row) } else { None };
-        let biomes = match uniform {
-            Some(b) => {
-                s.counters.uniform_cell_hits += 4;
-                [b; 4]
-            }
-            None => self.zoomed_row(s, row),
-        };
-        let gz = (z + 1 + r) as usize;
-        for (lane, b) in biomes.into_iter().enumerate() {
-            let gx = first + lane as i32 + 1 + r;
-            if (0..18 + 2 * r).contains(&gx) {
-                s.grid[(ly as usize * WINDOW_SIDE + gz) * WINDOW_SIDE + gx as usize] = b;
-            }
-        }
-    }
-
-    /// Zoomed biomes of the four blocks of the lattice cell row that starts at the absolute block
-    /// `first` (x fraction 0).
-    fn zoomed_row(&self, s: &mut TintBufs, first: (i32, i32, i32)) -> [u32; 4] {
-        let lowest = zoom_cell(first);
-        let offsets: [[f64; 3]; 8] = std::array::from_fn(|k| self.corner_offset(s, cell_corner(lowest, k as u8)));
-        let fraction = |a: i32| f64::from(a.wrapping_sub(2) & 3) / 4.0;
-        let corners = zoom_corners_of_row(fraction(first.1), fraction(first.2), &offsets);
-        corners.map(|k| self.quart_biome(s, cell_corner(lowest, k)))
+        at(x)
     }
 
     /// Palette colour of biome `b` for kind `kind` at relative block (x, z).
@@ -1575,20 +1225,23 @@ impl<'a> Tint<'a> {
         swamp_grass(wx, wz)
     }
 
-    /// A single biome over all the quarts that the zoom can return for the blocks read by the section.
-    fn single_biome_of_zone(&self, s: &mut TintBufs) -> Option<u32> {
-        if s.lattice_size[0] == 0 {
-            return None;
-        }
+    /// Biome shared by all the sections that hold a block read by the current one, each stored as a
+    /// single value. A mixed section whose blocks in reach agree only loses the shortcut.
+    fn single_biome_of_zone(&self, s: &TintBufs) -> Option<u32> {
         let mut first = None;
-        let [ox, oy, oz] = s.lattice_origin;
-        for dz in 0..s.lattice_size[2] {
-            for dx in 0..s.lattice_size[0] {
-                for dy in 0..s.lattice_size[1] {
-                    let b = self.quart_biome(s, [ox + dx, oy + dy, oz + dz]);
-                    if *first.get_or_insert(b) != b {
-                        return None;
-                    }
+        for (cx, cz) in (-1..=1).flat_map(|z| (-1..=1).map(move |x| (x, z))) {
+            let sections = locate(self.job, cx * 16, cz * 16).map(|(col, ..)| &col.sections);
+            for y in [s.base - 1, s.base, s.base + 16] {
+                let b = match sections {
+                    None => self.job.plains_biome,
+                    Some(c) => match c.get((y >> 4).clamp(0, (c.len() as i32 - 1).max(0)) as usize) {
+                        None => self.job.plains_biome,
+                        Some(rc_world::Section { biomes: rc_world::Container::Single(b), .. }) => *b,
+                        Some(_) => return None,
+                    },
+                };
+                if *first.get_or_insert(b) != b {
+                    return None;
                 }
             }
         }
@@ -1697,11 +1350,10 @@ impl<'a> Tint<'a> {
     }
 }
 
-/// Check: [`Tint`] with each of the `paths` equals the direct computation without cache for each
+/// Check: [`Tint`] with each of the `paths` equals the direct computation for each
 /// section, all kinds, layers `ystep` by `ystep` of the section and its border starting
 /// one block beyond (fallback) plus its two bottom and two top layers, x and z from −2 to 17,
-/// requests in a shuffled order. The buffers of the first path, its persistent corner memo
-/// included, are taken back from the thread (reset from one call to the next proven). Returns the
+/// requests in a shuffled order. The buffers of the first path are taken back from the thread (reset from one call to the next proven). Returns the
 /// first difference found.
 #[doc(hidden)]
 pub fn tint_matches_reference(job: &MeshJob, palette: &BiomePalette, paths: &[TintPaths], ystep: usize) -> Option<String> {
@@ -1729,7 +1381,7 @@ pub fn tint_matches_reference(job: &MeshJob, palette: &BiomePalette, paths: &[Ti
             let (x, rest) = ((rest % 20) as i32 - 2, rest / 20);
             let (z, yi) = ((rest % 20) as i32 - 2, rest / 20);
             let y = ys[yi];
-            let want = blend_with(job, palette, kind, (x, y, z), false);
+            let want = blended(job, palette, kind, x, y, z);
             for (t, p) in tints.iter().zip(paths) {
                 let got = t.get(kind, x, y, z);
                 if got != want {
@@ -1744,12 +1396,6 @@ pub fn tint_matches_reference(job: &MeshJob, palette: &BiomePalette, paths: &[Ti
         SCRATCH.with_borrow_mut(|s| s.tint = bufs);
     }
     bad
-}
-
-/// Zoom counters of the meshes made by this thread since the previous call (micro-bench).
-#[doc(hidden)]
-pub fn take_tint_counters() -> TintCounters {
-    SCRATCH.with_borrow_mut(|s| std::mem::take(&mut s.tint.counters))
 }
 
 /// Runs `f` (meshes on this thread) and returns the tint requests those meshes made, in order:
@@ -1797,14 +1443,16 @@ fn offset_nibbles(world: [i32; 3]) -> [u32; 3] {
 }
 
 /// Offset of the model on axis `axis` (x 0, y 1, z 2) for nibble `n` of the seed, like
-/// the game: horizontal (n / 15 − 0.5) × 0.5 bounded, vertical (n / 15 − 1) × bound (kind 2).
+/// the game: horizontal (n / 15 − 0.5) × 0.5 bounded, vertical (n / 15 − 1) × bound (kind 2). The terrain, and only
+/// it, holds the place of a block to the fifteenth of a block; the outline and the collisions keep the exact offset.
 fn offset_axis((kind, max_h, max_v): (u8, f32, f32), axis: usize, n: u32) -> f32 {
     let f = (n as f32 / 15.0) as f64;
-    match axis {
+    let exact = match axis {
         1 if kind == 2 => ((f - 1.0) * f64::from(max_v)) as f32,
         1 => 0.0,
         _ => ((f - 0.5) * 0.5).clamp(-f64::from(max_h), f64::from(max_h)) as f32,
-    }
+    };
+    (exact * 15.0 + 0.5).floor() / 15.0
 }
 
 /// Number of offset classes of the compact faces (4 bits, 0 = none).
@@ -1875,17 +1523,22 @@ fn offset_words(pos: u32, q: u32, class: u8, world: [i32; 3]) -> Option<(u32, u3
     Some((pos | u32::from(class) << CLASS_SHIFT, q | n[0] << 20 | n[1] << 24 | n[2] << 28))
 }
 
+/// Offset of a compact face, from the table of [`Tables::offset_table`]; zero for a face without one.
+pub fn face_offset(table: &[f32], f: &Face) -> [f32; 3] {
+    let class = (f[0] >> CLASS_SHIFT) as usize;
+    let nibble = |a: usize| (f[1] >> (20 + 4 * a) & 15) as usize;
+    std::array::from_fn(|a| if class == 0 { 0.0 } else { table[((class - 1) * 3 + a) * 16 + nibble(a)] })
+}
+
 /// Explicit quad equivalent to a compact offset face, computed like the shader (`vs` of
 /// `terrain.wgsl`): corner = (block + offset) + baked corner, in f32 in that order; colour
 /// = gray × shading then × tint (`vertex_color`). `None` for a face without offset.
 pub fn offset_face_quad(t: &Tables, table: &[f32], f: &Face, shade: &[f32; 6]) -> Option<crate::fluid::FluidQuad> {
-    let class = (f[0] >> CLASS_SHIFT) as usize;
-    if class == 0 {
+    if f[0] >> CLASS_SHIFT == 0 {
         return None;
     }
     let quad = &t.models.quads[(f[1] & QUAD_MASK) as usize];
-    let n = [(f[1] >> 20) & 15, (f[1] >> 24) & 15, (f[1] >> 28) & 15];
-    let o: [f32; 3] = std::array::from_fn(|a| table[((class - 1) * 3 + a) * 16 + n[a] as usize]);
+    let o = face_offset(table, f);
     let block = [(f[0] & 15) as f32, ((f[0] >> 8) & 4095) as f32, ((f[0] >> 4) & 15) as f32];
     let s = shade[quad.shade_dir as usize];
     Some(crate::fluid::FluidQuad {
@@ -2102,19 +1755,6 @@ mod fluid_shortcut_tests {
     }
 }
 
-/// Bench check: `blended` (cached zoom) equals the direct computation over the whole column
-/// (and its border).
-#[doc(hidden)]
-pub fn blend_matches_reference(job: &MeshJob, palette: &BiomePalette) -> bool {
-    let h = job.center.sections.len() as i32 * 16;
-    (-1..h + 1).step_by(3).all(|y| {
-        (-1..17).all(|z| {
-            (-1..17).all(|x| {
-                (0..4).all(|k| blended(job, palette, k, x, y, z) == blend_with(job, palette, k, (x, y, z), false))
-            })
-        })
-    })
-}
 /// States around the column: decompressed sections at the centre, neighbours otherwise.
 struct Around<'a> {
     job: &'a MeshJob,
@@ -2352,10 +1992,10 @@ fn mesh_with(job: &MeshJob, t: &Tables, palette: &BiomePalette, min_y: i32, fast
                 }
                 let skip_self = client.map_or(0, |cs| cs.skip_self) & need & !hidden;
                 if skip_self != 0 {
-                    let me = t.block.get(state as usize);
+                    let me = t.skip_group.get(state as usize);
                     for d in Dir::ALL {
                         let n = state_grid[c0.wrapping_add_signed(PAD_STEP[d as usize])];
-                        if skip_self >> d as u8 & 1 == 1 && n != OUTSIDE && t.block.get(n as usize) == me {
+                        if skip_self >> d as u8 & 1 == 1 && n != OUTSIDE && t.skip_group.get(n as usize) == me {
                             hidden |= 1 << d as u8;
                         }
                     }
@@ -2386,7 +2026,7 @@ fn mesh_with(job: &MeshJob, t: &Tables, palette: &BiomePalette, min_y: i32, fast
                         };
                         let same = client.is_some_and(|cs| {
                             cs.skip_self >> cull as u8 & 1 == 1
-                                && t.block.get(n as usize) == t.block.get(state as usize)
+                                && t.skip_group.get(n as usize) == t.skip_group.get(state as usize)
                         });
                         if covered || same || (opaque_leaves && is_leaves(n)) {
                             continue;
@@ -2985,25 +2625,6 @@ mod face_group_tests {
 mod biome_tests {
     use super::*;
 
-    /// Hashed seed of the world seed 12345 (reference obtained with the official server).
-    const SEED: i64 = 293_737_985_876_514_017;
-
-    #[test]
-    fn zoom_matches_official() {
-        // Quarts returned by the official 26.3 server's zoom for these blocks.
-        for (p, q) in [
-            ((0, 64, 0), (-1, 16, -1)),
-            ((13, 70, -7), (2, 17, -3)),
-            ((-101, -60, 255), (-26, -15, 63)),
-            ((1000, 5, -2000), (250, 1, -500)),
-            ((7, -64, 9), (1, -17, 2)),
-            ((-3, 319, 2), (-2, 79, 0)),
-        ] {
-            assert_eq!(biome_zoom(SEED, p.0, p.1, p.2), q, "block {p:?}");
-            assert_eq!(biome_zoom_cached(SEED, p.0, p.1, p.2), q, "block {p:?} (cache)");
-        }
-    }
-
     #[test]
     fn swamp_noise_matches_official() {
         // Biome information noise values (single precision) of the game.
@@ -3033,45 +2654,38 @@ mod biome_tests {
         })
     }
 
+    /// The border between two biomes falls on the block, wherever the section puts it, and the
+    /// blend is the integer average of the blocks in reach. A block of an absent column is plains.
     #[test]
-    fn border_is_jagged_not_aligned_on_cells() {
-        // Central column biome 0, east column biome 1: without zoom the border falls exactly at
-        // x = 16; with the zoom, some blocks on either side take the neighbouring biome.
-        let center = column(0, 0, 0);
-        let east = column(1, 0, 1);
-        let mut job = MeshJob::gather(center, 0, |x, z| (x == 1 && z == 0).then(|| east.clone()));
-        job.biome_zoom_seed = SEED;
-        job.min_y = -64;
+    fn each_block_takes_its_own_biome() {
+        let center = mixed(0, 0, &|x, y, _| u32::from(x >= 5 + (y & 3)));
+        let mut job = MeshJob::gather(center, 0, |x, z| (x == 1 && z == 0).then(|| column(1, 0, 1)));
+        let palette: BiomePalette = vec![[0x11_1111; 4], [0x22_2222; 4], [0x33_3333; 4]];
+        job.plains_biome = 2;
         job.opts.blend = 0;
-        let palette: BiomePalette = vec![[0x11_1111; 4], [0x22_2222; 4]];
-        let mut crossed = 0;
-        // Rows far from the absent north and south columns (otherwise fallback to the raw cell).
-        for z in 4..12 {
-            for x in 12..20 {
-                let c = blended(&job, &palette, 0, x, 70, z);
-                let wq = biome_zoom(SEED, x, 70 - 64, z).0;
-                assert_eq!(c, if wq >= 4 { 0x22_2222 } else { 0x11_1111 }, "block ({x}, {z})");
-                crossed += usize::from((c == 0x22_2222) != (x >= 16));
+        for y in 0..64 {
+            for x in 0..20 {
+                let want = if x >= 5 + (y & 3) { 0x22_2222 } else { 0x11_1111 };
+                assert_eq!(blended(&job, &palette, 0, x, y, 8), want, "block ({x}, {y})");
             }
         }
-        assert!(crossed > 0, "border stayed aligned on the cells");
-        // Absent column (north): plains, never biome 0.
-        job.plains_biome = 1;
-        job.opts.blend = 0;
-        assert_eq!(blended(&job, &palette, 0, 8, 70, -6), 0x22_2222);
-        // The blend equals the naive average without cache.
-        job.opts.blend = 2;
-        assert!(blend_matches_reference(&job, &palette));
+        assert_eq!(blended(&job, &palette, 0, 8, 6, -6), 0x33_3333, "absent column");
+        // Below and above the world: its lowest and highest blocks.
+        assert_eq!([blended(&job, &palette, 0, 5, -9, 8), blended(&job, &palette, 0, 5, 90, 8)], [0x22_2222, 0x11_1111]);
+        // Radius 1 around x = 5, layer 0: one block in three keeps the first biome.
+        job.opts.blend = 1;
+        assert_eq!(blended(&job, &palette, 0, 5, 0, 8), (0x11 + 2 * 0x22) / 3 * 0x01_0101);
     }
 
-    /// Column of 4 sections (bottom of the world −64) whose every quart takes `pick(qx, qy, qz)` (absolute).
+    /// Column of 4 sections whose every block takes `pick(x, y, z)` (y from the bottom of the world).
     fn mixed(x: i32, z: i32, pick: &dyn Fn(i32, i32, i32) -> u32) -> Arc<Column> {
         let sections = (0..4)
             .map(|s| {
                 let mut sec = rc_world::Section::empty(0, 0);
-                let v: Vec<u32> =
-                    (0..64).map(|i| pick(x * 4 + (i & 3), -16 + s * 4 + (i >> 4), z * 4 + ((i >> 2) & 3))).collect();
-                sec.biomes = rc_world::Container::pack(&v, 1, 3, 7);
+                let v: Vec<u32> = (0..4096)
+                    .map(|i| pick(x * 16 + (i & 15), s * 16 + (i >> 8), z * 16 + ((i >> 4) & 15)))
+                    .collect();
+                sec.biomes = rc_world::Container::pack(&v, 1, 8, 7);
                 sec
             })
             .collect();
@@ -3097,18 +2711,16 @@ mod biome_tests {
     }
 
     /// Test tasks: mixed biomes (north column absent, west column swamp), a single
-    /// biome everywhere, swamp everywhere, isolated quarts of another biome (so that some lattice
-    /// cells differ by one corner only); centre at (2, −1) for negative coordinates.
+    /// biome everywhere, swamp everywhere, isolated blocks of another biome; centre at (2, −1) for
+    /// negative coordinates.
     fn tint_jobs() -> Vec<(&'static str, MeshJob)> {
-        let pick = |qx: i32, qy: i32, qz: i32| match (qx.div_euclid(3) + qz.div_euclid(2) + qy.div_euclid(5)).rem_euclid(5) {
+        let pick = |x: i32, y: i32, z: i32| match (x.div_euclid(11) + z.div_euclid(7) + y.div_euclid(5)).rem_euclid(5) {
             4 => 9,
             b => b as u32,
         };
         let (cx, cz) = (2, -1);
         let make = |f: &dyn Fn(i32, i32) -> Option<Arc<Column>>| {
             let mut j = MeshJob::gather(f(cx, cz).expect("centre"), 0, f);
-            j.biome_zoom_seed = SEED;
-            j.min_y = -64;
             j.plains_biome = 1;
             j
         };
@@ -3119,31 +2731,23 @@ mod biome_tests {
         });
         let uniform = make(&|x, z| Some(mixed(x, z, &|_, _, _| 1)));
         let swamp = make(&|x, z| Some(mixed(x, z, &|_, _, _| 2)));
-        let speckle = |qx: i32, qy: i32, qz: i32| u32::from((qx * 7 + qy * 13 + qz * 5) % 17 == 0) * 3;
+        let speckle = |x: i32, y: i32, z: i32| u32::from((x * 7 + y * 13 + z * 5) % 17 == 0) * 3;
         let speckled = make(&|x, z| Some(mixed(x, z, &speckle)));
         vec![("mixed", mixed_job), ("one biome", uniform), ("swamp", swamp), ("speckled", speckled)]
     }
 
-    /// Paths proven: all, none, each alone, all except one, sliding sums from the 1st request,
-    /// the paths before the uniform cells and rows.
+    /// Paths proven: all, none, each alone, all except one, sliding sums from the 1st request.
     fn tint_variants() -> Vec<TintPaths> {
         let (all, old) = (TintPaths::ALL, TintPaths::OLD);
         let mut v = vec![all, old, TintPaths { sliding_sums: 1, ..all }, TintPaths { sliding_sums: 1, ..old }];
         v.extend([
             TintPaths { single_biome_zone: true, ..old },
-            TintPaths { lattice: true, ..old },
             TintPaths { grid: true, ..old },
             TintPaths { column_index: true, ..old },
-            TintPaths { uniform_cells: true, ..old },
-            TintPaths { grid: true, four_block_rows: true, ..old },
             TintPaths { single_biome_zone: false, ..all },
-            TintPaths { lattice: false, ..all },
             TintPaths { grid: false, ..all },
             TintPaths { column_index: false, ..all },
             TintPaths { sliding_sums: 0, ..all },
-            TintPaths { uniform_cells: false, ..all },
-            TintPaths { four_block_rows: false, ..all },
-            TintPaths { uniform_cells: false, four_block_rows: false, ..all },
         ]);
         v
     }
@@ -3171,22 +2775,11 @@ mod biome_tests {
         assert_eq!(tint_matches_reference(&job, &palette, &[TintPaths::ALL], 5), None);
         let grid = TintPaths { grid: true, ..TintPaths::OLD };
         let boxes = TintPaths { sliding_sums: 1, ..TintPaths::ALL };
-        let lattice = TintPaths { lattice: true, ..TintPaths::OLD };
         let (_, mut swamp) = tint_jobs().swap_remove(2);
         swamp.opts.blend = 2;
-        let (_, mut speckled) = tint_jobs().swap_remove(3);
-        speckled.opts.blend = 2;
-        let cells = TintPaths { uniform_cells: true, ..TintPaths::OLD };
-        let rows = TintPaths { grid: true, four_block_rows: true, ..TintPaths::OLD };
-        for (mode, paths, j) in [
-            (1, grid, &job),
-            (2, TintPaths::ALL, &job),
-            (3, boxes, &job),
-            (4, TintPaths::ALL, &swamp),
-            (5, lattice, &job),
-            (6, cells, &speckled),
-            (9, rows, &job),
-        ] {
+        for (mode, paths, j) in
+            [(1, grid, &job), (2, TintPaths::ALL, &job), (3, boxes, &job), (4, TintPaths::ALL, &swamp)]
+        {
             assert_eq!(tint_matches_reference(j, &palette, &[paths], 5), None, "without sabotage {mode}");
             SABOTAGE.set(mode);
             let r = tint_matches_reference(j, &palette, &[paths], 5);
@@ -3195,86 +2788,18 @@ mod biome_tests {
         }
     }
 
-    /// Meshes in a row on one thread keep their buffers: each mesh, with the same seed or another one, still gets the direct colours.
+    /// Meshes in a row on one thread keep their buffers: each mesh, of the same world or another one,
+    /// still gets the direct colours.
     #[test]
     fn tint_successive_meshes_match_reference() {
         let palette = test_palette();
-        for (name, mut job) in tint_jobs() {
-            job.opts.blend = 2;
-            let mut other_seed = tint_jobs().into_iter().find(|j| j.0 == name).expect("same job").1;
-            other_seed.opts.blend = 2;
-            other_seed.biome_zoom_seed = SEED ^ 0x5_deec_e66d;
-            for (k, j) in [&job, &job, &other_seed, &job].into_iter().enumerate() {
+        let mut jobs = tint_jobs();
+        jobs.iter_mut().for_each(|j| j.1.opts.blend = 2);
+        for (i, (name, job)) in jobs.iter().enumerate() {
+            let other = &jobs[(i + 1) % jobs.len()].1;
+            for (k, j) in [job, job, other, job].into_iter().enumerate() {
                 if let Some(e) = tint_matches_reference(j, &palette, &[TintPaths::ALL], 5) {
                     panic!("{name}, mesh {k}: {e}");
-                }
-            }
-        }
-    }
-
-    /// Interleaved timing of the row corners, same process and inputs: the row body, single-block
-    /// zoom ×4 (the work a row replaces).
-    /// `cargo test --release -p rc-mesh --lib row_corners_bench -- --ignored --nocapture`.
-    #[test]
-    #[ignore]
-    fn row_corners_bench() {
-        type Row = (f64, f64, [[f64; 3]; 8]);
-        let rows: Vec<Row> = (0..4096)
-            .map(|i: i32| {
-                let point = |k: i32| (i + (k >> 2), i / 7 + (k >> 1 & 1), k & 1);
-                let offsets = std::array::from_fn(|k| {
-                    let (x, y, z) = point(k as i32);
-                    corner_offsets(SEED, x, y, z)
-                });
-                (f64::from(i & 3) / 4.0, f64::from(i >> 2 & 3) / 4.0, offsets)
-            })
-            .collect();
-        let generic = |r: &[Row]| r.iter().map(|(fy, fz, o)| u64::from(zoom_corners_of_row(*fy, *fz, o)[3])).sum();
-        let single = |r: &[Row]| {
-            r.iter()
-                .map(|(fy, fz, o)| {
-                    let (ay, az) = ((*fy * 4.0) as i32, (*fz * 4.0) as i32);
-                    let offset = |cx: i32, cy: i32, cz: i32| o[(cx * 4 + cy * 2 + cz) as usize];
-                    (0..4).map(|ax| u64::from(zoom_corner_with(ax, ay, az, offset))).sum::<u64>()
-                })
-                .sum()
-        };
-        type Timed<'a> = &'a dyn Fn(&[Row]) -> u64;
-        let variants: [(&str, Timed); 2] = [("row", &generic), ("4 single zooms", &single)];
-        let mut times = vec![Vec::new(); 2];
-        for _ in 0..21 {
-            for (i, (_, f)) in variants.iter().enumerate() {
-                let s = std::time::Instant::now();
-                for _ in 0..100 {
-                    std::hint::black_box(f(std::hint::black_box(&rows)));
-                }
-                times[i].push(s.elapsed().as_secs_f64() * 1e9 / (100.0 * rows.len() as f64));
-            }
-        }
-        for ((name, _), t) in variants.iter().zip(&mut times) {
-            t.sort_by(f64::total_cmp);
-            if !t.is_empty() {
-                eprintln!("{name}: {:.2} / {:.2} ns per row (best / median)", t[0], t[t.len() / 2]);
-            }
-        }
-    }
-
-    /// The four lanes of a row give the corners of the single-block zoom, for every fraction and
-    /// many offset draws (seeds and lattice points).
-    #[test]
-    fn row_corners_match_single_zoom() {
-        for seed in [SEED, -1, 0, 0x5_deec_e66d] {
-            for (cx, cy, cz) in [(0, 0, 0), (-3, 17, 5), (1000, -16, -2000), (7, 3, -9)] {
-                let offsets: [[f64; 3]; 8] = std::array::from_fn(|k| {
-                    let [x, y, z] = cell_corner([cx, cy, cz], k as u8);
-                    corner_offsets(seed, x, y, z)
-                });
-                for (fy, fz) in (0..16).map(|i| (i >> 2, i & 3)) {
-                    let row = zoom_corners_of_row(f64::from(fy) / 4.0, f64::from(fz) / 4.0, &offsets);
-                    for (fx, &corner) in row.iter().enumerate() {
-                        let (ax, ay, az) = (cx * 4 + fx as i32, cy * 4 + fy, cz * 4 + fz);
-                        assert_eq!(corner, zoom_corner(seed, ax, ay, az), "seed {seed} block ({ax}, {ay}, {az})");
-                    }
                 }
             }
         }
@@ -3358,5 +2883,26 @@ mod candidate_tests {
         }
         assert_eq!(solid_mask_of_props(&grid), want);
         assert!(want.iter().any(|&w| w != 0) && want.iter().any(|&w| w != u64::MAX));
+    }
+}
+
+#[cfg(test)]
+mod offset_tests {
+    use super::offset_axis;
+
+    /// Values worked out by hand: exact offset, then nearest fifteenth.
+    #[test]
+    fn the_terrain_holds_offsets_to_the_fifteenth() {
+        let fifteenths = |axis, n| offset_axis((2, 0.25, 0.2), axis, n) * 15.0;
+        // Horizontal: n / 2 − 3.75 fifteenths.
+        for (n, expected) in [(0, -4.0), (1, -3.0), (2, -3.0), (7, 0.0), (8, 0.0), (9, 1.0), (15, 4.0)] {
+            assert!((fifteenths(0, n) - expected).abs() < 1e-5, "x, {n}: {}", fifteenths(0, n));
+            assert_eq!(fifteenths(0, n), fifteenths(2, n));
+        }
+        // Vertical: (n − 15) / 5 fifteenths.
+        for (n, expected) in [(0, -3.0), (2, -3.0), (3, -2.0), (7, -2.0), (8, -1.0), (12, -1.0), (13, 0.0), (15, 0.0)] {
+            assert!((fifteenths(1, n) - expected).abs() < 1e-5, "y, {n}: {}", fifteenths(1, n));
+        }
+        assert_eq!(offset_axis((1, 0.25, 0.2), 1, 0), 0.0);
     }
 }

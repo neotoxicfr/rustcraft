@@ -493,7 +493,7 @@ texture `textures/gui/book.png`, part 192 × 192 at `(L, 2)` with `L = (W − 19
   black text and cursor, no shadow; 1,024 characters and 14 lines max per page. Initial focus
   on the area.
 - Page indicator as in reading (real number of pages). Page buttons (with
-  `page_turn` sound): previous visible if page > 0; next always visible — on the last page it
+  `page_turn` sound): previous visible if page > 0; next visible until page 100 — on the last page it
   adds an empty page (if < 100) and goes there.
 - 98 × 20 buttons at y 196: "Sign" (`book.signButton`) at `(W/2 − 100)` → signing
   screen; "Done" at `(W/2 + 2)` → close then save.
@@ -533,28 +533,23 @@ texture `textures/gui/book.png`, part 192 × 192 at `(L, 2)` with `L = (W − 19
   filtering is active). Text colour: if glowing text → text colour of the dye;
   otherwise "dark" colour = dye colour × 0.4 per component (glowing black:
   `0xFFF0EBCC`, case of in-world rendering).
-- "In-game" screen (gradient, no pause). Title `sign.edit` (hanging: `hanging_sign.edit`)
-  centred at `(W/2, 40)`, white with shadow. "Done" button `(W/2 − 100, H/4 + 144)` 200 × 20,
-  highlighted under the mouse; Tab gives it the focus for good (nothing else can have it) and
-  the space bar then presses it instead of typing, Enter still changes line.
-- Drawing, origin `(W/2, Y)`:
-  - standing or wall sign: Y = 90; background `textures/gui/signs/<wood>.png` (24 × 26) translated
-    by (0, 27) and scaled 3.9, source part `(0, 0, 24, h)` at `(−12, −13)` with h = 12
-    for a wall sign, 26 otherwise; text at scale 0.9765628; line height 10;
-    max line width 90;
-  - hanging: Y = 125; background `textures/gui/hanging_signs/<wood>.png` (16 × 16) translated by
-    (0, −13), scale 4.5, at `(−8, −8)`; text scale 1; line 9; max width 60.
-  - Line i at `(−width/2, 10i − 20)` (resp. `9i − 18`), no shadow, colour above.
-  - Cursor (standard blinking) on the active line: at the end of the line, "append" cursor
-    (underscore); in the middle, opaque vertical bar of the height of a line; selection
-    highlighted. In a right-to-left language, the underscore follows the line as shown, but the
-    bar and the selection are measured on the line as typed. All of it (text, cursors,
-    highlight, input method area) at the scale of the text, laid out in whole units around
-    the origin.
-- Input: Up → previous line (modulo 4), Down or Enter → next, cursor at the end of
-  the line. Standard text editing (clipboard included) refusing any line whose font width
-  would exceed the max width. Each modification **immediately** updates the text of the
+- "In-game" screen (gradient, no pause). Title `sign.edit` (hanging: `hanging_sign.edit`) in the
+  middle of a header of 33 px, white with shadow. "Done" button, 150 × 20, in the middle of a footer
+  of 33 px.
+- Four text fields, one per line, without a frame nor a shadow, their text centred, one under the
+  other in the middle of the width, from `y = H/2 − 46`, 10 px each (hanging: `H/2 − 40`, 9 px each).
+  Each is as wide as the sign's text can be (90; hanging: 60), or as its line at the opening when that
+  is wider, within the screen. In a right-to-left language each line is shown in its reading order.
+- Background, origin `(W/2, H/2)`: standing or wall sign `textures/gui/signs/<wood>.png` (24 × 26)
+  scaled 3.9, source part `(0, 0, 24, h)` at `(−12, −13)` with h = 12 for a wall sign, 26 otherwise;
+  hanging: `textures/gui/hanging_signs/<wood>.png` (16 × 16) scaled 4.5 at `(−8, −16)`.
+- Input: the first line has the focus at the opening. Tab, the arrows and the mouse move it like in any
+  screen, through the lines and the button; Enter in a line goes to the next one (modulo 4), its cursor
+  at its end. A line that loses the focus has its cursor at its end and nothing selected. What would
+  make a line wider, and wider than the sign takes, is refused: the text and the selection stay. The
+  codes of a text pasted are removed whole. Each modification **immediately** updates the text of the
   local block entity (the world's sign shows the input live).
+- A window resized places the screen again; focus, text and selection stay.
 - Tick: if the player is absent, the sign removed or the player farther than the block
   interaction range + 4 → close.
 - On closing (Escape, Done, forced close): **`sign_update`** (server-bound):

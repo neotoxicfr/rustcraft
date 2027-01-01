@@ -54,6 +54,8 @@ pub fn potion_effects(potion: &str) -> &'static [(&'static str, i32, i32)] {
         "weaving" => &[("minecraft:weaving", 3600, 0)],
         "oozing" => &[("minecraft:oozing", 3600, 0)],
         "infested" => &[("minecraft:infested", 3600, 0)],
+        "freezing" => &[("minecraft:freezing", 900, 0)],
+        "long_freezing" => &[("minecraft:freezing", 1800, 0)],
         _ => &[],
     }
 }
@@ -141,9 +143,9 @@ impl Server {
                     self.chorus_teleport_mob(m, eff["diameter"].as_f64().unwrap_or(16.0), trail);
                 }
                 "play_sound" => {
-                    if let Some(snd) = eff["sound"].as_str() {
+                    if let Some(snd) = crate::sound_word::sound_word(&eff["sound"]) {
                         let cat = Self::mob_sound_source(m);
-                        self.play_sound(snd, cat, m.pos(), 1.0, 1.0);
+                        self.play_sound(&snd, cat, m.pos(), 1.0, 1.0);
                     }
                 }
                 _ => {}
@@ -186,8 +188,8 @@ impl Server {
                     self.chorus_teleport(eff["diameter"].as_f64().unwrap_or(16.0), trail);
                 }
                 "play_sound" => {
-                    if let Some(snd) = eff["sound"].as_str() {
-                        self.play_sound(snd, 7, self.pos, 1.0, 1.0);
+                    if let Some(snd) = crate::sound_word::sound_word(&eff["sound"]) {
+                        self.play_sound(&snd, 7, self.pos, 1.0, 1.0);
                     }
                 }
                 _ => {}

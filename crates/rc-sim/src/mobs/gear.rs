@@ -225,8 +225,8 @@ impl Server {
         if let Some(e) = &wearable
             && e.slot == k
             && !m.x.silent
+            && let Some(sound) = equip_sound(m, k, e)
         {
-            let sound = equip_sound(m, k, e);
             let seed = m.rng.next_long();
             self.mob_sound_with_seed(m, &sound, seed);
         }
@@ -265,10 +265,10 @@ impl Server {
 
     /// Sound at a mob's position, in its sound source, with a seed drawn by the caller.
     fn mob_sound_with_seed(&self, m: &Mob, name: &str, seed: i64) {
-        use rc_proto_v777::play::{SoundPacket, SoundRef};
-        let Some(id) = self.sound_id(name) else { return };
+        use rc_packets::play::SoundPacket;
+        let Some(sound) = self.sound_ref(name) else { return };
         let _ = self.send(rc_client::Event::Sound(SoundPacket {
-            sound: SoundRef::Id(id),
+            sound,
             category: Self::mob_sound_source(m),
             pos: Some(m.pos()),
             entity: None,
@@ -279,12 +279,12 @@ impl Server {
     }
 }
 
-/// Equip sound of stack `e` put in slot `k` of `m`: the saddle has the species' own sound, every
-/// other slot the stack's (the generic armor sound when the component names none).
-fn equip_sound(m: &Mob, k: usize, e: &super::mounts::feed::Equippable) -> String {
+/// Equip sound of stack `e` put in slot `k` of `m`: the stack's, none when its component names
+/// none. A saddle that keeps the usual sound takes the species' own.
+fn equip_sound(m: &Mob, k: usize, e: &super::mounts::feed::Equippable) -> Option<String> {
     use super::species::Kind;
     let saddle = match m.kind {
-        _ if k != super::mounts::SADDLE => None,
+        _ if k != super::mounts::SADDLE || e.sound.as_deref() != Some("minecraft:entity.horse.saddle") => None,
         Kind::Camel => Some("minecraft:entity.camel.saddle"),
         Kind::CamelHusk => Some("minecraft:entity.camel_husk.saddle"),
         Kind::Strider => Some("minecraft:entity.strider.saddle"),
@@ -296,10 +296,7 @@ fn equip_sound(m: &Mob, k: usize, e: &super::mounts::feed::Equippable) -> String
         kind if super::mounts::handles(kind) => Some("minecraft:entity.horse.saddle"),
         _ => None,
     };
-    match saddle {
-        Some(name) => name.to_owned(),
-        None => e.sound.clone().unwrap_or_else(|| "minecraft:item.armor.equip_generic".to_owned()),
-    }
+    saddle.map(str::to_owned).or_else(|| e.sound.clone())
 }
 
 /// Break event of each slot (main hand, off hand, feet, legs, chest, head, body, saddle).

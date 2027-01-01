@@ -683,9 +683,8 @@ pub(crate) fn section_has_random_ticks(
     (0..4096).any(|i| random_ticks(sec.blocks.get(i)))
 }
 
-/// Names of the fluid types (indices of `Fluid::type_id`).
-pub(crate) const FLUID_NAMES: [&str; 5] =
-    ["minecraft:empty", "minecraft:water", "minecraft:flowing_water", "minecraft:lava", "minecraft:flowing_lava"];
+/// Names of the fluids (indices of `Fluid::kind`).
+pub(crate) const FLUID_NAMES: [&str; 3] = ["minecraft:empty", "minecraft:water", "minecraft:lava"];
 
 /// Index in `names` (written with their namespace) of the fluid `name`, with or without its own.
 pub(crate) fn fluid_index(names: &[&str], name: &str) -> Option<u32> {
@@ -728,9 +727,6 @@ impl Server {
         let mut clock = BlockPhaseTime::default();
         self.bs.handling_tick = true;
         let now = self.time;
-        // The debug world has neither scheduled ticks, nor spawns, nor random ticks: its blocks
-        // cannot change, a leaf that decays there would drop its loot again and again.
-        let live = !self.debug_world;
         // L9-TICK: the pearl and portal tickets created during the previous tick apply (between
         // two ticks).
         self.proj.pearl_tickets_apply();
@@ -743,9 +739,7 @@ impl Server {
         let (centers, ticking) = clock.count(|| {
             let centers = self.sim_centers();
             let ticking = self.ticking_chunks_with(&centers, paths.simulated_candidates, &mut scratch);
-            if live {
-                self.run_scheduled_ticks(now, &ticking, paths.tick_queue_candidates);
-            }
+            self.run_scheduled_ticks(now, &ticking, paths.tick_queue_candidates);
             (centers, ticking)
         });
         if world {
@@ -757,18 +751,16 @@ impl Server {
         self.purge_tickets(now);
         // The chunks' new states: entities whose chunk ticks again join the entity list.
         self.walk_rejoin();
-        if world && live {
+        if world {
             // Then the spawning chunks (thunder, natural spawns).
             self.natural_spawn_tick();
         }
         #[cfg(test)]
         crate::server::phase("random");
-        if live {
-            clock.count(|| self.run_random_ticks(&ticking, &centers, &mut scratch));
-        }
+        clock.count(|| self.run_random_ticks(&ticking, &centers, &mut scratch));
         scratch.recycle(ticking);
         self.bs.tick_scratch = scratch;
-        if world && live {
+        if world {
             // 9. Then the special spawners (phantoms, patrols, cats, siege, trader).
             self.custom_spawners_tick();
         }
@@ -854,7 +846,7 @@ impl Server {
         self.bs.fluid_ticks.collect(now, 65536, ticking, by_candidates);
         while let Some(t) = self.bs.fluid_ticks.pop_next() {
             let s = self.get(t.pos);
-            if u32::from(self.fluid_of(s).type_id()) == t.kind {
+            if u32::from(self.fluid_of(s).kind) == t.kind {
                 self.fluid_tick(s, t.pos);
             }
         }

@@ -16,7 +16,7 @@ way (items, signs, entities, map, scoreboard, border, dragon fight...).
   Players and saved data keep the version they were written with, as in the game: they are converted
   when they are read.
 
-From the root of the repository, with the official game 26.3 installed (no world is played and no
+From the root of the repository, with the official game 26.4.1 installed (no world is played and no
 server is started):
 
 ```

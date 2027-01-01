@@ -33,8 +33,8 @@ fn edge_column(z: i32, y: i32) -> [i32; 3] {
 
 /// New flat world without structures, opened; `keep`: cap of the generator's table.
 fn flat_world(tag: &str, keep: usize) -> (Server, std::path::PathBuf, Arc<VersionData>) {
-    let data = Arc::new(rc_testdata::version_data().expect("26.3 data missing (rc-data cache and client jar)"));
-    crate::registries::client_jar(&data).expect("26.3 client jar missing");
+    let data = Arc::new(rc_testdata::version_data().expect("game data missing (rc-data cache and client jar)"));
+    crate::registries::client_jar(&data).expect("client jar missing");
     let dir =
         rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gen-server-changes-{tag}-{}", std::process::id())));
     let mut w = crate::newworld::NewWorld::new(tag);

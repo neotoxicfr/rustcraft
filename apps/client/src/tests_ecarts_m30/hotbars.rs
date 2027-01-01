@@ -1,6 +1,8 @@
 //! Items of the texts and of the server dialogs: their components read from the saved form.
 
 use super::*;
+use rc_proto::varint::write_varint;
+
 use crate::creative::Received;
 use crate::tooltips::test_fixture::TooltipWorld;
 
@@ -34,7 +36,7 @@ fn string(s: &str) -> Vec<u8> {
 /// The stack as the network writes it, read back by the decoder of the received stacks.
 fn decoded(world: &TooltipWorld, s: &ItemStack) -> Option<ItemStack> {
     let names = |r: &str| world.data.registry(r).expect("registry").entries.clone();
-    let codec = rc_proto_v777::item::ItemCodec::new(
+    let codec = rc_packets::item::ItemCodec::new(
         &names("minecraft:data_component_type"),
         &names("minecraft:consume_effect_type"),
     );
@@ -112,11 +114,11 @@ fn shown_components_give_the_network_bytes() {
             ]
             .concat(),
         ),
-        // Names alone, then a whole profile and its skin.
+        // Names alone, then a whole profile and its skin. The game reads its id as four integers.
         ("profile", r#""Alex""#, [vec![0, 1], string("Alex"), vec![0, 0, 0, 0, 0, 0]].concat()),
         (
             "profile",
-            r#"{"name":"Alex","id":"01234567-89ab-cdef-0011-223344556677","model":"slim","texture":"skins/a",
+            r#"{"name":"Alex","id":[19088743,-1985229329,1122867,1146447479],"model":"slim","texture":"skins/a",
                 "properties":[{"name":"textures","value":"e30=","signature":"s"}]}"#,
             [
                 vec![1],
@@ -183,7 +185,7 @@ fn shown_components_give_the_network_bytes() {
                 string("lit"),
                 vec![1],
                 string("true"),
-                vec![1, 10, 0, 1, component("damage"), 3, 2],
+                vec![1, 10, 3, 0, 1, b'a', 0, 0, 0, 1, 0, 1, component("damage"), 3, 2],
                 vec![0, component("custom_name"), 10, 0, 1, predicate("damage"), 10, 0],
                 vec![0; 5],
             ]
@@ -221,8 +223,9 @@ fn shown_components_give_the_network_bytes() {
     }
 }
 
-/// An unreadable component leaves the others in place in a text, but refuses a saved stack, which the
-/// next save would write back without it. Bytes of the saved file mean nothing in a text.
+/// An unreadable component leaves the others in place, in a text and in a saved stack: the game answers
+/// `{id:"stick",components:{nope:1}}` with an error and the stack without it. Enchantments that are not
+/// known leave the others, here none. Bytes of the saved file mean nothing in a text.
 #[test]
 fn an_unreadable_component_is_left_out_of_a_shown_stack() {
     let world = TooltipWorld::new();
@@ -231,14 +234,15 @@ fn an_unreadable_component_is_left_out_of_a_shown_stack() {
     let components =
         nbt(r#"{"enchantments":{"mod:unknown":1},"mod:component":{},"damage":3,"!minecraft:tool":{},"!mod:other":{}}"#);
     let s = shown_stack("minecraft:diamond_pickaxe", 2, Some(&components), &names).expect("known item");
-    assert_eq!((s.count, s.added.len(), s.removed.len()), (2, 1, 1));
-    assert_eq!(&s.added[0].1[..], &[3]);
+    assert_eq!((s.count, s.added.len(), s.removed.len()), (2, 2, 1));
+    assert_eq!((&s.added[0].1[..], &s.added[1].1[..]), (&[3][..], &[0][..]));
     let saved = Nbt::Compound(vec![
         ("id".into(), Nbt::String("minecraft:diamond_pickaxe".into())),
+        ("count".into(), Nbt::Int(2)),
         ("components".into(), components),
     ]);
-    assert_eq!(stack_from_nbt(&saved, &names), None);
-    let raw = Nbt::Compound(vec![(format!("{RAW}minecraft:damage"), Nbt::ByteArray(vec![0xff; 3]))]);
+    assert_eq!(stack_from_nbt(&saved, &names), Some(s));
+    let raw = Nbt::Compound(vec![(format!("{SAVED_AS_NETWORK}minecraft:damage"), Nbt::ByteArray(vec![0xff; 3]))]);
     assert_eq!(shown_stack("stone", 1, Some(&raw), &names).map(|s| s.added.len()), Some(0));
     assert_eq!(shown_stack("mod:gem", 1, None, &names), None);
     assert_eq!(shown_stack("stone", 0, None, &names), None);
@@ -258,7 +262,7 @@ fn nested_stacks_are_bounded() {
         }
         v.get("components").cloned()
     };
-    let deep = shown_stack("bundle", 1, bundles(MAX_NESTING).as_ref(), &names).expect("known item");
+    let deep = shown_stack("bundle", 1, bundles(8).as_ref(), &names).expect("known item");
     assert_eq!(decoded(&world, &deep), Some(deep));
     shown_stack("bundle", 1, bundles(300).as_ref(), &names).expect("known item");
 }

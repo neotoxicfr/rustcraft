@@ -371,6 +371,6 @@ mod tests {
         assert_eq!(saved.get("Pose"), Some(&Nbt::Compound(expected)));
         let mut sent = Vec::new();
         stand::meta(&given, &mut sent);
-        assert!(sent.contains(&(16, rc_proto_v777::entity::Meta::Rotations([30.0, 0.0, 0.0]))), "head angle sent");
+        assert!(sent.contains(&(16, rc_packets::entity::Meta::Rotations([30.0, 0.0, 0.0]))), "head angle sent");
     }
 }

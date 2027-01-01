@@ -10,14 +10,14 @@ use crate::decor_data::DecorData;
 
 /// The client jar alone: the readers read nothing else.
 fn jar() -> Option<PathBuf> {
-    rc_testdata::need(rc_data::locate("26.3").ok().map(|i| i.client_jar).filter(|p| p.is_file()), "jar client 26.3")
+    rc_testdata::need(rc_data::locate(rc_data::game::VERSION).ok().map(|i| i.client_jar).filter(|p| p.is_file()), "client jar")
 }
 
 /// Jar, reports folder and version data of the world data (all three needed to load it).
 fn inputs() -> Option<(PathBuf, PathBuf, rc_data::VersionData)> {
     let jar = jar()?;
     let v = rc_testdata::version_data()?;
-    let reports = rc_data::cache_root().join("26.3").join("generated").join("reports");
+    let reports = rc_data::cache_root().join(rc_data::game::VERSION).join("generated").join("reports");
     Some((jar, reports, v))
 }
 

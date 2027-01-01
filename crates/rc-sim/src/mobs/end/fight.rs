@@ -6,7 +6,7 @@
 
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::BossOp;
+use rc_packets::play::BossOp;
 
 use super::super::bar_viewers::BarViewers;
 use super::super::jrand::JRand;

@@ -1504,7 +1504,7 @@ pub(crate) mod tests {
 
     /// The most recent `<prefix>*.bin` file in the real cache folder.
     fn newest_real(prefix: &str) -> Option<PathBuf> {
-        let dir = rc_data::cache_root().join("26.3");
+        let dir = rc_data::cache_root().join(rc_data::game::VERSION);
         let mut v: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(dir)
             .ok()?
             .flatten()
@@ -1597,6 +1597,10 @@ pub(crate) mod tests {
         let bytes: Vec<Vec<u8>> =
             names.iter().filter_map(|n| s.sections.get(*n).and_then(|&(o, l)| s.read_range_zeroed(o, l))).collect();
         if bytes.len() != names.len() {
+            return;
+        }
+        // Of other code than this one: said, or refused, by `real_section`.
+        if !with_codec((false, false), || bytes.iter().enumerate().all(|(i, b)| dec_one(i, b))) {
             return;
         }
         fn dec_one(i: usize, b: &[u8]) -> bool {

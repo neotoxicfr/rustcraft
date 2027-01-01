@@ -1,10 +1,10 @@
 # Rustcraft
 
-**Minecraft: Java Edition 26.3 rewritten in Rust: the client and its integrated server, built to play the same game, faster.**
+**Minecraft: Java Edition 26.4.1 rewritten in Rust: the client and its integrated server, built to play the same game, faster.**
 
 ![Rust 1.99](https://img.shields.io/badge/Rust-1.99-orange?logo=rust)
-![Minecraft Java 26.3](https://img.shields.io/badge/Minecraft_Java-26.3-62B47A)
-![Protocol 777](https://img.shields.io/badge/protocol-777-blue)
+![Minecraft Java 26.4.1](https://img.shields.io/badge/Minecraft_Java-26.4.1-62B47A)
+![Protocol 779](https://img.shields.io/badge/protocol-779-blue)
 ![wgpu: Vulkan or DX12](https://img.shields.io/badge/render-Vulkan_%7C_DX12-AC162C?logo=vulkan)
 ![Windows and Linux](https://img.shields.io/badge/platform-Windows_%7C_Linux-0078D6)
 
@@ -33,7 +33,7 @@ numbers below come from that list.
 | Fidelity to the official game | every audit mission is fixed and merged; what is left are minor details, and the differences found by playing the same scenes in both games ([tools/compare](tools/compare/README.md)) |
 | Performance work | **133 of 236** missions of the current optimisation pass done, each one measured |
 | Tests | about **7,800** automated tests, many of them compared bit for bit with the official game |
-| Conversion of older worlds | every world since 1.2.1 is upgraded to 26.3 as the game does it; one from before 1.2 is refused, as the game does too |
+| Conversion of older worlds | every world since 1.2.1 is upgraded to 26.4.1 as the game does it; one from before 1.2 is refused, as the game does too |
 | Narrator | done: screens, chat, announcements; voice of Linux not tried yet |
 | Shaders and screen effects of resource packs | done, terrain included; Rustcraft says when it leaves some of them out. OptiFine and Iris shader packs are something else and are not supported |
 | Render distance beyond 32 chunks, distant terrain | planned as extra options, off by default; not started |
@@ -163,7 +163,7 @@ You need:
 
 ### 1. Prepare the official game
 
-In the launcher, start the official **26.3** release **once**, then close it. The launcher downloads
+In the launcher, start the official **26.4.1** release **once**, then close it. The launcher downloads
 the game's files; Rustcraft reads them on your machine.
 
 ### 2. Get Rustcraft
@@ -176,7 +176,7 @@ release matches your version, or [build it](#build). Put it in a folder that sta
 ### 3. Add it to the launcher
 
 1. In the launcher, open **Installations**, then **New installation**.
-2. **Name**: `Rustcraft`. **Version**: `release 26.3`.
+2. **Name**: `Rustcraft`. **Version**: `release 26.4.1`.
 3. Open **More options**. Under **Java executable**, choose `rustcraft.exe` on Windows, or
    `rustcraft.sh` on Linux.
 4. Click **Create**, then **Play**.
@@ -210,7 +210,7 @@ ALSA and udev development packages). The Linux launch script is in [packaging/li
 | `rc-app` ([`apps/client`](apps/client)) | the client: window, rendering, interface, game loop |
 | `rc-sim`, `rc-light` | the integrated server's simulation, lighting |
 | `rc-worldgen` | world generation |
-| `rc-net`, `rc-proto`, `rc-proto-v777`, `rc-client` | networking, encryption, protocol 777 |
+| `rc-net`, `rc-proto`, `rc-packets`, `rc-client` | networking, encryption, protocol 779 |
 | `rc-world`, `rc-mesh`, `rc-physics`, `rc-env` | world data, meshing, physics, environment |
 | `rc-assets`, `rc-data` | resources and game data read from the player's own installation |
 | `rc-text`, `rc-audio`, `rc-commands` | text and translations, sound, command tree |

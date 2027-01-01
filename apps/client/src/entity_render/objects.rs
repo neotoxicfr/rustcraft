@@ -8,8 +8,8 @@
 //! item with the wanted matrix.
 
 use rc_assets::geom::Dir;
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::Meta;
+use rc_packets::item::ItemStack;
 
 use super::*;
 
@@ -336,6 +336,7 @@ pub(super) fn object_kind(k: &str) -> bool {
     matches!(
         k,
         "snowball"
+            | "ice_ball"
             | "egg"
             | "ender_pearl"
             | "eye_of_ender"
@@ -419,6 +420,7 @@ pub(super) fn shadow(k: &str) -> Option<(f32, f32)> {
         | "glow_item_frame"
         | "leash_knot"
         | "snowball"
+        | "ice_ball"
         | "egg"
         | "ender_pearl"
         | "eye_of_ender"
@@ -702,7 +704,7 @@ impl EntityRenderer {
         let t = Mat4::from_translation(Vec3::from(rel));
         let age = e.age as f32 + pt;
         Some(match k {
-            "snowball" | "egg" | "ender_pearl" | "eye_of_ender" | "splash_potion" | "lingering_potion"
+            "snowball" | "ice_ball" | "egg" | "ender_pearl" | "eye_of_ender" | "splash_potion" | "lingering_potion"
             | "experience_bottle" | "fireball" | "small_fireball" => {
                 // Hidden at the start: not stuck to the shooter's screen.
                 let d2: f64 = (0..3).map(|i| (p[i] - cam[i]).powi(2)).sum();
@@ -714,6 +716,7 @@ impl EntityRenderer {
                     "fireball" => ("minecraft:fire_charge", 3.0, true),
                     "small_fireball" => ("minecraft:fire_charge", 0.75, true),
                     "snowball" => ("minecraft:snowball", 1.0, false),
+                    "ice_ball" => ("minecraft:ice_ball", 1.0, false),
                     "egg" => ("minecraft:egg", 1.0, false),
                     "ender_pearl" => ("minecraft:ender_pearl", 1.0, false),
                     "splash_potion" => ("minecraft:splash_potion", 1.0, false),
@@ -1281,7 +1284,7 @@ impl EntityRenderer {
     }
 
     /// World tint of a moving block drawn as `states` (pushed, falling, transient). The biome
-    /// colours cost a blur zoom per block and per frame, so with `BLOCKTINTLAZY` they are only
+    /// colours cost a world read per block and per frame, so with `BLOCKTINTLAZY` they are only
     /// read when one of the states takes them; otherwise `UNREAD_BIOME`, which `block_tint`
     /// never looks at for these states.
     pub(super) fn world_tint(&self, states: &[u32], biome_colours: impl FnOnce() -> [u32; 4]) -> BlockTint {
@@ -2559,7 +2562,7 @@ mod display_tests {
     use super::*;
     use crate::entities::Entities;
     use rc_client::EntityEvent;
-    use rc_proto_v777::entity::{AddEntity, Meta};
+    use rc_packets::entity::{AddEntity, Meta};
 
     /// A block display spawned (id 7), with no data received.
     fn display() -> Entities {

@@ -55,9 +55,9 @@ fn the_screens_under_a_dialog_leave_with_it() {
 /// opened or closed, the inventory of a mount; the loading of a world alone spares the chat.
 #[test]
 fn the_events_that_clear_the_screen() {
-    let height = rc_proto_v777::config::DimensionHeight { min_y: -64, height: 384, nether_light: false };
+    let height = rc_packets::config::DimensionHeight { min_y: -64, height: 384, nether_light: false };
     let overworld = || "minecraft:overworld".to_owned();
-    let login = rc_proto_v777::config::Login {
+    let login = rc_packets::config::Login {
         player_id: 1,
         hardcore: false,
         dimensions: Vec::new(),
@@ -67,13 +67,11 @@ fn the_events_that_clear_the_screen() {
         reduced_debug_info: false,
         show_death_screen: true,
         limited_crafting: false,
-        spawn: rc_proto_v777::config::SpawnInfo {
+        spawn: rc_packets::config::SpawnInfo {
             dimension_type: 0,
             dimension: overworld(),
-            hashed_seed: 0,
             game_mode: 0,
             previous_game_mode: None,
-            debug: false,
             flat: false,
             last_death: None,
             portal_cooldown: 0,

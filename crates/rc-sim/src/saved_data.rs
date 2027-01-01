@@ -3,7 +3,7 @@
 //! current data version. The game leaves each at the version its content was last changed in, so an
 //! up-to-date world holds older ones.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
@@ -12,23 +12,36 @@ use rc_proto::nbt::Nbt;
 
 use crate::{Error, nbtio};
 
-/// Files that could not be converted (see [`Outcome::TooOld`]), met by [`read`]: the world opens without them, and
-/// nothing is written over them ([`is_kept`]).
-static KEPT: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+/// Files that could not be converted (see [`Outcome::TooOld`]), met by [`read`], and their data version:
+/// the world does not open without those read at its opening ([`refuse_kept`]), and nothing is written
+/// over them ([`is_kept`]).
+static KEPT: Mutex<BTreeMap<PathBuf, i32>> = Mutex::new(BTreeMap::new());
 
-fn kept() -> std::sync::MutexGuard<'static, BTreeSet<PathBuf>> {
+fn kept() -> std::sync::MutexGuard<'static, BTreeMap<PathBuf, i32>> {
     KEPT.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Whether the file at `path` is to stay as it is on the disk.
 pub(crate) fn is_kept(path: &Path) -> bool {
-    kept().contains(path)
+    kept().contains_key(path)
 }
 
 /// `world` is about to be opened: which of its files are to stay is found again as they are read. Its
 /// folder may no longer hold those of its last opening (world deleted, and another made in its place).
 pub(crate) fn forget_kept(world: &Path) {
-    kept().retain(|path| !path.starts_with(world));
+    kept().retain(|path, _| !path.starts_with(world));
+}
+
+/// `world` is opening and its files are read: it does not go on with the values of a new world in the
+/// place of those of a file that could not be converted.
+pub(crate) fn refuse_kept(world: &Path) -> Result<(), Error> {
+    let kept = kept();
+    let Some((path, version)) = kept.iter().find(|(path, _)| path.starts_with(world)) else { return Ok(()) };
+    Err(Error::Refused(format!(
+        "{} is of data version {version}: open the world first with the official game {}",
+        path.display(),
+        rc_data::game::VERSION
+    )))
 }
 
 /// Root compound of a saved data file, at the current data version. `None`: no file, or, like in the
@@ -53,14 +66,17 @@ pub(crate) fn read(path: &Path, kind: SavedData) -> Option<Nbt> {
             eprintln!("singleplayer: saved data unreadable: {}: {failure}", path.display());
             None
         }
-        // The only rule the map counter ever goes through puts it under `data`. Left unread, it would
-        // give the new maps the numbers of the old ones.
+        // The only rule the map counter ever goes through (1.13) puts it under `data`, where that of a
+        // later version already is. Left unread, it would give the new maps the numbers of the old ones.
         Outcome::TooOld(_) if kind == FileKind::SavedData(SavedData::MapIndex) => {
+            if matches!(root.get("data"), Some(Nbt::Compound(_))) {
+                return Some(root);
+            }
             Some(Nbt::Compound(vec![("data".into(), root)]))
         }
         Outcome::TooOld(version) => {
             eprintln!("singleplayer: {}: data version {version} not read, left as it is", path.display());
-            kept().insert(path.to_owned());
+            kept().insert(path.to_owned(), version);
             None
         }
     }
@@ -93,7 +109,8 @@ pub(crate) fn current_json(kind: FileKind, path: &Path, text: Vec<u8>) -> Result
         }
         Outcome::TooOld(version) => Err(Error::Refused(format!(
             "player with statistics or advancements of data version {version}: enter the world first with the \
-             official game 26.3"
+             official game {}",
+            rc_data::game::VERSION
         ))),
     }
 }
@@ -109,8 +126,8 @@ fn json_text(root: &Nbt) -> String {
 }
 
 /// Generation settings of a world (the `data` of `data/minecraft/world_gen_settings.dat`), of which
-/// this is the one reading. Like the game: as they are, only the move of an old world's files brings
-/// them to this version; and whole, or not at all. [`Error::Refused`]: they list dimensions, but no
+/// this is the one reading. Like the game: brought to this version as they are read; and whole, or
+/// not at all. [`Error::Refused`]: they list dimensions, but no
 /// overworld that can be read ([`refuses_the_world`]).
 pub fn world_gen_settings(world: &Path) -> Result<Nbt, Error> {
     world_gen_settings_under(world, |_| Ok(()))
@@ -126,7 +143,14 @@ pub(crate) fn world_gen_settings_under(
     let path = world.join("data").join("minecraft").join("world_gen_settings.dat");
     let told = |why: &str| format!("{}: {why}", path.display());
     let unread = |why: &str| Error::Format(told(why));
-    let root = nbtio::read_dat(&path)?;
+    let mut root = nbtio::read_dat(&path)?;
+    let kind = FileKind::SavedData(SavedData::WorldGenSettings);
+    let from = rc_datafix::data_version(&root, kind);
+    match nbtio::upgrade_from(kind, &mut root, from, &Default::default()) {
+        Outcome::Current | Outcome::Newer(_) | Outcome::Upgraded(_) => {}
+        Outcome::Failed(failure) => return Err(unread(&failure.to_string())),
+        Outcome::TooOld(version) => return Err(Error::Refused(told(&format!("data version {version} not read")))),
+    }
     let settings = root.get("data").cloned().ok_or_else(|| unread("no data"))?;
     let Some(Nbt::Compound(dimensions)) = settings.get("dimensions") else { return Err(unread("no dimensions")) };
     let overworld = dimensions.iter().find(|(name, _)| name == crate::dims::OVERWORLD);

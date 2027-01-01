@@ -81,7 +81,7 @@ impl Atlases {
         settings: AtlasSettings,
     ) -> Result<Atlases, String> {
         let compiler = Compiler::open().ok_or("the compiler of the game is missing")?;
-        let table = rc_data::shader_table("26.3").map_err(|e| e.to_string())?;
+        let table = rc_data::shader_table(rc_data::game::VERSION).map_err(|e| e.to_string())?;
         let globals = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("values of the frame for the sprites"),
             contents: &padded(&FrameValues::default()),

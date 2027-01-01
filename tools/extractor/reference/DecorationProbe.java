@@ -5,7 +5,11 @@
 //
 //     DecorationProbe FOLDER SEED:CX:CZ...                    each of these chunks
 //     DecorationProbe FOLDER force:FEATURE:TRIES SEED:CX:CZ...   one feature, tried again and again, instead
+//     DecorationProbe FOLDER mix:NAME:BIOME:FEATURE=TRIES,...[:LITTER] SEED:CX:CZ...   several, one after the other,
+//                                                             in this biome everywhere; LITTER: blocks, any state of
+//                                                             which takes one cell in three from y = -60 to -21
 //     DecorationProbe FOLDER area:SEED:X0:Z0:X1:Z1            chunks one after the other, row by row, x growing
+//     DecorationProbe FOLDER structures:SEED:RADIUS           the structures that start around the origin, not placed
 
 import java.io.*;
 import java.lang.reflect.*;
@@ -75,21 +79,25 @@ public class DecorationProbe {
     }
     static DimensionType overworldType;
 
-    static String FORCE = null;
-    static int FORCE_N = 0;
+    /// What names the files, the biome put everywhere (null: those of the terrain), the features and their tries.
+    static String FORCE = null, FORCED_BIOME = null;
+    static final Map<String, Integer> TRIES = new LinkedHashMap<>();
+    static final List<BlockState> LITTER = new ArrayList<>();
 
-    /// One placed feature, FORCE_N tries of it: feature seeds (decoration, 1000 + k, 99).
+    /// Each placed feature, again and again: feature seeds (decoration, 1000 + k, 99).
     static void forcePlace(NoiseBasedChunkGenerator gen, Region region, ProtoChunk chunk) {
-        PlacedFeature wanted = access.lookupOrThrow(Registries.PLACED_FEATURE).getValue(Identifier.parse(FORCE));
         BlockPos corner = chunk.getPos().getWorldPosition().atY(MIN_Y);
         WorldgenRandom draws = new WorldgenRandom(new XoroshiroRandomSource(0L));
         long ofChunk = draws.setDecorationSeed(region.seed, corner.getX(), corner.getZ());
         var placer = new net.minecraft.world.level.levelgen.placement.FeaturePlacer(region.self, gen);
-        for (int k = 0; k < FORCE_N; k++) {
-            region.self.setCurrentlyGenerating(() -> " / " + FORCE + "]");
-            draws.setFeatureSeed(ofChunk, 1000 + k, 99);
-            placer.placeWithBiomeCheck(wanted, draws, corner);
-        }
+        TRIES.forEach((name, tries) -> {
+            PlacedFeature wanted = access.lookupOrThrow(Registries.PLACED_FEATURE).getValue(Identifier.parse(name));
+            for (int k = 0; k < tries; k++) {
+                region.self.setCurrentlyGenerating(() -> " / " + name + "]");
+                draws.setFeatureSeed(ofChunk, 1000 + k, 99);
+                placer.placeWithBiomeCheck(wanted, draws, corner);
+            }
+        });
         region.self.setCurrentlyGenerating(null);
     }
 
@@ -108,7 +116,6 @@ public class DecorationProbe {
         final ChunkPos center;
         final long seed;
         final RandomSource random;
-        final BiomeManager biomeManager;
         final BiomeSource source;
         final RandomState rs;
         final WorldGenTickAccess<Block> blockTicks;
@@ -126,7 +133,6 @@ public class DecorationProbe {
             this.source = source;
             this.random = rs.getOrCreateRandomFactory(Identifier.withDefaultNamespace("worldgen_region_random")).at(center.getWorldPosition());
             this.self = (WorldGenLevel) Proxy.newProxyInstance(DecorationProbe.class.getClassLoader(), new Class<?>[]{WorldGenLevel.class}, this);
-            this.biomeManager = new BiomeManager(self, BiomeManager.obfuscateSeed(seed));
             this.blockTicks = new WorldGenTickAccess<>(p -> chunk(p).getBlockTicks());
             this.fluidTicks = new WorldGenTickAccess<>(p -> chunk(p).getFluidTicks());
         }
@@ -162,8 +168,7 @@ public class DecorationProbe {
                 case "toString": return "Region" + center;
                 case "getSeed": return seed;
                 case "getRandom": return random;
-                case "getBiomeManager": return biomeManager;
-                case "getUncachedNoiseBiome": return source.createUncachedResolver(rs).getNoiseBiome((int) a[0], (int) a[1], (int) a[2]);
+                case "getUncachedBiome": return new BiomeManager(source.createUncachedResolver(rs), BiomeManager.obfuscateSeed(seed)).getBiome((int) a[0], (int) a[1], (int) a[2]);
                 case "getLightEngine": return LevelLightEngine.EMPTY;
                 case "getSkyDarken": return 0;
                 case "isClientSide": return false;
@@ -266,7 +271,37 @@ public class DecorationProbe {
         int qx0 = c.getPos().x() * 4, qz0 = c.getPos().z() * 4;
         for (int qy = MIN_Y >> 2; qy < (MIN_Y + HEIGHT) >> 2; qy++)
             for (int qz = 0; qz < 4; qz++)
-                for (int qx = 0; qx < 4; qx++) o.writeByte(biomeIndex.get(c.getNoiseBiome(qx0 + qx, qy, qz0 + qz)));
+                for (int qx = 0; qx < 4; qx++) o.writeByte(biomeIndex.get(c.getNoiseBiomeChunk().getNoiseBiome(qx0 + qx, qy, qz0 + qz)));
+        byte[] each = new byte[SIZE];
+        int i = 0;
+        for (int y = MIN_Y; y < MIN_Y + HEIGHT; y++)
+            for (int z = 0; z < 16; z++)
+                for (int x = 0; x < 16; x++) each[i++] = (byte) (int) biomeIndex.get(c.getBiome(qx0 * 4 + x, y, qz0 * 4 + z));
+        o.write(each);
+    }
+
+    /// Biomes, then terrain, of the chunks given; the biomes of the chunks around count for their edges.
+    static void terrain(NoiseBasedChunkGenerator gen, RandomState rs, StructureManager sm, Collection<ProtoChunk> chunks) {
+        Map<Long, NoiseBiomeChunk> noise = new HashMap<>();
+        NoiseBiomeResolver around = (qx, qy, qz) -> noise.computeIfAbsent(ChunkPos.pack(qx >> 2, qz >> 2), k -> {
+            ProtoChunk c = newChunk(new ChunkPos(qx >> 2, qz >> 2));
+            gen.createNoiseBiomes(rs, Blender.empty(), c, factory).join();
+            return c.getNoiseBiomeChunk();
+        }).getNoiseBiome(qx, qy, qz);
+        for (ProtoChunk c : chunks) {
+            c.setPersistedStatus(ChunkStatus.STRUCTURE_REFERENCES);
+            gen.createNoiseBiomes(rs, Blender.empty(), c, factory).join();
+            noise.put(c.getPos().pack(), c.getNoiseBiomeChunk());
+            c.setPersistedStatus(ChunkStatus.NOISE_BIOMES);
+        }
+        for (ProtoChunk c : chunks) {
+            gen.createBiomes(around, rs, c).join();
+            c.setPersistedStatus(ChunkStatus.BIOMES);
+            gen.buildTerrain(c, Blender.empty(), rs, sm, null, c.collectBiomesInPalette(new HashSet<>())).join();
+            c.setPersistedStatus(ChunkStatus.TERRAIN);
+            Heightmap.primeHeightmaps(c, EnumSet.of(Heightmap.Types.MOTION_BLOCKING, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, Heightmap.Types.OCEAN_FLOOR, Heightmap.Types.WORLD_SURFACE,
+                Heightmap.Types.OCEAN_FLOOR_WG, Heightmap.Types.WORLD_SURFACE_WG));
+        }
     }
 
     static int[][] snapshot(Region r) {
@@ -290,43 +325,37 @@ public class DecorationProbe {
     }
 
     static void decorate(Path out, NoiseBasedChunkGenerator gen, BiomeSource src, long seed, int cx, int cz) throws Exception {
-        RandomState rs = RandomState.create(lookup.lookupOrThrow(Registries.NOISE), seed, gen.generatorSettings().value());
+        RandomState rs = RandomState.createForGenerator(lookup.lookupOrThrow(Registries.NOISE), seed, gen, LevelHeightAccessor.create(MIN_Y, HEIGHT));
         Map<Long, ProtoChunk> chunks = new LinkedHashMap<>();
         ChunkPos center = new ChunkPos(cx, cz);
         Region region = new Region(chunks, center, seed, rs, src);
         StructureManager sm = new StructureManager(region.self, new WorldOptions(seed, false, false), null);
-        BiomeResolver res = src.createUncachedResolver(rs);
-        BiomeManager terrainBiomes = new BiomeManager((qx, qy, qz) -> res.getNoiseBiome(qx, qy, qz), BiomeManager.obfuscateSeed(seed));
         for (int dz = -1; dz <= 1; dz++)
             for (int dx = -1; dx <= 1; dx++) {
                 ProtoChunk c = newChunk(new ChunkPos(cx + dx, cz + dz));
                 chunks.put(c.getPos().pack(), c);
             }
-        for (ProtoChunk c : chunks.values()) {
-            c.setPersistedStatus(ChunkStatus.STRUCTURE_REFERENCES);
-            gen.createBiomes(rs, Blender.empty(), sm, c).join();
-            c.setPersistedStatus(ChunkStatus.BIOMES);
+        terrain(gen, rs, sm, chunks.values());
+        if (FORCED_BIOME != null) {
+            Holder<Biome> everywhere = biomeList.stream().filter(b -> name(b).equals(FORCED_BIOME)).findFirst().orElseThrow();
+            for (ProtoChunk c : chunks.values()) {
+                c.fillBiomes((x, y, z) -> everywhere);
+                c.fillNoiseBiomesFromNoise(factory, (x, y, z) -> everywhere);
+            }
         }
-        for (ProtoChunk c : chunks.values()) {
-            Set<Holder<Biome>> possible = new HashSet<>();
-            int px = c.getPos().x(), pz = c.getPos().z();
-            for (int qx = (px - 1) * 4; qx < (px + 2) * 4; qx++)
-                for (int qz = (pz - 1) * 4; qz < (pz + 2) * 4; qz++)
-                    for (int qy = MIN_Y >> 2; qy < (MIN_Y + HEIGHT) >> 2; qy++) possible.add(res.getNoiseBiome(qx, qy, qz));
-            gen.buildTerrain(c, Blender.empty(), rs, sm, terrainBiomes, null, possible).join();
-            c.setPersistedStatus(ChunkStatus.TERRAIN);
-            Heightmap.primeHeightmaps(c, EnumSet.of(Heightmap.Types.MOTION_BLOCKING, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, Heightmap.Types.OCEAN_FLOOR, Heightmap.Types.WORLD_SURFACE));
+        Random drawn = new Random(0);
+        if (!LITTER.isEmpty()) for (ProtoChunk c : chunks.values()) {
+            for (BlockPos p : BlockPos.betweenClosed(c.getPos().getMinBlockX(), -60, c.getPos().getMinBlockZ(), c.getPos().getMaxBlockX(), -21, c.getPos().getMaxBlockZ()))
+                if (drawn.nextInt(3) == 0) c.setBlockState(p, LITTER.get(drawn.nextInt(LITTER.size())), 0);
         }
-        String stem = (FORCE != null ? "force_" + FORCE.substring(FORCE.indexOf(':') + 1) + "_" : NETHER ? "nether_" : END ? "end_" : "decor_") + seed + "_" + cx + "_" + cz;
+        String stem = (FORCE != null ? (NETHER ? "nforce_" : "force_") + FORCE + "_" : NETHER ? "nether_" : END ? "end_" : "decor_") + seed + "_" + cx + "_" + cz;
         try (DataOutputStream o = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(out.resolve(stem + ".bin"))))) {
-            if (NETHER || END) {
-                o.writeBytes("DEC2");
-                o.writeInt(MIN_Y);
-                o.writeInt(HEIGHT);
-                o.writeInt(SEA);
-                o.writeInt(gen.getMinY());
-                o.writeInt(gen.getGenDepth());
-            } else o.writeBytes("DEC1");
+            o.writeBytes("DEC3");
+            o.writeInt(MIN_Y);
+            o.writeInt(HEIGHT);
+            o.writeInt(SEA);
+            o.writeInt(gen.getMinY());
+            o.writeInt(gen.getGenDepth());
             o.writeLong(seed);
             o.writeInt(cx);
             o.writeInt(cz);
@@ -374,38 +403,22 @@ public class DecorationProbe {
                 writeHeights(o, c, FINAL);
             }
             Files.write(out.resolve(stem + ".trace"), trace);
-            System.out.println(stem + " " + name(res.getNoiseBiome(cx * 4 + 2, 16, cz * 4 + 2)) + " " + (t1 - t0) / 1000 + " us");
+            System.out.println(stem + " " + name(chunks.get(center.pack()).getBiome(cx * 16 + 8, 64, cz * 16 + 8)) + " " + (t1 - t0) / 1000 + " us");
         }
     }
 
     // ---- Chunks decorated in a known order ----
     static void area(Path out, NoiseBasedChunkGenerator gen, BiomeSource src, long seed, int x0, int z0, int x1, int z1) throws Exception {
-        RandomState rs = RandomState.create(lookup.lookupOrThrow(Registries.NOISE), seed, gen.generatorSettings().value());
+        RandomState rs = RandomState.createForGenerator(lookup.lookupOrThrow(Registries.NOISE), seed, gen, LevelHeightAccessor.create(MIN_Y, HEIGHT));
         Map<Long, ProtoChunk> chunks = new LinkedHashMap<>();
         Region first = new Region(chunks, new ChunkPos(x0, z0), seed, rs, src);
         StructureManager sm = new StructureManager(first.self, new WorldOptions(seed, false, false), null);
-        BiomeResolver res = src.createUncachedResolver(rs);
-        BiomeManager terrainBiomes = new BiomeManager((qx, qy, qz) -> res.getNoiseBiome(qx, qy, qz), BiomeManager.obfuscateSeed(seed));
         for (int cz = z0 - 1; cz <= z1 + 1; cz++)
             for (int cx = x0 - 1; cx <= x1 + 1; cx++) {
                 ProtoChunk c = newChunk(new ChunkPos(cx, cz));
                 chunks.put(c.getPos().pack(), c);
             }
-        for (ProtoChunk c : chunks.values()) {
-            c.setPersistedStatus(ChunkStatus.STRUCTURE_REFERENCES);
-            gen.createBiomes(rs, Blender.empty(), sm, c).join();
-            c.setPersistedStatus(ChunkStatus.BIOMES);
-        }
-        for (ProtoChunk c : chunks.values()) {
-            Set<Holder<Biome>> possible = new HashSet<>();
-            int px = c.getPos().x(), pz = c.getPos().z();
-            for (int qx = (px - 1) * 4; qx < (px + 2) * 4; qx++)
-                for (int qz = (pz - 1) * 4; qz < (pz + 2) * 4; qz++)
-                    for (int qy = MIN_Y >> 2; qy < (MIN_Y + HEIGHT) >> 2; qy++) possible.add(res.getNoiseBiome(qx, qy, qz));
-            gen.buildTerrain(c, Blender.empty(), rs, sm, terrainBiomes, null, possible).join();
-            c.setPersistedStatus(ChunkStatus.TERRAIN);
-            Heightmap.primeHeightmaps(c, EnumSet.of(Heightmap.Types.MOTION_BLOCKING, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, Heightmap.Types.OCEAN_FLOOR, Heightmap.Types.WORLD_SURFACE));
-        }
+        terrain(gen, rs, sm, chunks.values());
         for (int cz = z0; cz <= z1; cz++)
             for (int cx = x0; cx <= x1; cx++) {
                 Region r = new Region(chunks, new ChunkPos(cx, cz), seed, rs, src);
@@ -423,6 +436,48 @@ public class DecorationProbe {
             for (ProtoChunk c : chunks.values()) writeBlocks(o, c);
         }
         System.out.println(stem);
+    }
+
+    /** The rings of the seed, then what each chunk of the square [-radius, radius[ and of the first ring starts,
+     *  as it is saved: `structures_<dimension>_<seed>.nbt`. */
+    static void structures(Path out, NoiseBasedChunkGenerator gen, net.minecraft.server.packs.resources.ResourceManager files, long seed, int radius) throws Exception {
+        RandomState rs = RandomState.createForTesting(lookup.lookupOrThrow(Registries.NOISE), seed, gen.generatorSettings().value());
+        ChunkGeneratorStructureState state = gen.createState(lookup.lookupOrThrow(Registries.STRUCTURE_SET), rs, seed);
+        var saves = net.minecraft.world.level.storage.LevelStorageSource.createDefault(Files.createTempDirectory(Path.of("").toAbsolutePath(), "saves"));
+        var level = END ? Level.END : NETHER ? Level.NETHER : Level.OVERWORLD;
+        LevelHeightAccessor height = LevelHeightAccessor.create(MIN_Y, HEIGHT);
+        var root = new net.minecraft.nbt.CompoundTag();
+        var list = new net.minecraft.nbt.ListTag();
+        try (var save = saves.createAccess("none")) {
+            var templates = new net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager(files, save, net.minecraft.util.datafix.DataFixers.getDataFixer(), net.minecraft.core.registries.BuiltInRegistries.BLOCK);
+            RegistryAccess all = new RegistryAccess.ImmutableRegistryAccess(java.util.stream.Stream.concat(
+                RegistryAccess.fromRegistryOfRegistries(net.minecraft.core.registries.BuiltInRegistries.REGISTRY).registries(), WORLD.registries()));
+            var context = new net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext(all, templates);
+            Set<ChunkPos> chunks = new LinkedHashSet<>();
+            for (int x = -radius; x < radius; x++) for (int z = -radius; z < radius; z++) chunks.add(new ChunkPos(x, z));
+            for (var set : state.possibleStructureSets()) {
+                if (!(set.value().placement() instanceof net.minecraft.world.level.levelgen.structure.placement.ConcentricRingsStructurePlacement rings)) continue;
+                List<ChunkPos> at = state.getRingPositionsFor(rings);
+                root.putIntArray("rings", at.stream().flatMapToInt(p -> java.util.stream.IntStream.of(p.x(), p.z())).toArray());
+                chunks.addAll(at.subList(0, 3));
+            }
+            for (ChunkPos at : chunks) {
+                var starts = new net.minecraft.nbt.CompoundTag();
+                var sampler = rs.createClimateSampler(net.minecraft.world.level.levelgen.densityfunction.SamplerContext.builder().enableCaches().build());
+                for (var set : state.possibleStructureSets()) {
+                    if (!set.value().placement().isStructureChunk(state, at.x(), at.z())) continue;
+                    var start = set.value().tryGenerateStartInChunk(gen, all, state, at, height, templates, level, sampler);
+                    if (start != null) starts.put(lookup.lookupOrThrow(Registries.STRUCTURE).listElements().filter(e -> e.value() == start.getStructure()).findFirst().orElseThrow().key().identifier().toString(), start.createTag(context, at));
+                }
+                if (starts.isEmpty()) continue;
+                starts.putIntArray("at", new int[]{at.x(), at.z()});
+                list.add(starts);
+            }
+        }
+        root.put("chunks", list);
+        try (DataOutputStream w = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(out.resolve("structures_" + (END ? "end" : NETHER ? "nether" : "overworld") + "_" + seed + ".nbt"))))) {
+            net.minecraft.nbt.NbtIo.write(root, w);
+        }
     }
 
     public static void main(String[] args) throws Exception {
@@ -447,7 +502,7 @@ public class DecorationProbe {
             ids.add(e);
         });
         Strategy<BlockState> bs = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
-        factory = new PalettedContainerFactory(bs, Blocks.AIR.defaultBlockState(), null, Strategy.createForBiomes(ids), biomes.getOrThrow(Biomes.PLAINS), null);
+        factory = new PalettedContainerFactory(bs, Blocks.AIR.defaultBlockState(), null, biomes.getOrThrow(Biomes.PLAINS), Strategy.createForNoiseBiomes(ids), null, Strategy.createForBiomes(ids), null);
         overworldType = lookup.lookupOrThrow(Registries.DIMENSION_TYPE).getOrThrow(END ? BuiltinDimensionTypes.END : NETHER ? BuiltinDimensionTypes.NETHER : BuiltinDimensionTypes.OVERWORLD).value();
         MappedRegistry<Structure> structures = new MappedRegistry<>(Registries.STRUCTURE, Lifecycle.stable());
         structures.freeze();
@@ -466,7 +521,25 @@ public class DecorationProbe {
             System.out.println("ok");
             return;
         }
-        if (args.length > 1 && args[1].startsWith("force:")) { String[] p = args[1].split(":"); FORCE = p[1] + ":" + p[2]; FORCE_N = Integer.parseInt(p[3]); first = 2; }
+        if (args.length > 1 && args[1].startsWith("structures:")) {
+            String[] p = args[1].split(":");
+            structures(out, gen, rm, Long.parseLong(p[1]), Integer.parseInt(p[2]));
+            System.out.println("ok");
+            return;
+        }
+        if (args.length > 1 && args[1].startsWith("force:")) { String[] p = args[1].split(":"); FORCE = p[2]; TRIES.put(p[1] + ":" + p[2], Integer.parseInt(p[3])); first = 2; }
+        if (args.length > 1 && args[1].startsWith("mix:")) {
+            String[] p = args[1].split(":");
+            FORCE = p[1];
+            FORCED_BIOME = "minecraft:" + p[2];
+            for (String each : p[3].split(",")) TRIES.put("minecraft:" + each.split("=")[0], Integer.parseInt(each.split("=")[1]));
+            if (p.length > 4) for (String name : p[4].split(",")) {
+                // As many of each block, whatever its states.
+                List<BlockState> states = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(Identifier.parse(name)).getStateDefinition().getPossibleStates();
+                for (int i = 0; i < 12; i++) LITTER.add(states.get(i * 7 % states.size()));
+            }
+            first = 2;
+        }
         for (int i = first; i < args.length; i++) {
             String[] p = args[i].split(":");
             cases.add(new long[]{Long.parseLong(p[0]), Long.parseLong(p[1]), Long.parseLong(p[2])});

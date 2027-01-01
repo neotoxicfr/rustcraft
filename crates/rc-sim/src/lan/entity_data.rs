@@ -4,13 +4,13 @@
 //! Every value the server writes for the installed player's own entity passes here
 //! (`Server::send_to_players`). The host's client, linked in memory, receives it at once; the
 //! others, the guest it is about included, receive the changes together, one packet per player at
-//! the tracking pass of the next tick (`lan_broadcast_players`), the way the game's tracker packs
+//! the end of the tick of the worlds (`tell_players_changes`), the way the game's tracker packs
 //! every changed value of an entity into a single packet per tick, for the player itself as well as
 //! for those who see it. An observer paired later is told every value that differs from the entity
 //! defaults, like the game's pairing, as the last packet left it: what changed since follows.
 
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::play::Attribute;
+use rc_packets::entity::Meta;
+use rc_packets::play::Attribute;
 
 /// The shared flags a player's packets change at once: shift key, sprint, gliding.
 pub(crate) const BY_PACKET: i8 = by_packet(true, true, true);

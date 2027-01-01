@@ -13,7 +13,7 @@ fn world_with_a_pack(name: &str) -> PathBuf {
     let dir = tmp(name);
     let pack = dir.join("datapacks").join("alpha");
     std::fs::create_dir_all(&pack).expect("folder");
-    let meta = br#"{"pack":{"description":"Mine","min_format":121,"max_format":121}}"#;
+    let meta = br#"{"pack":{"description":"Mine","min_format":129,"max_format":129}}"#;
     std::fs::write(pack.join("pack.mcmeta"), meta).expect("pack");
     write_settings(&dir, &[]);
     dir

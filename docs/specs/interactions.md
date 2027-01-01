@@ -23,7 +23,7 @@ Server-bound (fields in encoding order):
 
 | Packet | Fields |
 |---|---|
-| `player_action` | `action` varint (0 start mining, 1 face change, 2 abort, 3 finish mining, 4 drop the stack, 5 drop one item, 6 release use, 7 swap hands, 8 jab); `pos` packed position; `face` unsigned byte (0 down, 1 up, 2 north, 3 south, 4 west, 5 east); `sequence` varint |
+| `player_action` | `action` varint (0 start mining, 1 face change, 2 abort, 3 finish mining, 4 drop the stack, 5 drop one item, 6 release use, 7 give up the use, 8 swap hands, 9 jab); `pos` packed position; `face` unsigned byte (0 down, 1 up, 2 north, 3 south, 4 west, 5 east); `sequence` varint |
 | `use_item_on` | `hand` varint (0 main, 1 offhand); `pos` position; `face` varint (same numbers); `cx, cy, cz` 3 × f32 = hit point − block corner; `inside` bool; `world_border` bool; `sequence` varint |
 | `use_item` | `hand` varint; `sequence` varint; `yaw` f32; `pitch` f32 (the player's current rotation) |
 | `attack` | `entity_id` varint (**new in 26.3**: the attack is no longer a variant of `interact`) |
@@ -618,7 +618,7 @@ middle), right-click repeat, continuous mining.
    whose `damage` component changes during mining (rare case: damage from another source)
    restarts the mining from zero. Reproduced as read.
 3. The **packet numbers** of the server-bound packets (`attack`, `punch`, `interact`, `use_item_on`…) are
-   not collected here: take them from the protocol 777 registry (`rc-proto-v777`).
+   not collected here: take them from the packet registry (`rc-packets`).
 4. **Cracks on block entities** (chests, signs, beds…): passed to the block-entity
    rendering with the highest stage; the detail (same projected UVs on the parts of the
    entity model) is not described here.

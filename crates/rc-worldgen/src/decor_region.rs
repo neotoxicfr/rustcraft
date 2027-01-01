@@ -2,23 +2,17 @@
 //! around the decorated chunk, height maps kept up to date, biomes (raw and zoomed).
 //! Independent of terrain filling: one input chunk is enough.
 
-use crate::biome::zoom;
+use crate::biome::{SectionBiomes, zoom};
 use crate::decor_blocks::{BlockId, Blocks, Dir, State, hm};
 
 /// Fluid types of a tick scheduled by generation (index = kind noted in
 /// [`DecoChunk::fluid_ticks`]).
-pub const FLUID_TICK_NAMES: [&str; 4] =
-    ["minecraft:water", "minecraft:flowing_water", "minecraft:lava", "minecraft:flowing_lava"];
+pub const FLUID_TICK_NAMES: [&str; 2] = ["minecraft:water", "minecraft:lava"];
 
-/// Kind of fluid tick carried by a state (water or lava, source or flowing); `None` without fluid.
+/// Kind of fluid tick carried by a state (water or lava, source or not); `None` without fluid.
 #[inline]
 pub fn fluid_tick_kind(b: &Blocks, s: State) -> Option<u8> {
-    let flowing = u8::from(!b.is_source(s));
-    match b.fluid(s) {
-        1 => Some(flowing),
-        2 => Some(2 + flowing),
-        _ => None,
-    }
+    b.fluid(s).checked_sub(1)
 }
 
 /// Height maps, in the official order.
@@ -143,8 +137,13 @@ pub struct DecoChunk {
     pub blocks: Vec<State>,
     /// First free y per column (`x + 16·z`), per map (`Hm as usize`).
     pub heights: [[i16; 256]; 6],
+    /// Read from a file that has terrain but not its [`Hm::WorldSurfaceWg`]: the one above is made up.
+    pub without_generation_surface: bool,
     /// Raw biomes per 4×4×4 cell: index `((qy − min_y/4)·4 + qz)·4 + qx`, value = biome index.
     pub biomes: Vec<u16>,
+    /// Biome of every block, per section from the bottom ([`crate::biome::block_biomes`]). None for
+    /// a section still to be given its own; empty where the whole chunk has the biomes of its cells.
+    pub block_biomes: Vec<Option<SectionBiomes>>,
     /// Positions marked for post-processing (arrival order).
     pub post_process: Vec<[i32; 3]>,
     /// Block entity data placed by decoration (the last one of a position wins;
@@ -162,7 +161,7 @@ pub struct DecoChunk {
     pub entities: Vec<rc_proto::nbt::Nbt>,
     /// Disk compound `structures` (starts and references), read back or computed.
     pub structures: Option<rc_proto::nbt::Nbt>,
-    /// Chunk of an old converted world to regenerate below y = 0 (`below_zero_retrogen`): the
+    /// Chunk of an old converted world to regenerate below y = 0 (`retrogen`): the
     /// decoration centred on it only writes into the −64..−1 band.
     pub retro: Option<Retro>,
     /// Keys of the disk compound to keep as they are (`blending_data`, `UpgradeData` and
@@ -232,7 +231,9 @@ impl DecoChunk {
             height,
             blocks,
             heights: [[min_y as i16; 256]; 6],
+            without_generation_surface: false,
             biomes: vec![0; (16 * height / 4) as usize],
+            block_biomes: Vec::new(),
             post_process: Vec::new(),
             be_data: Vec::new(),
             fluid_ticks: Vec::new(),
@@ -244,10 +245,32 @@ impl DecoChunk {
         }
     }
 
+    /// Every biome found in the chunk, marked in `present`.
+    pub fn mark_biomes(&self, present: &mut [bool]) {
+        let mut mark = |biomes: &[u16]| {
+            for &b in biomes {
+                if let Some(p) = present.get_mut(usize::from(b)) {
+                    *p = true;
+                }
+            }
+        };
+        for (i, cells) in self.biomes.chunks(64).enumerate() {
+            match self.block_biomes.get(i) {
+                Some(Some(SectionBiomes::One(b))) => mark(&[*b]),
+                Some(Some(SectionBiomes::Each(all))) => {
+                    // The biome the section was first filled with counts, chosen by a block or not.
+                    mark(&cells[..1]);
+                    mark(all);
+                }
+                Some(None) | None => mark(cells),
+            }
+        }
+    }
+
     /// The regeneration below y = 0 is over: what follows treats the chunk like any other.
     pub fn end_retro(&mut self) {
         self.retro = None;
-        self.keep.retain(|(k, _)| k != "below_zero_retrogen");
+        self.keep.retain(|(k, _)| k != "retrogen");
     }
 
     #[inline]
@@ -740,8 +763,14 @@ impl<'a> Region<'a> {
         c.biomes[(((qy - qmin) * 4 + (qz & 3)) * 4 + (qx & 3)) as usize]
     }
 
-    /// Biome of a block (blurry zoom, like the game's biome read).
+    /// Biome of a block: the one the chunk keeps for it, chosen among the cells around otherwise.
     pub fn biome(&self, x: i32, y: i32, z: i32) -> u16 {
+        if let Some(c) = self.chunk_index(x, z).map(|i| &self.chunks[i]) {
+            let ly = (y - c.min_y).clamp(0, c.height - 1);
+            if let Some(Some(section)) = c.block_biomes.get((ly >> 4) as usize) {
+                return section.get(((((ly & 15) << 4) | (z & 15)) << 4 | (x & 15)) as usize);
+            }
+        }
         let (qx, qy, qz) = zoom(self.zoom_seed, x, y, z);
         self.noise_biome(qx, qy, qz)
     }
@@ -926,23 +955,11 @@ fn update_shape(b: &Blocks, s: State, p: [i32; 3], get: &dyn Fn([i32; 3]) -> Sta
 
 /// Post-processing at the pass to `full` (marked positions, in order): a full source
 /// of water becomes a bubble column above soul sand (rising) or magma
-/// (falling), and the column goes up as long as it finds sources. The marks left in
+/// (falling), and the column goes up as long as it finds sources; a mushroom whose support does not
+/// hold its centre becomes air. The marks left in
 /// `c.post_process`, in the same order, are what this pass does not settle: every fluid (it flows
 /// on the server, once the neighbours are there) and the blocks of other families.
 pub fn post_process_full(c: &mut DecoChunk, b: &Blocks, outside: &dyn Fn([i32; 3]) -> State) {
-    post_process_full_lit(c, b, outside, None);
-}
-
-/// Like [`post_process_full`], with the raw light level of the lit chunk (max of sky and
-/// blocks): a marked mushroom that no longer holds (light level 13 or more without a block that lifts
-/// the requirement, or non-full support) becomes air, like the game's shape update at the
-/// pass to an active chunk.
-pub fn post_process_full_lit(
-    c: &mut DecoChunk,
-    b: &Blocks,
-    outside: &dyn Fn([i32; 3]) -> State,
-    bright: Option<&dyn Fn([i32; 3]) -> u8>,
-) {
     let (Some(up), Some(down)) = (
         b.state_from_str("minecraft:bubble_column[drag=false]"),
         b.state_from_str("minecraft:bubble_column[drag=true]"),
@@ -974,12 +991,9 @@ pub fn post_process_full_lit(
                 if q[0] >> 4 == c.cx && q[2] >> 4 == c.cz { c.blocks[c.index(q[0], q[1], q[2])] } else { outside(q) }
             };
             let block = b.block(s);
-            if let Some(light) = bright
-                && (block == b.k.brown_mushroom || block == b.k.red_mushroom)
-            {
-                let below = get([p[0], p[1] - 1, p[2]]);
-                let lifted = b.in_tag(below, b.rules.overrides_mushroom_light);
-                if !lifted && (light(*p) >= 13 || !b.solid_render(below)) {
+            if block == b.k.brown_mushroom || block == b.k.red_mushroom {
+                // The light no longer counts since 26.4.1: the block below holds it or not.
+                if !b.facts(get([p[0], p[1] - 1, p[2]])).center_up() {
                     let i = c.index(x, y, z);
                     c.blocks[i] = b.default_state(b.k.air);
                     maps_stale = true;
@@ -1126,8 +1140,39 @@ mod tests {
         let at = |y: i32| [5, y, 9];
         c.post_process = [43, 20, 40, 30, 41, 20, 42, 21, 44].map(at).into();
         post_process_full(&mut c, b, &|_| b.default_state(b.k.air));
-        assert_eq!(c.post_process, [43, 20, 30, 20, 42, 21, 44].map(at));
+        assert_eq!(c.post_process, [43, 20, 30, 20, 42, 21].map(at));
+        assert_eq!(c.blocks[c.index(5, 44, 9)], b.default_state(b.k.air), "a flower holds no mushroom");
         assert_eq!(b.block_name(b.block(c.blocks[c.index(5, 30, 9)])), "bubble_column");
+    }
+
+    /// A mushroom stays on any block that holds its centre, in full light too: up to 26.3 the support had
+    /// to be full and opaque, and the light under 13.
+    #[test]
+    fn a_marked_mushroom_stays_where_its_support_holds() {
+        let Some(w) = crate::structure::tests::world_data() else { return };
+        let b = &*w.blocks;
+        let state = |s: &str| b.state_from_str(&format!("minecraft:{s}")).unwrap_or_else(|| panic!("{s}"));
+        for mushroom in ["brown_mushroom", "red_mushroom"].map(state) {
+            for (below, stays) in [
+                ("stone", true),
+                ("mycelium", true),
+                ("glass", true),
+                ("oak_fence", true),
+                ("oak_slab[type=top]", true),
+                ("oak_slab[type=bottom]", false),
+                ("poppy", false),
+                ("air", false),
+            ] {
+                let mut c = DecoChunk::new(0, 0, -64, 384);
+                c.blocks.fill(b.default_state(b.k.air));
+                let (i, under) = (c.index(5, 70, 9), c.index(5, 69, 9));
+                (c.blocks[i], c.blocks[under]) = (mushroom, state(below));
+                c.post_process = vec![[5, 70, 9]];
+                post_process_full(&mut c, b, &|_| b.default_state(b.k.air));
+                assert_eq!(c.blocks[i] == mushroom, stays, "on {below}");
+                assert!(c.post_process.is_empty());
+            }
+        }
     }
 
     /// The one-walk priming skips every slice above the highest one that holds anything but plain

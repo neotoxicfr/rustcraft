@@ -4,7 +4,7 @@
 //!
 //! `COMPARE_WORLDGEN` names a file with a line per world to make, its fields separated by tabs: the
 //! reference world, the file of its order, the dimension, the box of chunks (`X0 Z0 X1 Z1`), the folder
-//! to make. Whole paths: the test runs in its crate.
+//! to make, then the old world the reference went on with, if any. Whole paths: the test runs in its crate.
 //!
 //! The chunks are made in one batch by the code of the generation thread, then taken, given their first
 //! animals and saved by the server, which never ticks.
@@ -23,15 +23,22 @@ struct Job {
     /// The chunks to make full, row after row.
     targets: Vec<(i32, i32)>,
     out: PathBuf,
+    old: Option<PathBuf>,
 }
 
 impl Job {
     fn read(line: &str) -> Option<Job> {
-        let [world, order, dimension, chunks, out] = line.split('\t').collect::<Vec<_>>().try_into().ok()?;
+        let words: Vec<&str> = line.split('\t').collect();
+        let (&[world, order, dimension, chunks, out], old) = words.split_first_chunk()?;
+        let old = match old {
+            [] => None,
+            [old] => Some(old.into()),
+            _ => return None,
+        };
         let numbers: Vec<i32> = chunks.split(' ').map(|n| n.parse().ok()).collect::<Option<_>>()?;
         let [x0, z0, x1, z1] = numbers.try_into().ok()?;
         let targets = (z0..=z1).flat_map(|z| (x0..=x1).map(move |x| (x, z))).collect();
-        Some(Job { world: world.into(), order: order.into(), dimension: dimension.into(), targets, out: out.into() })
+        Some(Job { world: world.into(), order: order.into(), dimension: dimension.into(), targets, out: out.into(), old })
     }
 }
 
@@ -56,6 +63,9 @@ fn make(job: &Job, data: Arc<rc_data::VersionData>) -> Result<(), String> {
     if job.out.exists() {
         return Err(format!("{} exists already", job.out.display()));
     }
+    if let Some(old) = &job.old {
+        crate::tests::copy_dir(old, &job.out);
+    }
     copy_settings(&job.world, &job.out);
     let text = std::fs::read_to_string(&job.order).map_err(|e| format!("{}: {e}", job.order.display()))?;
     let order = known_order(&text, &job.dimension);
@@ -71,7 +81,8 @@ fn make(job: &Job, data: Arc<rc_data::VersionData>) -> Result<(), String> {
 /// The chunks made and taken by the server, in the open dimension.
 fn fill(s: &mut Server, job: &Job, order: Vec<(i32, i32)>) -> Result<(), String> {
     let around = |&(x, z): &(i32, i32)| (-1..=1).flat_map(move |dz| (-1..=1).map(move |dx| (x + dx, z + dz)));
-    if let Some(p) = job.targets.iter().flat_map(around).find(|p| !order.contains(p)) {
+    // In an old world, some already were.
+    if let Some(p) = job.targets.iter().flat_map(around).find(|p| job.old.is_none() && !order.contains(p)) {
         return Err(format!("the reference has not decorated {p:?}"));
     }
     let biomes = s.regs.entries("minecraft:worldgen/biome").to_vec();

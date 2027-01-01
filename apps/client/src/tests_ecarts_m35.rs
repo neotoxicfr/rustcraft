@@ -12,9 +12,9 @@ use crate::players::PlayerList;
 use crate::stack::ComponentIds;
 use rc_client::EntityEvent;
 use rc_data::Aabb;
-use rc_proto_v777::entity::{AddEntity, Meta};
-use rc_proto_v777::item::ItemStack;
-use rc_proto_v777::play::{PlayerPosition, relative};
+use rc_packets::entity::{AddEntity, Meta};
+use rc_packets::item::ItemStack;
+use rc_packets::play::{PlayerPosition, relative};
 
 /// Eyes of the scenes, looking toward +z.
 const EYE: [f64; 3] = [0.5, 65.62, 0.5];
@@ -262,7 +262,7 @@ fn view_shakes_with_the_followed_entity() {
     (e.hurt_time, e.hurt_dir) = (7, 30.0);
     // Two ticks after the death.
     e.death_time = 3;
-    e.meta.insert(9, rc_proto_v777::entity::Meta::Float(0.0));
+    e.meta.insert(9, rc_packets::entity::Meta::Float(0.0));
     assert_eq!(shake_through(e, 0.25), Shake { hurt: Some((6.75, 0.0)), death: Some(2.25), stride: None });
     let e = s.spawn(2, "player", [0.0; 3], 0);
     (e.bob_o, e.bob) = (0.0, 0.1);
@@ -344,11 +344,12 @@ fn hit_point_is_relative_to_the_entity_aimed_at() {
     let aimed = aim(&s);
     let expected = aimed.offset().expect("zombie");
     assert!(close(expected, [0.0, 1.62, -0.3]), "{expected:?}");
-    let path = rc_proto_v777::entity::PositionSync {
+    let path = rc_packets::entity::PositionSync {
         id: 1,
-        path: rc_proto_v777::entity::PositionPath { linear: true, steps: vec![([0.8, 64.0, 2.5], 0)] },
+        path: rc_packets::entity::PositionPath::straight([0.8, 64.0, 2.5]),
         yaw: 0.0,
         pitch: 0.0,
+        head_yaw: 0.0,
         on_ground: true,
     };
     s.ents.apply(EntityEvent::Sync(path));

@@ -73,6 +73,8 @@ pub(crate) struct LoadOptions<'a> {
     pub lang: LanguageToLoad<'a>,
     /// For the shaders of the packs.
     pub atlases: rc_pack_shaders::AtlasSettings,
+    /// What the game asks of these shaders.
+    pub reload: rc_data::shader_table::Reload,
 }
 
 /// Like the game: if loading fails (default font, refused shader), the player's packs are removed and loading
@@ -230,7 +232,7 @@ pub(crate) fn load(
     // Player resources: packs then the version's jar, models baked in parallel.
     let t = Instant::now();
     progress.restart();
-    let install = rc_data::locate("26.3").unwrap_or_else(|e| {
+    let install = rc_data::locate(rc_data::game::VERSION).unwrap_or_else(|e| {
         eprintln!("installation: {e}");
         std::process::exit(1);
     });
@@ -246,11 +248,11 @@ pub(crate) fn load(
     let index = install.asset_index();
     let index = index.as_ref().map(|(i, o)| (i.as_path(), o.as_path()));
     // Cache of baked resources (`rc_assets::cache`): valid, the jar is not opened.
-    let cache_dir = rc_data::cache_root().join("26.3");
+    let cache_dir = rc_data::cache_root().join(rc_data::game::VERSION);
     let key_extra: Vec<std::path::PathBuf> =
         std::env::current_exe().ok().into_iter().chain([cache_dir.join("data.bin")]).collect();
     let (assets, asset_cache) =
-        rc_assets::cache::open_assets(&cache_dir, "26.3", &install.client_jar, packs, index, &key_extra)
+        rc_assets::cache::open_assets(&cache_dir, rc_data::game::VERSION, &install.client_jar, packs, index, &key_extra)
             .unwrap_or_else(|e| {
                 eprintln!("resources: {e}");
                 std::process::exit(1);
@@ -266,7 +268,7 @@ pub(crate) fn load(
     // (`RUSTCRAFT_OPT_AUDIOEARLY`) or right after (`=0`). The shaders of the packs are judged at the same time: one the
     // game refuses fails the loading too.
     let early = crate::audio_slot::opt().early;
-    let judge = |replaced: &_| pack_shaders::verdict_of_the_game(&install, replaced);
+    let judge = |replaced: &_| pack_shaders::verdict_of_the_game(&install, replaced, options.reload);
     let (pack_shaders, (fonts, (mut models, blocks_bytes))) = pack_shaders::judged_beside(&assets, judge, || {
         fonts_then_blocks(
             respar(),
@@ -751,10 +753,10 @@ mod tests {
     /// section. Figures only (machine-dependent).
     /// `cargo test --release -p rc-app --bin rustcraft bench_font_loading -- --ignored --nocapture`
     #[test]
-    #[ignore = "micro-bench: 26.3 installation"]
+    #[ignore = "micro-bench: game installation"]
     fn bench_font_loading() {
         use rc_assets::font::{Font, Fonts};
-        let install = rc_data::locate("26.3").expect("26.3 installation");
+        let install = rc_data::locate(rc_data::game::VERSION).expect("game installation");
         let index = install.asset_index();
         let idx = index.as_ref().map(|(i, o)| (i.as_path(), o.as_path()));
         let assets = rc_assets::Assets::for_install(&install.client_jar, &[], idx).expect("resources");
@@ -788,11 +790,11 @@ mod tests {
 
     /// The game's resources of a 26.3 installation (jar and asset index), `None` without one.
     fn game_assets() -> Option<rc_assets::Assets> {
-        let install = rc_testdata::need(rc_data::locate("26.3").ok(), "installed 26.3 game")?;
-        let index = rc_testdata::need(install.asset_index(), "26.3 asset index (languages)")?;
+        let install = rc_testdata::need(rc_data::locate(rc_data::game::VERSION).ok(), "installed game")?;
+        let index = rc_testdata::need(install.asset_index(), "asset index (languages)")?;
         let index = Some((index.0.as_path(), index.1.as_path()));
         let assets = rc_assets::Assets::for_install(&install.client_jar, &[], index);
-        rc_testdata::need(assets.ok(), "26.3 game resources")
+        rc_testdata::need(assets.ok(), "game resources")
     }
 
     /// Every language file of the game reads the same through the tolerant reader as through the
@@ -815,9 +817,9 @@ mod tests {
     /// before (whole document, then its strings) against the tolerant reader. Figures only.
     /// `cargo test --release -p rc-app --bin rustcraft bench_translation_reading -- --ignored --nocapture`
     #[test]
-    #[ignore = "micro-bench: 26.3 installation"]
+    #[ignore = "micro-bench: game installation"]
     fn bench_translation_reading() {
-        let assets = game_assets().expect("26.3 installation");
+        let assets = game_assets().expect("game installation");
         let files: Vec<Vec<u8>> = ["en_us", "fr_fr"]
             .iter()
             .map(|c| assets.read(&format!("assets/minecraft/lang/{c}.json")).expect("language file"))
@@ -943,16 +945,16 @@ mod tests {
     /// paths (encoded sections), and their expected sizes.
     #[test]
     fn respar_real_assets_identical_cold() {
-        let install = rc_data::locate("26.3").expect("installation 26.3 absent: test impossible");
-        let data = rc_data::load_or_prepare("26.3", |_| {}).expect("26.3 data absent: test impossible");
-        let Some(index) = rc_testdata::need(install.asset_index(), "26.3 sound files and fonts (asset index)") else { return };
+        let install = rc_data::locate(rc_data::game::VERSION).expect("game installation absent: test impossible");
+        let data = rc_data::load_or_prepare(rc_data::game::VERSION, |_| {}).expect("game data absent: test impossible");
+        let Some(index) = rc_testdata::need(install.asset_index(), "game sound files and fonts (asset index)") else { return };
         let index = Some(index);
         let index = index.as_ref().map(|(i, o)| (i.as_path(), o.as_path()));
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-tmp");
         let run = |par: bool| {
             let dir = rc_testdata::scratch(root.join(format!("i01-respar-{par}-{}", std::process::id())));
             let (assets, cache) =
-                rc_assets::cache::open_assets(&dir, "26.3", &install.client_jar, &[], index, &[]).expect("resources");
+                rc_assets::cache::open_assets(&dir, rc_data::game::VERSION, &install.client_jar, &[], index, &[]).expect("resources");
             assert!(!cache.hot(), "cold cache expected");
             let t = Instant::now();
             let (fonts, (models, bytes)) = fonts_then_blocks(
@@ -982,7 +984,9 @@ mod tests {
         let (serial, par, _, _) = (run(false), run(true), run(false), run(true));
         eprintln!("faces {}, glyphs per font {:?}", serial.0, serial.1);
         assert_eq!(serial, par, "fonts or models changed by the parallel path");
-        assert_eq!(serial.0, 80_011, "unexpected faces");
+        // 26.3 had 80 011: 26.4.1 adds the 2 058 faces of its 25 new blocks (ices, icicle, calcite, soulshale and snow
+        // bricks), and one layer of snow lost the face seen from below; no other block changed.
+        assert_eq!(serial.0, 82_068, "unexpected faces");
         // Every font of the game, include fonts too (only the first four were loaded before).
         let want = [
             ("minecraft:alt", 54),

@@ -77,7 +77,7 @@ mod tests {
     use super::*;
     use crate::entities::Entities;
     use rc_client::EntityEvent;
-    use rc_proto_v777::entity::AddEntity;
+    use rc_packets::entity::AddEntity;
 
     /// A floating boat over columns open to the air splashes, twice as often per block since the
     /// game's pass runs twice; away from them or sunk, never. Before: silent and dry.

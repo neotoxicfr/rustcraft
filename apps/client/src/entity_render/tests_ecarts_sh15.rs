@@ -15,8 +15,8 @@ use crate::pack_shaders::tests::{installed, over, witness_pack, write};
 use crate::pack_shaders::uniforms::FrameValues;
 use crate::pack_shaders::vertices::Vertex;
 use crate::pack_shaders::{PackShaderSources, atlas, judged_beside, verdict_of_the_game};
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::Meta;
+use rc_packets::item::ItemStack;
 
 /// The one that the kit makes our pipelines for.
 pub(super) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
@@ -28,7 +28,7 @@ const UNHURT: u32 = 10 << 16;
 pub(super) fn accepted(pack: &std::path::Path) -> Option<(Arc<PackShaderSources>, rc_assets::Assets)> {
     let install = installed()?;
     let assets = over(&install, pack);
-    let judge = |replaced: &_| verdict_of_the_game(&install, replaced);
+    let judge = |replaced: &_| verdict_of_the_game(&install, replaced, crate::pack_shaders::USUAL);
     let (shaders, ()) = judged_beside(&assets, judge, || Some(())).expect("accepted");
     Some((shaders.expect("shaders of the pack"), assets))
 }
@@ -82,6 +82,8 @@ pub(super) fn view() -> View<'static> {
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Part {
     World,
+    /// What hides the water, in the depth of a pass without colours.
+    Water,
     Hand,
     Screen,
     Silhouettes,
@@ -108,6 +110,9 @@ pub(super) fn by_the_packs(
         let views = [Some(view()), hand, None, screen];
         k.r.record_for_packs((&device, &queue), packs, lightmap, views, |_, _, _| {});
         packs.draws.upload(&queue, &mut crate::render::upload::Uploader::new(&device, false));
+        let mut before = device.create_command_encoder(&Default::default());
+        packs.encode_apart(&mut before);
+        queue.submit([before.finish()]);
         let (r, packs) = (&k.r, &*packs);
         move |camera: &wgpu::BindGroup, pass: &mut wgpu::RenderPass<'_>| match part {
             // Like the frame, which draws the cracks of the models between the two.
@@ -115,6 +120,7 @@ pub(super) fn by_the_packs(
                 r.draw_with_packs(packs, (0, Half::Solid), camera, pass);
                 r.draw_with_packs(packs, (0, Half::Blended), camera, pass);
             }
+            Part::Water => packs.hide_water(pass),
             Part::Hand => r.draw_with_packs(packs, (1, Half::Both), camera, pass),
             Part::Screen => r.draw_with_packs(packs, (3, Half::Both), camera, pass),
             Part::Silhouettes => {
@@ -132,6 +138,7 @@ pub(super) fn by_us(k: &mut Kit, format: wgpu::TextureFormat, part: Part) -> Vec
         let r = &k.r;
         move |_: &wgpu::BindGroup, pass: &mut wgpu::RenderPass<'_>| match part {
             Part::World => r.draw(pass, Half::Both),
+            Part::Water => r.draw_water_mask(pass),
             Part::Hand => r.draw_hand(pass),
             Part::Screen => r.draw_gui(pass),
             Part::Silhouettes => r.draw_glow(pass),

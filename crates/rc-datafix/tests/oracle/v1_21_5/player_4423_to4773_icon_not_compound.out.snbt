@@ -1,1 +1,6 @@
-5
+{
+    locator_bar_icon: 5,
+    DataVersion: 4423,
+    Health: 20.0f,
+    Inventory: [{count: 1, Slot: 0b, id: "minecraft:iron_chain"}]
+}

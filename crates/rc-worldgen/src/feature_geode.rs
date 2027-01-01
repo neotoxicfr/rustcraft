@@ -247,8 +247,8 @@ mod tests {
     #[test]
     fn empty_inner_placements_are_refused() {
         let Some(jar) = rc_testdata::need(
-            rc_data::locate("26.3").ok().map(|i| i.client_jar).filter(|p| p.is_file()),
-            "jar client 26.3",
+            rc_data::locate(rc_data::game::VERSION).ok().map(|i| i.client_jar).filter(|p| p.is_file()),
+            "client jar",
         ) else {
             return;
         };

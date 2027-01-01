@@ -25,10 +25,12 @@ pub struct Scratch {
     pub leaves: Vec<[i32; 3]>,
     pub root_list: Vec<[i32; 3]>,
     pub tmp: Vec<[i32; 3]>,
-    pub to_check: [JSet; 7],
+    /// Logs then leaves of one distance, and those of the next.
+    to_check: [Vec<[i32; 3]>; 2],
     pub shape: Vec<u64>,
     pub ore_data: Vec<f64>,
-    pub ore_tested: Vec<u64>,
+    /// Lowest and highest cell of each column of a vein.
+    pub ore_spans: Vec<(i32, i32)>,
     pub attach: Vec<Attachment>,
     /// Limb ends of the large oak (position, base height).
     coords: Vec<([i32; 3], i32)>,
@@ -74,7 +76,8 @@ fn leaves_of(s: &Scratch) -> &Vec<[i32; 3]> {
 
 #[derive(Debug, Clone)]
 pub enum TrunkKind {
-    Straight,
+    /// Width of the trunk.
+    Straight(IntP),
     Forking,
     Giant,
     MegaJungle,
@@ -260,7 +263,10 @@ fn cherry_start(s: &Json) -> Result<(i32, i32), Error> {
 pub fn parse_tree(j: &Json, c: &mut ParseCtx, _reg: &mut Registry) -> Result<Tree, Error> {
     let tp = j.get("trunk_placer").ok_or_else(|| bad("trunk_placer"))?;
     let kind = match ty(tp)? {
-        "straight_trunk_placer" => TrunkKind::Straight,
+        "straight_trunk_placer" => TrunkKind::Straight(match tp.get("trunk_width") {
+            None | Some(Json::Null) => IntP::Const(1),
+            Some(_) => IntP::field(tp, "trunk_width", 1, i32::MAX)?,
+        }),
         "forking_trunk_placer" => TrunkKind::Forking,
         "giant_trunk_placer" => TrunkKind::Giant,
         "mega_jungle_trunk_placer" => TrunkKind::MegaJungle,
@@ -609,12 +615,22 @@ fn do_place(cx: &mut Ctx, pl: &Placer, rng: &mut DecoRng, origin: [i32; 3]) -> b
 fn place_trunk(cx: &mut Ctx, pl: &Placer, rng: &mut DecoRng, h: i32, o: [i32; 3], att: &mut Vec<Attachment>) {
     let t = pl.t;
     match &t.trunk.kind {
-        TrunkKind::Straight => {
-            pl.below_trunk(cx, rng, above(o, -1));
-            for y in 0..h {
-                pl.log(cx, rng, above(o, y), None);
+        TrunkKind::Straight(width) => {
+            let w = width.sample(rng);
+            let corner = [o[0] - (w - 1) / 2, o[1], o[2] - (w - 1) / 2];
+            for y in -1..h {
+                for dz in 0..w {
+                    for dx in 0..w {
+                        let p = [corner[0] + dx, o[1] + y, corner[2] + dz];
+                        if y < 0 {
+                            pl.below_trunk(cx, rng, p);
+                        } else {
+                            pl.log(cx, rng, p, None);
+                        }
+                    }
+                }
             }
-            att.push(Attachment { pos: above(o, h), radius_offset: 0, double: false });
+            att.push(Attachment { pos: above(corner, h), radius_offset: 0, double: w == 2 });
         }
         TrunkKind::Forking => {
             pl.below_trunk(cx, rng, above(o, -1));
@@ -1844,44 +1860,21 @@ fn update_leaves(cx: &mut Ctx) {
     s.shape.resize(n.div_ceil(64), 0);
     let idx = |p: [i32; 3]| ((p[0] - mn[0]) * size[1] * size[2] + (p[1] - mn[1]) * size[2] + (p[2] - mn[2])) as usize;
     let inside = |p: [i32; 3]| (0..3).all(|k| p[k] >= mn[k] && p[k] <= mx[k]);
-    for set in [&s.decorations, &s.roots] {
+    for set in [&s.trunks, &s.decorations, &s.roots] {
         for p in set.iter() {
             let i = idx(p);
             s.shape[i >> 6] |= 1 << (i & 63);
         }
     }
-    for c in &mut s.to_check {
-        c.clear();
-    }
-    if crate::opt::tree_take() {
-        for p in s.trunks.iter() {
-            s.to_check[0].insert(p);
-        }
-    } else {
-        let trunk_iter: Vec<[i32; 3]> = s.trunks.iter().collect();
-        for p in trunk_iter {
-            s.to_check[0].insert(p);
-        }
-    }
     let b = cx.r.b;
-    let mut sd = 0usize;
-    loop {
-        while sd >= 7 || !cx.tree.to_check[sd].is_empty() {
-            if sd >= 7 {
-                edge_updates(cx, mn, size);
-                return;
-            }
-            let Some(p) = cx.tree.to_check[sd].pop_first() else { break };
-            if !inside(p) {
-                continue;
-            }
-            if sd != 0 {
-                let st = cx.r.get_p(p);
-                let ns = b.with_int(st, b.p.distance, sd as i32);
-                cx.r.set_p(p, ns, FLAGS);
-            }
-            let i = idx(p);
-            cx.tree.shape[i >> 6] |= 1 << (i & 63);
+    let [mut near, mut next] = std::mem::take(&mut s.to_check);
+    near.clear();
+    next.clear();
+    near.extend(s.trunks.iter());
+    // Leaves reached from the logs, one distance after the other.
+    let mut dist = 1;
+    while !near.is_empty() {
+        while let Some(p) = near.pop() {
             for d in Dir::ALL {
                 let q = add(p, d);
                 if !inside(q) {
@@ -1892,19 +1885,29 @@ fn update_leaves(cx: &mut Ctx) {
                     continue;
                 }
                 let st = cx.r.get_p(q);
-                let dist =
-                    if b.in_tag(st, b.rules.prevents_leaf_decay) { Some(0) } else { b.get_int(st, b.p.distance) };
-                if let Some(dd) = dist {
-                    let nd = dd.min(sd as i32 + 1);
-                    if nd < 7 {
-                        cx.tree.to_check[nd as usize].insert(q);
-                        sd = sd.min(nd as usize);
-                    }
+                // A log of another tree is at distance zero: never further than this one.
+                if b.in_tag(st, b.rules.prevents_leaf_decay) || b.get_int(st, b.p.distance).is_none_or(|was| was < dist)
+                {
+                    continue;
+                }
+                cx.r.set_p(q, b.with_int(st, b.p.distance, dist), FLAGS);
+                cx.tree.shape[qi >> 6] |= 1 << (qi & 63);
+                if dist < 6 {
+                    next.push(q);
                 }
             }
         }
-        sd += 1;
+        std::mem::swap(&mut near, &mut next);
+        dist += 1;
     }
+    cx.tree.to_check = [near, next];
+    // The leaves out of reach belong to the shape all the same.
+    let s = &mut cx.tree;
+    for p in s.foliage.iter() {
+        let i = idx(p);
+        s.shape[i >> 6] |= 1 << (i & 63);
+    }
+    edge_updates(cx, mn, size);
 }
 
 /// Shape updates on the faces of the voxel shape (edge of the tree).

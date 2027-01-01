@@ -3,7 +3,7 @@
 
 use super::keyframes::testkit::{self, state, test_layer};
 use super::*;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 fn close(a: Mat4, b: Mat4) {
     assert!(a.abs_diff_eq(b, 1e-5), "{a:?}\n≠\n{b:?}");
@@ -74,12 +74,34 @@ fn raw_world_ignores_visibility() {
 #[test]
 fn copper_golem_head_and_antenna_offsets() {
     close(
-        head_item_frame("copper_golem"),
+        head_item_frame("copper_golem", false),
         Mat4::from_translation(Vec3::new(0.0, 0.125, 0.0)) * Mat4::from_scale(Vec3::splat(1.0625)),
     );
-    close(head_item_frame("zombie"), Mat4::IDENTITY);
+    close(head_item_frame("zombie", false), Mat4::IDENTITY);
     close(antenna_block_offset(true), Mat4::from_translation(Vec3::new(0.25, 0.0, 0.25)));
     close(antenna_block_offset(false), Mat4::IDENTITY);
+}
+
+/// What a baby wears on its head is drawn smaller than on an adult: 0.75 on the zombies, 0.85 on the
+/// villagers, 0.9 on the piglins; the brute and the skeletons have no baby.
+#[test]
+fn babies_shrink_what_they_wear_on_the_head() {
+    let scaled = |s: f32| Mat4::from_scale(Vec3::splat(s));
+    for (kind, scale) in [
+        ("zombie", 0.75),
+        ("husk", 0.75),
+        ("drowned", 0.75),
+        ("frostbite", 0.75),
+        ("villager", 0.85),
+        ("zombie_villager", 0.85),
+        ("piglin", 0.9),
+        ("zombified_piglin", 0.9),
+        ("piglin_brute", 1.0),
+        ("skeleton", 1.0),
+    ] {
+        close(head_item_frame(kind, true), scaled(scale));
+        close(head_item_frame(kind, false), Mat4::IDENTITY);
+    }
 }
 
 /// Translucent allay; wolf collar and animal equipment without damage overlay; wool and
@@ -310,10 +332,10 @@ pub(super) fn kit() -> Option<Kit> {
 /// [`kit`] with resource packs over the game, and what the app received from the server.
 pub(super) fn kit_with(packs: &[std::path::PathBuf], received: crate::stack::Received) -> Option<Kit> {
     let data = rc_testdata::version_data()?;
-    let install = rc_testdata::need(rc_data::locate("26.3").ok(), "game 26.3 installed")?;
+    let install = rc_testdata::need(rc_data::locate(rc_data::game::VERSION).ok(), "game installed")?;
     let assets = rc_testdata::need(
         rc_assets::source::Assets::for_install(&install.client_jar, packs, None).ok(),
-        "resources of the 26.3 jar",
+        "resources of the game's jar",
     )?;
     let assets = Arc::new(assets);
     crate::render::upload::tests::gpu_serial();
@@ -347,7 +369,7 @@ impl Kit {
     /// An entity `kind` with id `id`, prepared by `edit`.
     pub(super) fn entity(kind: &str, id: i32, edit: impl FnOnce(&mut Entity)) -> Entity {
         let mut all = crate::entities::Entities { type_names: vec![format!("minecraft:{kind}")], ..Default::default() };
-        let add = rc_proto_v777::entity::AddEntity {
+        let add = rc_packets::entity::AddEntity {
             id,
             uuid: 1000 + id as u128,
             kind: 0,
@@ -451,8 +473,8 @@ fn wiring_through_prepare() {
         ..crate::stack::HudEnv::empty()
     };
     let compass =
-        rc_proto_v777::item::ItemStack { item: k.item("minecraft:compass"), count: 1, added: vec![], removed: vec![] };
-    let mut needles = |kind: &str, put: &dyn Fn(&mut Entity, &rc_proto_v777::item::ItemStack)| {
+        rc_packets::item::ItemStack { item: k.item("minecraft:compass"), count: 1, added: vec![], removed: vec![] };
+    let mut needles = |kind: &str, put: &dyn Fn(&mut Entity, &rc_packets::item::ItemStack)| {
         let a = k.draw(&Kit::entity(kind, 7, |e| put(e, &compass))).0;
         let b = k.draw(&Kit::entity(kind, 8, |e| put(e, &compass))).0;
         assert!(!a.is_empty(), "{kind}: compass drawn");

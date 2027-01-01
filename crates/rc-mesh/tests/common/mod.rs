@@ -1,6 +1,6 @@
 //! Real data shared by the meshing tests and benches: columns of the reference capture
 //! (outside the repository), models and tints of the installed game, tasks set up as in game (bottom of
-//! the world −64, biome zoom seed of the capture, plains as the biome of absent columns).
+//! the world −64, plains as the biome of absent columns).
 //!
 //! `load()` returns `None` (test ignored) if a piece of data is missing, or fails under
 //! `RUSTCRAFT_OPT_REQUIRE=1`.
@@ -12,15 +12,13 @@ use std::sync::{Arc, OnceLock};
 use rc_mesh::blocks::{BiomePalette, BlockMesh, Tables};
 use rc_mesh::wire::MeshJob;
 use rc_proto::Reader;
-use rc_proto_v777::chunk::{ChunkContext, read_chunk};
+use rc_packets::chunk::{ChunkContext, read_chunk};
 use rc_world::Column;
 
 pub type Cols = HashMap<(i32, i32), Arc<Column>>;
 
 /// Bottom of the normal world.
 pub const MIN_Y: i32 = -64;
-/// Hashed seed of the capture's dimension (login packet).
-pub const ZOOM_SEED: i64 = 293_737_985_876_514_017;
 /// Fingerprint of the compact formats over the whole capture, default settings (default since
 /// C3-M03): single source of `tests/digest.rs` and `tests/light_paths.rs`. Replaced by G2-F12
 /// (canonical vertex order of the turned faces, `bake.rs`), then by C7-M05 (fluid flow angle widened
@@ -69,7 +67,7 @@ pub fn load() -> Option<(rc_data::VersionData, Cols, Tables, BiomePalette)> {
         );
     }
     assert!(!cols.is_empty(), "capture without chunks");
-    let install = rc_testdata::need(rc_data::locate("26.3").ok(), "installed 26.3 game")?;
+    let install = rc_testdata::need(rc_data::locate(rc_data::game::VERSION).ok(), "installed game")?;
     let assets =
         rc_testdata::need(rc_assets::Assets::for_install(&install.client_jar, &[], None).ok(), "client jar")?;
     let models = Arc::new(rc_assets::build(&assets, &d));
@@ -114,8 +112,6 @@ pub fn capture_solid_masks() -> Option<Vec<ColumnMasks>> {
 /// Task for column (`x`, `z`) with the game's settings.
 pub fn job(cols: &Cols, x: i32, z: i32) -> MeshJob {
     let mut j = MeshJob::gather(cols[&(x, z)].clone(), 0, |x, z| cols.get(&(x, z)).cloned());
-    j.biome_zoom_seed = ZOOM_SEED;
-    j.min_y = MIN_Y;
     j.plains_biome = plains();
     // Stored fingerprints (`EXPECTED_COMPACT`, `tests/digest.rs`): old face removal
     // rule; those of the game rule (C2-M10) are in `tests/cull_paths.rs`.

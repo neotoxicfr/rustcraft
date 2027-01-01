@@ -54,7 +54,7 @@ impl Dir {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Transition {
     Intention,
-    LoginCompression,
+    SetupCompression,
     LoginFinished,
     LoginAcknowledged,
     FinishConfigurationToClient,
@@ -65,7 +65,7 @@ pub enum Transition {
 
 const TRANSITIONS: &[(Transition, Phase, Dir, &str)] = &[
     (Transition::Intention, Phase::Handshake, Dir::ToServer, "minecraft:intention"),
-    (Transition::LoginCompression, Phase::Login, Dir::ToClient, "minecraft:login_compression"),
+    (Transition::SetupCompression, Phase::Login, Dir::ToClient, "minecraft:setup_compression"),
     (Transition::LoginFinished, Phase::Login, Dir::ToClient, "minecraft:login_finished"),
     (Transition::LoginAcknowledged, Phase::Login, Dir::ToServer, "minecraft:login_acknowledged"),
     (Transition::FinishConfigurationToClient, Phase::Configuration, Dir::ToClient, "minecraft:finish_configuration"),
@@ -133,7 +133,7 @@ impl Catalog {
         let report = r#"{
             "handshake": { "serverbound": { "minecraft:intention": { "protocol_id": 0 } } },
             "login": {
-                "clientbound": { "minecraft:login_compression": { "protocol_id": 1 },
+                "clientbound": { "minecraft:setup_compression": { "protocol_id": 1 },
                                  "minecraft:login_finished": { "protocol_id": 2 } },
                 "serverbound": { "minecraft:login_acknowledged": { "protocol_id": 1 } }
             },

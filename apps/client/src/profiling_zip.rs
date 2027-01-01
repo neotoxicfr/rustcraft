@@ -502,7 +502,7 @@ mod tests {
         c.entries.insert("root".into(), e(1000, 10));
         c.entries.insert(format!("root{SEP}frame"), e(600, 10));
         c.entries.insert(format!("root{SEP}tick"), e(300, 15));
-        let t = profile_text(&c, 2_000_000_000, 10, "26.3");
+        let t = profile_text(&c, 2_000_000_000, 10, rc_data::game::VERSION);
         assert!(t.contains("Time span: 2000 ms\nTick span: 10 ticks\n"));
         assert!(t.contains("approximately 5.00 ticks per second"));
         assert!(t.contains("[00] frame(10/1) - 60.00%/60.00%\n"), "{t}");
@@ -520,7 +520,7 @@ mod tests {
         c.entries.insert(format!("root{SEP}tick"), e(300, 10));
         c.entries.insert(format!("root{SEP}frame"), e(600, 10));
         c.counters.insert(format!("root{SEP}tick"), vec![("clientTick", 25)]);
-        let t = profile_text(&c, 2_000_000_000, 10, "26.3");
+        let t = profile_text(&c, 2_000_000_000, 10, rc_data::game::VERSION);
         assert!(t.contains("[00] tick(10/1) - 30.00%/30.00%\n[01] |   #clientTick 25/2\n"), "{t}");
         let dump = "--- END PROFILE DUMP ---\n\n--- BEGIN COUNTER DUMP ---\n\n-- Counter: clientTick --\n\
                     [00] root total:0/25 average: 0/2\n[01] |   tick total:25/25 average: 2/2\n\n\n\
@@ -581,7 +581,7 @@ mod tests {
     fn cpu_share_and_server_side() {
         assert_eq!(busy_share(&[(10, 100), (0, 0)], &[(60, 200), (0, 0)]), Some(vec![50.0, 0.0]));
         assert_eq!(busy_share(&[(1, 2)], &[]), None);
-        let files = server_files(&[(50_000_000, 0), (50_000_000, 0), (150_000_000, 1_234)], "26.3");
+        let files = server_files(&[(50_000_000, 0), (50_000_000, 0), (150_000_000, 1_234)], rc_data::game::VERSION);
         let names: Vec<&str> = files.iter().map(|f| f.0.as_str()).collect();
         let slow = format!("server/deviations/ticktime/3@{}.txt", deviation_stamp(1_234));
         assert_eq!(names, [slow.as_str(), "server/metrics/ticking.csv", "server/profiling.txt"]);

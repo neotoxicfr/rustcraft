@@ -7,7 +7,7 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::{AddEntity, Meta};
+use rc_packets::entity::{AddEntity, Meta};
 
 use super::super::mob::Ent;
 use super::super::track::{Observers, ShownFrom};

@@ -28,8 +28,8 @@ impl App {
                 return;
             }
             // Transfer: nothing of the old session is applied any more (§ 10).
-            Event::Transfer { host, port } => {
-                self.transfer(host, port);
+            Event::Transfer { host, port, properties } => {
+                self.transfer(host, port, properties);
                 return;
             }
             ev => ev,
@@ -37,6 +37,7 @@ impl App {
         // New world: default rate, the server sends back its own just after (§ 2).
         if matches!(ev, Event::Joined { .. } | Event::Respawn { .. }) {
             self.exact.rate = Default::default();
+            self.entities.tick_speed = 1.0;
             // A new world puts the camera back on the player (§ 6).
             self.exact.camera = None;
         }
@@ -74,7 +75,10 @@ impl App {
     /// Events not handled by `apply` (packets of this module).
     pub(crate) fn apply_exact(&mut self, ev: Event) {
         match ev {
-            Event::TickingState { rate, frozen } => self.exact.rate.set_state(rate, frozen),
+            Event::TickingState { rate, frozen } => {
+                self.exact.rate.set_state(rate, frozen);
+                self.entities.tick_speed = self.exact.rate.rate / 20.0;
+            }
             Event::TickingStep(n) => self.exact.rate.steps = n,
             Event::Explode(x) => self.on_explode(*x),
             Event::PlayerRotation { yaw, yaw_relative, pitch, pitch_relative } => {
@@ -141,13 +145,13 @@ impl App {
 
     /// `transfer` (§ 10): connection closed without disconnect screen, new connection to
     /// `host:port` with intent 3 and its cookies.
-    fn transfer(&mut self, host: String, port: u16) {
+    fn transfer(&mut self, host: String, port: u16, properties: Vec<(String, String)>) {
         let cookies = self.session.link.cookies.clone();
         eprintln!("transfer to {host}:{port}");
         self.disconnect_quietly();
         self.front.ensure_parent(&self.options);
         let address = if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") };
-        let transfer = crate::flow::Transfer { address, cookies };
+        let transfer = crate::flow::Transfer { address, properties, cookies };
         let entry = crate::flow::transfer_entry(self.misc.server.as_ref(), &transfer);
         self.connect_to(entry, Some(transfer));
         self.front.set_status("connect.transferring");

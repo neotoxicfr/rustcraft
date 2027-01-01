@@ -163,7 +163,7 @@ Files: `apps/client/src/main.rs`, `apps/client/src/flow.rs`, `apps/client/src/la
 
 ### G2-F10: Client particles: block tint, harmful gas, dust, flames, block_marker
 
-Files: `apps/client/src/particles.rs`, `crates/rc-proto-v777/src/entity.rs`, `crates/rc-data`, `apps/client/src/block_anim.rs`, `apps/client/src/block_entities.rs`, `apps/client/src/hand.rs`.
+Files: `apps/client/src/particles.rs`, `crates/rc-packets/src/entity.rs`, `crates/rc-data`, `apps/client/src/block_anim.rs`, `apps/client/src/block_entities.rs`, `apps/client/src/hand.rs`.
 
 - **P1** (L19+L09) Wrong tint of block particles (grass, redstone, biome). Fix: particles.rs:413-425/616-634: tint per source, per state and per position (power, age, biome). [Merge of duplicate G1-F05 "Block particles: constant tint per name, without biome or state": Extract the particle tint per block (grass -1, water and bubble column as water kind); at emission (particles.rs:413, 617-634, 1660), resolve with the biome colours of rc-mesh (blocks.rs:789).]
 - **P2** (L19+L30+L62) noxious_gas_cloud particle absent. Fix: New kind in particles.rs; emission from the active sulfur block in block_anim.rs. [Merge of duplicate G3-F16 "noxious_gas_cloud particle absent": New type in particles.rs, emitted every 20 ticks from block_entities.rs.] [Merge of duplicate G5-F16 "Powerful sulfur: no cloud": Client rendering of the cloud.]

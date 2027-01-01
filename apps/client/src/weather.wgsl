@@ -76,7 +76,7 @@ fn vs(
     o.pos = cam.view_proj * vec4<f32>(pos, 1.0);
     // Like the game: v0 (bottom × 0.25) at the top vertices, v1 (top × 0.25) at the bottom ones.
     o.uv = vec2<f32>(u_off + select(0.0, 1.0, side > 0.0), select(col.w, col.z, top) * 0.25 + v_off);
-    let luv = clamp(vec2<f32>(f32(light & 0xffu), f32((light >> 8u) & 0xffu)) / 256.0 + 1.0 / 32.0, vec2<f32>(1.0 / 32.0), vec2<f32>(31.0 / 32.0));
+    let luv = clamp(vec2<f32>(f32(light & 0xffu), f32((light >> 8u) & 0xffu)) / 255.0 + 1.0 / 32.0, vec2<f32>(1.0 / 32.0), vec2<f32>(31.0 / 32.0));
     o.color = vec4<f32>(textureSampleLevel(lightmap, lightmap_sampler, luv, 0.0).rgb, alpha);
     let e = pos - cam.eye.xyz;
     o.fogd = vec2<f32>(length(e), max(length(e.xz), abs(e.y)));

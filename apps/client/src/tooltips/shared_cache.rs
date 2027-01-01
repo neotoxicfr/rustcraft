@@ -13,7 +13,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 use rc_text::StyledChar;
 
 use crate::gui::Gui;
@@ -27,10 +27,19 @@ fn enabled() -> bool {
     rc_data::opt_switch!("RUSTCRAFT_OPT_SHARED_TOOLTIP_CACHE")
 }
 
+/// Width at which the tooltip of a slot or of an item button folds its lines.
+const FOLD_WIDTH: f32 = 170.0;
+
 /// An item tooltip ready to draw.
 #[derive(Debug, PartialEq)]
 pub(crate) struct ItemTooltip {
+    /// One text per component, before folding: name, then the others.
+    texts: Vec<Vec<StyledChar>>,
+    /// Lines longer than [`FOLD_WIDTH`] are folded.
+    folded: bool,
     pub lines: Vec<Vec<StyledChar>>,
+    /// Lines the name takes: the 2 px gap comes after them.
+    pub title_lines: usize,
     /// Width of the widest line.
     pub width: i32,
     /// Resource id of the stack's `tooltip_style` component (background and frame sprites).
@@ -38,10 +47,40 @@ pub(crate) struct ItemTooltip {
 }
 
 impl ItemTooltip {
-    fn of_lines(lines: Vec<Vec<StyledChar>>, style: Option<String>, metrics: &dyn rc_text::Metrics) -> ItemTooltip {
+    pub(crate) fn of_texts(
+        texts: Vec<Vec<StyledChar>>,
+        folded: bool,
+        style: Option<String>,
+        metrics: &dyn rc_text::Metrics,
+    ) -> ItemTooltip {
+        let (lines, title_lines) = match texts.split_first() {
+            Some((title, others)) if folded => {
+                let mut lines = fold(title, metrics);
+                let title_lines = lines.len();
+                lines.extend(fold(&join_lines(others), metrics));
+                (lines, title_lines)
+            }
+            _ => (texts.clone(), 1),
+        };
         let width = lines.iter().map(|line| rc_text::width(metrics, line)).max().unwrap_or(0);
-        ItemTooltip { lines, width, style }
+        ItemTooltip { texts, folded, lines, title_lines, width, style }
     }
+}
+
+/// `text` folded at [`FOLD_WIDTH`]; an empty text takes no line at all.
+fn fold(text: &[StyledChar], metrics: &dyn rc_text::Metrics) -> Vec<Vec<StyledChar>> {
+    if text.is_empty() { Vec::new() } else { rc_text::wrap(metrics, text, FOLD_WIDTH) }
+}
+
+fn join_lines(texts: &[Vec<StyledChar>]) -> Vec<StyledChar> {
+    let mut joined = Vec::new();
+    for (i, text) in texts.iter().enumerate() {
+        if i > 0 {
+            joined.extend(crate::gui::plain("\n"));
+        }
+        joined.extend_from_slice(text);
+    }
+    joined
 }
 
 /// The interface as a tooltip reads it: translations and glyph widths.
@@ -68,6 +107,9 @@ pub(crate) struct Request<'a> {
     pub advanced: bool,
     /// Tooltip of the creative inventory (random painting, effects of a suspicious stew).
     pub creative: bool,
+    /// Tooltip of a slot or of an item button: its long lines are folded, unless the stack's
+    /// `tooltip_display` says otherwise. Not the offers of a merchant nor a hovered text.
+    pub fold: bool,
 }
 
 /// What a tooltip is made from besides its stack. Two equal values give the same tooltip.
@@ -84,6 +126,7 @@ struct Inputs {
     keybinds: u64,
     advanced: bool,
     creative: bool,
+    fold: bool,
     /// Address and length of the enchantment name list: tells the callers' lists apart (the
     /// statistics screen passes none). A list replaced at the same address reports it as a
     /// world input.
@@ -101,6 +144,7 @@ impl Inputs {
             keybinds: rc_text::keybinds_generation(),
             advanced: request.advanced,
             creative: request.creative,
+            fold: request.fold,
             enchantment_names: (request.enchantments.as_ptr() as usize, request.enchantments.len()),
             version_data: std::ptr::from_ref(request.it.data) as usize,
         }
@@ -119,7 +163,8 @@ thread_local! {
 }
 
 /// Tooltip of `stack`, equal to the one built now: kept from an earlier call when the stack and
-/// every input are unchanged, built otherwise. `creative`: tooltip of the creative inventory.
+/// every input are unchanged, built otherwise. `creative`: tooltip of the creative inventory;
+/// `fold`: see [`Request::fold`].
 pub(crate) fn item_tooltip(
     stack: &ItemStack,
     it: &HotbarItems<'_>,
@@ -127,8 +172,9 @@ pub(crate) fn item_tooltip(
     gui: &Gui,
     advanced: bool,
     creative: bool,
+    fold: bool,
 ) -> Rc<ItemTooltip> {
-    kept_or_built(&Request { stack, it, enchantments, advanced, creative }, &TextSource::of(gui), enabled())
+    kept_or_built(&Request { stack, it, enchantments, advanced, creative, fold }, &TextSource::of(gui), enabled())
 }
 
 /// [`item_tooltip`] from any text source; `keep` false builds at every call.
@@ -158,14 +204,15 @@ fn kept_or_built(request: &Request<'_>, text: &TextSource<'_>, keep: bool) -> Rc
 
 /// The tooltip as the game builds it at every frame: lines, width, style.
 fn build(request: &Request<'_>, text: &TextSource<'_>) -> ItemTooltip {
-    let &Request { stack, it, enchantments, advanced, creative } = request;
+    let &Request { stack, it, enchantments, advanced, creative, fold } = request;
     // The line builders read the creative flag of their thread.
     crate::tooltips_more::set_creative(creative);
-    let lines = crate::screens::tooltip_lines(stack, it, enchantments, text.lang, advanced);
+    let texts = crate::screens::tooltip_lines(stack, it, enchantments, text.lang, advanced);
     crate::tooltips_more::set_creative(false);
     let info = usize::try_from(stack.item).ok().and_then(|i| it.infos.get(i));
     let view = crate::stack::StackRef { stack, info, ids: it.ids, data: it.data, hold: crate::stack::Hold::NONE };
-    ItemTooltip::of_lines(lines, crate::screens::tooltip_style(&view), text.metrics)
+    let folded = fold && crate::tooltips::splits_lines(&view);
+    ItemTooltip::of_texts(texts, folded, crate::screens::tooltip_style(&view), text.metrics)
 }
 
 /// An item tooltip to which a screen added lines of its own (tab names of the creative inventory,
@@ -194,9 +241,9 @@ impl<OwnInputs: PartialEq> ExtendedTooltip<OwnInputs> {
             *kept = None;
         }
         let kept = kept.get_or_insert_with(|| {
-            let mut lines = base.lines.clone();
-            extend(&mut lines);
-            let extended = ItemTooltip::of_lines(lines, base.style.clone(), metrics);
+            let mut texts = base.texts.clone();
+            extend(&mut texts);
+            let extended = ItemTooltip::of_texts(texts, base.folded, base.style.clone(), metrics);
             ExtendedTooltip { base, own_inputs, extended }
         });
         &kept.extended

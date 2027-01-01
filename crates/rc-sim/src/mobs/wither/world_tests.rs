@@ -4,7 +4,7 @@
 
 use rc_client::Event;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::BossOp;
+use rc_packets::play::BossOp;
 
 use super::super::mob::Ent;
 use super::super::species::Kind;

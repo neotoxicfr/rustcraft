@@ -13,7 +13,7 @@ use rc_client::recipes::RecipeEvent;
 use crate::blocks::probe::Probe;
 use crate::newworld::{NewWorld, Preset, create_world};
 
-const PACK_META: &str = r#"{"pack":{"description":"reload tests","min_format":121,"max_format":121}}"#;
+const PACK_META: &str = r#"{"pack":{"description":"reload tests","min_format":129,"max_format":129}}"#;
 const DIRT_TO_DIAMOND: &str =
     r#"{"type":"minecraft:crafting_shapeless","ingredients":["minecraft:dirt"],"result":{"id":"minecraft:diamond"}}"#;
 const DIRT_TO_EMERALD: &str =
@@ -29,8 +29,8 @@ fn write_pack_file(world: &Path, path: &str, text: &str) {
 
 /// Fresh flat world with data pack `p` holding `pack_files`, opened.
 fn world_with_pack(tag: &str, pack_files: &[(&str, &str)]) -> (Probe, PathBuf) {
-    let data = Arc::new(rc_testdata::version_data().expect("data reload tests: 26.3 data cache missing"));
-    assert!(crate::registries::client_jar(&data).is_some(), "data reload tests: 26.3 client jar missing");
+    let data = Arc::new(rc_testdata::version_data().expect("data reload tests: game data cache missing"));
+    assert!(crate::registries::client_jar(&data).is_some(), "data reload tests: client jar missing");
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-data-reload-{tag}-{}", std::process::id())));
     let mut w = NewWorld::new(tag);
     w.seed = 1;

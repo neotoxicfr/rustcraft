@@ -5,7 +5,7 @@
 use super::objects::{BlockTint, frame_visual_yaw, minecart_offset, ominous_spawner_pose};
 use super::tests_g2f03::{Kit, kit};
 use super::*;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 /// Minecart offset: values of the official computation (wrapped 64-bit integers, 3 bits per
 /// axis), recomputed outside Rust.
@@ -53,7 +53,7 @@ pub(super) fn spawn(k: &Kit, kind: &str, id: i32, edit: impl FnOnce(&mut Entity)
     let names = k.r.source.registry("minecraft:entity_type").map(|r| r.entries.clone()).unwrap_or_default();
     let idx = names.iter().position(|n| *n == format!("minecraft:{kind}")).unwrap_or_else(|| panic!("{kind}"));
     let mut all = crate::entities::Entities { type_names: names, ..Default::default() };
-    let add = rc_proto_v777::entity::AddEntity {
+    let add = rc_packets::entity::AddEntity {
         id,
         uuid: 1000 + id as u128,
         kind: idx as i32,
@@ -298,9 +298,9 @@ fn objects_wiring_through_prepare() {
     assert_ne!(north.mats, south.mats);
     // Ominous spawner: object drawn, two copies for 10 objects.
     let stone =
-        rc_proto_v777::item::ItemStack { item: k.item("minecraft:stone"), count: 1, added: vec![], removed: vec![] };
+        rc_packets::item::ItemStack { item: k.item("minecraft:stone"), count: 1, added: vec![], removed: vec![] };
     let spawner = |k: &Kit, count: i32| {
-        let s = rc_proto_v777::item::ItemStack { count, ..stone.clone() };
+        let s = rc_packets::item::ItemStack { count, ..stone.clone() };
         spawn(k, "ominous_item_spawner", 7, |e| {
             e.age = 60;
             e.meta.insert(8, Meta::Item(Some(s)));
@@ -319,7 +319,7 @@ fn objects_wiring_through_prepare() {
         ..crate::stack::HudEnv::empty()
     };
     let compass =
-        rc_proto_v777::item::ItemStack { item: k.item("minecraft:compass"), count: 1, added: vec![], removed: vec![] };
+        rc_packets::item::ItemStack { item: k.item("minecraft:compass"), count: 1, added: vec![], removed: vec![] };
     let frame = |k: &Kit, id: i32| {
         spawn(k, "item_frame", id, |e| {
             e.meta.insert(8, Meta::Direction(3));
@@ -338,7 +338,7 @@ fn objects_wiring_through_prepare() {
 #[test]
 fn map_decoration_names_become_labels() {
     let Some(mut k) = kit() else { return };
-    use rc_proto_v777::map::{MapDecoration, MapItemData, MapPatch};
+    use rc_packets::map::{MapDecoration, MapItemData, MapPatch};
     let id = 987_654;
     let name = |s: &str| Some(rc_proto::nbt::Nbt::String(s.into()));
     crate::maps::store().apply(MapItemData {

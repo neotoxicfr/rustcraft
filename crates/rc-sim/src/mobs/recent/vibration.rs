@@ -9,7 +9,7 @@
 use hashbrown::HashMap;
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::{LevelParticles, Particle, VibDest};
+use rc_packets::entity::{LevelParticles, Particle, VibDest};
 
 use super::super::mob::{Ent, Mob};
 use super::super::species::Kind;
@@ -25,6 +25,9 @@ pub enum Src {
     Projectile(Option<Ent>),
     /// Ground item (dampens if it is wool), with the profile of the player who threw it.
     Item { player: Option<u128>, dampens: bool },
+    /// Decoration that just died (armor stand or not), with whoever broke it: who hears it blames
+    /// that one.
+    Broken { by: Option<Ent>, stand: bool },
     /// Other entity (falling block, TNT…).
     Other,
 }
@@ -33,6 +36,15 @@ impl Src {
     pub fn living(self) -> Option<Ent> {
         match self {
             Src::Living(e) => Some(e),
+            _ => None,
+        }
+    }
+
+    /// Whom a listener holds responsible: the living source, or who broke the decoration.
+    pub fn responsible(self) -> Option<Ent> {
+        match self {
+            Src::Living(e) => Some(e),
+            Src::Broken { by, .. } => by,
             _ => None,
         }
     }
@@ -68,6 +80,7 @@ impl VibInfo {
             Some(Src::Living(Ent::Player)) => (self.src, self.src_uuid) = (None, None),
             Some(Src::Projectile(Some(Ent::Player))) => (self.src, self.owner_uuid) = (Some(Src::Projectile(None)), None),
             Some(Src::Item { dampens, .. }) => self.src = Some(Src::Item { player: None, dampens }),
+            Some(Src::Broken { by: Some(Ent::Player), stand }) => self.src = Some(Src::Broken { by: None, stand }),
             _ => {}
         }
     }
@@ -793,12 +806,12 @@ impl Server {
 mod listener_tests {
     use crossbeam_channel::Receiver;
     use rc_client::Event;
-    use rc_proto_v777::entity::VibDest;
+    use rc_packets::entity::VibDest;
 
     use super::{VibData, VibInfo};
     use crate::other_dimension_send_tests::{new_world, open_world};
 
-    const PACK_META: &str = r#"{"pack":{"description":"event tags","min_format":121,"max_format":121}}"#;
+    const PACK_META: &str = r#"{"pack":{"description":"event tags","min_format":129,"max_format":129}}"#;
 
     /// Game event tags are read like the game's tag loader: a member without a namespace is in
     /// `minecraft`, optional members and nested tags of another namespace count, and a tag with a

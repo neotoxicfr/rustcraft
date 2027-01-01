@@ -1,0 +1,40 @@
+{
+    DataVersion: 3817,
+    Entities: [
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:diamond_sword"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft: stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:x"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {Particle: {type: "minecraft:item"}, id: "minecraft:area_effect_cloud"},
+        {
+            Particle: {type: "minecraft:block", block_state: {Name: "minecraft: stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:block", block_state: {Name: "a:b:c"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:block", block_state: {Properties: {a: "b"}, Name: "minecraft:UPPER"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {Particle: {type: "minecraft:UPPER"}, id: "minecraft:area_effect_cloud"},
+        {Particle: {type: "a:b:c"}, id: "minecraft:area_effect_cloud"}
+    ]
+}

@@ -47,7 +47,7 @@ fn sounds(p: &Probe, name: &str) -> usize {
     p.take_events()
         .iter()
         .filter(|e| {
-            matches!(e, rc_client::Event::Sound(s) if matches!(s.sound, rc_proto_v777::play::SoundRef::Id(i) if i == id))
+            matches!(e, rc_client::Event::Sound(s) if matches!(s.sound, rc_packets::play::SoundRef::Id(i) if i == id))
         })
         .count()
 }

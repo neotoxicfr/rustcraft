@@ -131,7 +131,7 @@ pub enum UpgradeError {
     Unexpected(String),
     /// Not in the game: what the conversion of data from before 1.13 reads in the installed game is
     /// not to be had.
-    #[error("{0}: open the world first with the official game 26.3")]
+    #[error("{0}: open the world first with the official game {game}", game = rc_data::game::VERSION)]
     Unsupported(String),
 }
 
@@ -244,11 +244,18 @@ pub fn upgrade(world: &Path, lock: SessionLock, progress: &Progress) -> Result<S
     upgrade_with(world, lock, progress, RULES, version, has_hard_links)
 }
 
+/// [`upgrade`], unless what the world holds cannot be converted then: its files are left where they are.
+pub fn upgrade_to_play(world: &Path, lock: SessionLock, progress: &Progress) -> Result<SessionLock, UpgradeError> {
+    let (_, version) = level_data(nbtio::read_dat(&world.join("level.dat"))?);
+    crate::level::refuse_unconverted(version)?;
+    upgrade(world, lock, progress)
+}
+
 /// [`upgrade`] of a world opened without the screens (what a dedicated server does): no question
 /// before or after it. An error is told to whoever opens the world.
 pub(crate) fn unattended(world: &Path) -> Result<(), Error> {
     let lock = SessionLock::take(world)?;
-    match upgrade(world, lock, &Progress::default()) {
+    match upgrade_to_play(world, lock, &Progress::default()) {
         Ok(lock) => {
             lock.release();
             Ok(())
@@ -442,7 +449,7 @@ impl Upgrade<'_> {
         let now = std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as i64);
         set(&mut data, "LastPlayed", Nbt::Long(now));
         let version = Nbt::Compound(vec![
-            ("Name".into(), Nbt::String(rc_proto_v777::GAME_VERSION.into())),
+            ("Name".into(), Nbt::String(rc_data::game::VERSION.into())),
             ("Id".into(), Nbt::Int(CURRENT_VERSION)),
             ("Snapshot".into(), Nbt::Byte(0)),
             ("Series".into(), Nbt::String("main".into())),

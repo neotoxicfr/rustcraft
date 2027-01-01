@@ -2,8 +2,8 @@
 //! thread, applied by the game (`rc-app/src/advancements.rs`, `stats.rs`).
 
 use rc_proto::Reader;
-use rc_proto_v777::advancements as adv;
-use rc_proto_v777::item::ItemCodec;
+use rc_packets::advancements as adv;
+use rc_packets::item::ItemCodec;
 
 use crate::ids::Ids;
 use crate::{Error, Event};

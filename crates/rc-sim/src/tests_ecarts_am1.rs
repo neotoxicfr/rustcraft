@@ -88,7 +88,7 @@ pub(crate) fn host_turned_away(dir: &Path, data: &Arc<rc_data::VersionData>) -> 
         world: dir.to_owned(),
         name: "Host".into(),
         uuid: rc_client::offline_uuid("Host"),
-        info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+        info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 5,
         packs: Default::default(),
     };
@@ -108,7 +108,7 @@ pub(crate) fn host_turned_away(dir: &Path, data: &Arc<rc_data::VersionData>) -> 
 pub(crate) fn guest_turned_away(p: &mut crate::blocks::probe::Probe, name: &str, told: &str) {
     let (out, from) = crossbeam_channel::unbounded();
     let (_to, inp) = crossbeam_channel::unbounded();
-    let info = rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() };
+    let info = rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() };
     let uuid = rc_client::offline_uuid(name);
     p.s.lan_join(crate::lan::conn::Joined { name: name.to_owned(), uuid, properties: Vec::new(), latency: 0, info, out, inp });
     assert!(p.s.lan.as_ref().expect("open world").guests.is_empty(), "{name}: the guest entered the world");
@@ -134,7 +134,7 @@ pub(crate) fn assert_told(why: &rc_text::Component, told: &str, tag: &str) {
 /// wrote that over it at the first save.
 #[test]
 fn a_host_whose_file_is_not_converted_does_not_enter() {
-    let data = Arc::new(rc_testdata::version_data().expect("26.3 version data missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
     for (tag, file, told) in unconverted_players() {
         let dir = scratch(&format!("host-{tag}"));
         let mut w = crate::newworld::NewWorld::new(tag);
@@ -320,7 +320,7 @@ fn the_optimisation_tells_the_generator_of_each_dimension() {
                 settings: "minecraft:nether", biome_source: {type: "minecraft:multi_noise"}}}}}}"#,
     );
     std::fs::create_dir_all(world.join("data").join("minecraft")).expect("folder");
-    std::fs::write(world.join("data").join("minecraft").join("world_gen_settings.dat"), dat(&settings))
+    std::fs::write(world.join("data").join("minecraft").join("world_gen_settings.dat"), dat(&with_version(settings, DATA_VERSION)))
         .expect("settings");
     for (dimension, generator) in [(OVERWORLD, "minecraft:flat"), (NETHER, "minecraft:noise")] {
         let path = crate::world::dimension_dir(&world, dimension).join("region").join(region_name(0, 0));

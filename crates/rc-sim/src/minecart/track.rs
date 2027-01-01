@@ -3,7 +3,7 @@
 //! (before the movement packet, the game's order) and data.
 
 use rc_client::{EntityEvent, Event};
-use rc_proto_v777::entity::{AddEntity, Delta, Meta, Move, PositionPath, PositionSync};
+use rc_packets::entity::{AddEntity, Delta, Meta, Move, PositionPath, PositionSync};
 
 use super::Cart;
 use crate::lan::Audience;
@@ -45,7 +45,7 @@ pub(super) fn unpack(b: i8) -> f32 {
 }
 
 fn enc(v: f64) -> i64 {
-    rc_proto_v777::entity::delta_unit(v)
+    rc_packets::entity::delta_unit(v)
 }
 
 impl CTrack {
@@ -222,9 +222,11 @@ impl Server {
         }
     }
 
-    /// End of tick.
+    /// End of tick; one born during it is shown first.
     pub(crate) fn cart_send_changes(&self, c: &mut Cart) {
-        self.cart_update_observers(c);
+        if c.track.tick == 0 {
+            self.cart_update_observers(c);
+        }
         if !c.track.observers.any() {
             c.discard_changes();
             if c.track.tick % INTERVAL == 0 {
@@ -311,9 +313,10 @@ impl Server {
                 Pk::Sync => {
                     let s = PositionSync {
                         id: c.id,
-                        path: PositionPath { linear: true, steps: vec![(c.pos, 0)] },
+                        path: PositionPath::straight(c.pos),
                         yaw: c.yaw,
                         pitch: c.pitch,
+                        head_yaw: 0.0,
                         on_ground: c.on_ground,
                     };
                     let _ = self.send(Event::Entity(EntityEvent::Sync(s)));

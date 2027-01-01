@@ -2211,8 +2211,8 @@ pub(super) mod tests {
 
     /// Fresh flat world, the chunks around the origin loaded; the host stands far away.
     pub(in crate::mobs::brainy) fn flat_world(tag: &str) -> (Probe, PathBuf) {
-        let data = Arc::new(rc_testdata::version_data().expect("brain tests: 26.3 data cache missing"));
-        assert!(crate::registries::client_jar(&data).is_some(), "brain tests: 26.3 client jar missing");
+        let data = Arc::new(rc_testdata::version_data().expect("brain tests: game data cache missing"));
+        assert!(crate::registries::client_jar(&data).is_some(), "brain tests: client jar missing");
         let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-brainy-{tag}-{}", std::process::id())));
         let mut w = NewWorld::new(tag);
         w.seed = 1;

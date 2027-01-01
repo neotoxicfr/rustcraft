@@ -33,7 +33,7 @@ fn a_failed_chunk_is_named_in_its_notice() {
 /// system's.
 #[test]
 fn the_report_describes_the_chunk() {
-    let system = [("Minecraft Version".to_owned(), "26.3".to_owned())];
+    let system = [("Minecraft Version".to_owned(), rc_data::game::VERSION.to_owned())];
     let text = report(&failure(false), &system, "2026-12-23 10:00:00", 3);
     let want = format!(
         "---- Minecraft Chunk IO Error Report ----\n// The disk said no.\n\n\
@@ -42,8 +42,9 @@ fn the_report_describes_the_chunk() {
          A detailed walkthrough of the error, its code path and all known details is as follows:\n{}\n\n\
          -- Chunk Info --\nDetails:\n\tLevel: My world\n\tDimension: minecraft:the_nether\n\
          \tStorage: entities\n\tPosition: [-3, 12]\n\n\
-         -- System Details --\nDetails:\n\tMinecraft Version: 26.3",
-        "-".repeat(87)
+         -- System Details --\nDetails:\n\tMinecraft Version: {}",
+        "-".repeat(87),
+        rc_data::game::VERSION
     );
     assert_eq!(text, want);
     assert!(report(&failure(true), &system, "t", 0).contains("Description: Chunk load failure\n"));

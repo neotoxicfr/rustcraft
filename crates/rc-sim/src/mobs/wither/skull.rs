@@ -3,7 +3,7 @@
 //! if it kills; magic 5 otherwise; wither effect depending on difficulty) and the power-1 explosion
 //! (blue skull: destructible blocks of resistance 0.8 at most).
 
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::super::mob::Ent;
 use crate::player::Stack;
@@ -91,6 +91,7 @@ impl Server {
         self.carts.blast_direct = Some(false); // G5-F06: the skull does not burn
         self.deco.blast_wet = p.in_water; // direct source: the skull
         self.proj.blast_by_next = Some(p.uuid);
+        self.proj.blast_silent_next = p.kept.silent;
         self.explode_core(None, by, None, p.pos, 1.0, false, ty);
         self.prog.expl_cause_next = None;
         self.mobs.wither.dangerous_blast = false;

@@ -5,7 +5,7 @@
 
 use rc_client::Event;
 use rc_data::PropKey;
-use rc_proto_v777::entity::VibDest;
+use rc_packets::entity::VibDest;
 
 use super::g6f01_tests::{W, Y, particles, world};
 use super::*;

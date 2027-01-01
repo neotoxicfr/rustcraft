@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::{PKind, Pickup, Proj};
 use crate::nbtio::{f64s, int, set};

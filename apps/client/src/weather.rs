@@ -202,7 +202,7 @@ impl BiomeClimate {
         if w.grid.get(x >> 4, z >> 4).is_none() {
             return Precip::None;
         }
-        let b = w.biome_full(x, y, z, 0) as usize;
+        let b = w.biome(x, y, z, 0) as usize;
         if !self.rain.get(b).copied().unwrap_or(true) {
             return Precip::None;
         }
@@ -760,8 +760,8 @@ impl WeatherState {
     }
 
     /// Border packet (§ 4.1).
-    pub fn on_border(&mut self, p: rc_proto_v777::border::BorderPacket) {
-        use rc_proto_v777::border::BorderPacket as P;
+    pub fn on_border(&mut self, p: rc_packets::border::BorderPacket) {
+        use rc_packets::border::BorderPacket as P;
         let b = &mut self.border;
         match p {
             P::Init { x, z, old_size, new_size, ticks, max_size, warn_blocks, warn_ticks } => {

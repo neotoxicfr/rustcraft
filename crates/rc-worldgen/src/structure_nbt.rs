@@ -102,8 +102,8 @@ fn element_nbt(e: &Element) -> Nbt {
 
 fn fortress_id(k: FKind) -> &'static str {
     match k {
-        FKind::Start => "nestart",
-        FKind::BridgeCrossing => "nebcr",
+        // The game saves the first piece as any other crossing.
+        FKind::Start | FKind::BridgeCrossing => "nebcr",
         FKind::BridgeStraight => "nebs",
         FKind::RoomCrossing => "nerc",
         FKind::StairsRoom => "nesr",
@@ -191,7 +191,7 @@ fn template_fields(tp: &TemplPiece, pos: [i32; 3], height_adjusted: bool, extra:
         TKind::OceanRuin { .. } => ("orp", tp.location.as_str()),
         TKind::Igloo { .. } => ("iglu", tp.location.as_str()),
         TKind::NetherFossil => ("nefos", tp.location.as_str()),
-        TKind::EndCity => ("ecp", tp.location.trim_start_matches("minecraft:end_city/")),
+        TKind::EndCity { .. } => ("ecp", tp.location.trim_start_matches("minecraft:end_city/")),
         TKind::Mansion => ("wmp", tp.location.trim_start_matches("minecraft:woodland_mansion/")),
     };
     extra.push(("TPX".into(), Nbt::Int(pos[0])));
@@ -226,7 +226,7 @@ fn template_fields(tp: &TemplPiece, pos: [i32; 3], height_adjusted: bool, extra:
             extra.push(flag("IsLarge", *large));
         }
         TKind::Igloo { .. } | TKind::NetherFossil => extra.push(text("Rot", rotation)),
-        TKind::EndCity => {
+        TKind::EndCity { .. } => {
             extra.push(text("Rot", rotation));
             let overwrite =
                 !tp.procs.iter().any(|p| matches!(p, crate::structure_place::Proc::Ignore(v) if v.len() > 1));
@@ -357,13 +357,15 @@ pub(crate) fn piece_nbt(p: &Piece) -> Nbt {
                 // it: a shipwreck whose height was adjusted saves its box at that height. The box
                 // spans the position's Y up (rotations and mirrors stay horizontal).
                 let (pos, height_adjusted) = tp.position_and_adjusted();
-                let dy = pos[1] - bb.min[1];
+                let rise = if let TKind::Igloo { rise, .. } = &tp.kind { rise.get().copied() } else { None };
+                let dy = pos[1] - bb.min[1] + rise.unwrap_or(0);
                 bb = crate::template::BBox::new(
                     [bb.min[0], bb.min[1] + dy, bb.min[2]],
                     [bb.max[0], bb.max[1] + dy, bb.max[2]],
                 );
                 // Every template piece faces north for the game, whatever its rotation.
-                (template_fields(tp, pos, height_adjusted, &mut extra).into(), dir_2d(Dir::North), 0)
+                let depth = if let TKind::EndCity { depth } = tp.kind { depth } else { 0 };
+                (template_fields(tp, pos, height_adjusted, &mut extra).into(), dir_2d(Dir::North), depth)
             }
         },
     };
@@ -375,9 +377,8 @@ pub(crate) fn piece_nbt(p: &Piece) -> Nbt {
     Nbt::Compound(f)
 }
 
-pub(crate) fn start_nbt(sg: &StructureGen, s: &Start) -> Nbt {
+pub(crate) fn start_nbt(s: &Start) -> Nbt {
     Nbt::Compound(vec![
-        ("id".into(), Nbt::String(sg.defs[s.structure].id.clone())),
         ("ChunkX".into(), Nbt::Int(s.cx)),
         ("ChunkZ".into(), Nbt::Int(s.cz)),
         ("references".into(), Nbt::Int(0)),
@@ -442,11 +443,11 @@ pub fn chunk_starts(
         let area = s.ref_box(&sg.defs);
         band.is_none_or(|(lo, hi)| area.min[1] >= lo && area.max[1] < hi)
     });
-    Nbt::Compound(kept.map(|s| (sg.defs[s.structure].id.clone(), start_nbt(sg, s))).collect())
+    Nbt::Compound(kept.map(|s| (sg.defs[s.structure].id.clone(), start_nbt(s))).collect())
 }
 
 /// Piece whose saved fields change when it is placed: kept height and moved box (pyramid,
-/// temple, hut, shipwreck, ocean ruin, buried treasure), chest or spawner placed (stronghold, Nether
+/// temple, hut, igloo, shipwreck, ocean ruin, buried treasure), chest or spawner placed (stronghold, Nether
 /// fortress, mineshaft).
 fn has_placement_state(piece: &Nbt) -> bool {
     matches!(
@@ -455,6 +456,7 @@ fn has_placement_state(piece: &Nbt) -> bool {
             "minecraft:tedp"
                 | "minecraft:tejp"
                 | "minecraft:tesh"
+                | "minecraft:iglu"
                 | "minecraft:shipwreck"
                 | "minecraft:orp"
                 | "minecraft:shcc"
@@ -525,6 +527,7 @@ fn placement_changed(p: &Piece) -> bool {
         CodedPiece::Scattered(sp) => sp.state.lock().unwrap_or_else(PoisonError::into_inner).hpos >= 0,
         CodedPiece::Template(tp) => match &tp.kind {
             TKind::Shipwreck { adjusted, .. } => live(adjusted),
+            TKind::Igloo { rise, .. } => rise.get().is_some(),
             // Set down on the sea floor by each chunk it is placed in.
             TKind::OceanRuin { .. } => tp.position_and_adjusted().0[1] != UNPLACED_RUIN,
             _ => false,

@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 use rc_text::StyledChar;
 use winit::keyboard::{KeyCode, ModifiersState};
 
@@ -14,11 +14,13 @@ use crate::gui::aside::Aside;
 use crate::inventory::Container;
 use crate::kept_text::Kept;
 use crate::menu_special::Sp;
+use crate::scroll_list::{List, Scroll};
+use crate::slot_focus::{BEFORE_INPUT_TAB, BETWEEN_TAB, Node, Rect, Target};
 use crate::special::{Ctx, ModelReq, inside, tr};
 
 mod narration;
 
-pub(crate) use narration::{names_an_item, told_widgets};
+pub(crate) use narration::{names_an_item, told_list, told_widgets};
 
 /// A drawn text kept as long as the menu data it was made from (`from`) and the text context stay
 /// the same.
@@ -114,12 +116,13 @@ pub struct Work {
     seen: Vec<Option<ItemStack>>,
     /// Stonecutter: recipes of the input item, scrolling, drag.
     recipes: Vec<Option<ItemStack>>,
-    scroll: f32,
-    dragging: bool,
-    /// Loom: patterns offered (indices of the `banner_pattern` registry), first row shown.
+    /// Stonecutter and loom: where the list of buttons is.
+    scroll: Scroll,
+    /// Loom: patterns offered (indices of the `banner_pattern` registry), and where their list was
+    /// when it last showed.
     patterns: Vec<usize>,
     show_patterns: bool,
-    start_row: usize,
+    patterns_scroll: f64,
     /// Smithing table: icons of the empty slots.
     icons: [Cycle; 3],
     book: BookAnim,
@@ -134,6 +137,9 @@ pub struct Work {
     /// Anvil: stack of slot 0 when the field last took its name (changes of slot 0 detected at
     /// once, apart from the other inputs seen at the screen tick).
     anvil_first_seen: Option<ItemStack>,
+    /// Anvil: the name field has the focus and takes the keys; the mouse selects in it.
+    pub(crate) typing: bool,
+    dragging: bool,
     /// Experience level of the player and creative mode (costs).
     pub level: i32,
     pub creative: bool,
@@ -141,8 +147,6 @@ pub struct Work {
     primary: Option<i32>,
     secondary: Option<i32>,
     beacon_props: [i32; 3],
-    /// Beacon button last clicked: it keeps the focus.
-    beacon_focus: Option<usize>,
     effects: Vec<String>,
 }
 
@@ -293,34 +297,28 @@ pub fn draw_front(cx: &mut Ctx<'_, '_>, c: &Container, s: Sp) {
     match s {
         Sp::Stonecutter => {
             let w = &c.extra.work;
-            if c.slots.first().is_some_and(Option::is_some)
-                && let Some(i) = recipe_at(w, gx, gy, m)
+            if let Some(i) = list_of(c, s, (gx, gy)).hit(&w.scroll, Some(m))
                 && let Some(Some(st)) = w.recipes.get(i)
             {
-                crate::special::item_tooltip(cx.gui, cx.queue, cx.it, cx.enchantments, st, m);
+                crate::special::item_tooltip(cx.gui, cx.queue, cx.it, cx.enchantments, st, m, true);
             }
         }
         Sp::Loom => {
             let w = &c.extra.work;
-            if w.show_patterns
-                && let Some(i) = pattern_at(w, gx, gy, m)
-                && i as i32 != c.props[0]
-                && let Some(&p) = w.patterns.get(i)
-            {
-                let dye =
-                    c.slots.get(1).and_then(Option::as_ref).and_then(|d| dye_index(name_of(cx.it, d))).unwrap_or(0);
-                let key =
-                    PATTERNS.read().unwrap_or_else(|p| p.into_inner()).get(p).map(|e| e.2.clone()).unwrap_or_default();
-                let line = tr(cx.gui, &format!("{key}.{}", DYES[dye]));
-                crate::special::text_tooltip(cx.gui, cx.queue, &[line], m);
+            let list = list_of(c, s, (gx, gy));
+            if let Some(i) = list.hit(&w.scroll, Some(m)) {
+                let dye = c.slots.get(1).and_then(Option::as_ref).and_then(|d| dye_index(name_of(cx.it, d)));
+                let line = tr(cx.gui, &pattern_key(w.patterns[i], dye));
+                widget_tooltip(cx, &[line], list.cell(&w.scroll, i), m);
             }
         }
         Sp::Smithing => {
-            let err = c.props[0] == 1 && inside(Some(m), gx + 65, gy + 46, 28, 21);
-            let hover = |i: usize| {
-                let d = crate::menu_special::slot_def(s, i, c.slots.len());
-                inside(Some(m), gx + d.x - 1, gy + d.y - 1, 18, 18) && c.slots.get(i).is_some_and(Option::is_none)
-            };
+            if c.props[0] == 1 && inside(Some(m), gx + 65, gy + 46, 28, 21) {
+                let lines = rc_text::wrap(cx.gui, &tr(cx.gui, "container.upgrade.error_tooltip"), 115.0);
+                crate::special::text_tooltip(cx.gui, cx.queue, &lines, m);
+                return;
+            }
+            let Some((i, slot)) = empty_slot_at(c, s, (gx, gy), m) else { return };
             let template = c.slots.first().and_then(Option::as_ref).map(|t| name_of(cx.it, t).to_owned());
             let kind = template.as_deref().and_then(|t| {
                 if t == "netherite_upgrade_smithing_template" {
@@ -331,153 +329,125 @@ pub fn draw_front(cx: &mut Ctx<'_, '_>, c: &Container, s: Sp) {
                     None
                 }
             });
-            let key = if err {
-                Some("container.upgrade.error_tooltip".to_owned())
-            } else if hover(0) {
-                Some("container.upgrade.missing_template_tooltip".to_owned())
-            } else if let Some(k) = kind {
-                if hover(1) {
-                    Some(format!("item.minecraft.smithing_template.{k}.base_slot_description"))
-                } else if hover(2) {
-                    Some(format!("item.minecraft.smithing_template.{k}.additions_slot_description"))
-                } else {
-                    None
-                }
-            } else {
-                None
+            let key = match (i, kind) {
+                (0, _) => "container.upgrade.missing_template_tooltip".to_owned(),
+                (1, Some(k)) => format!("item.minecraft.smithing_template.{k}.base_slot_description"),
+                (2, Some(k)) => format!("item.minecraft.smithing_template.{k}.additions_slot_description"),
+                _ => return,
             };
-            if let Some(k) = key {
-                let lines = rc_text::wrap(cx.gui, &tr(cx.gui, &k), 115.0);
-                crate::special::text_tooltip(cx.gui, cx.queue, &lines, m);
-            }
+            let line = tr(cx.gui, &key);
+            widget_tooltip(cx, &[line], slot, m);
         }
         Sp::Enchant => enchant_tooltip(cx, c, m),
         Sp::Beacon => beacon_tooltip(cx, c, m),
         Sp::Crafter if cx.inv.carried.is_none() => {
-            for i in 0..9 {
-                let d = crate::menu_special::slot_def(s, i, c.slots.len());
-                if c.props[i] == 0
-                    && c.slots.get(i).is_some_and(Option::is_none)
-                    && inside(Some(m), gx + d.x - 1, gy + d.y - 1, 18, 18)
-                {
-                    let line = tr(cx.gui, "gui.togglable_slot");
-                    crate::special::text_tooltip(cx.gui, cx.queue, &[line], m);
-                }
+            if let Some((i, slot)) = empty_slot_at(c, s, (gx, gy), m)
+                && i < 9
+                && c.props[i] == 0
+            {
+                let line = tr(cx.gui, "gui.togglable_slot");
+                widget_tooltip(cx, &[line], slot, m);
             }
         }
         _ => {}
     }
 }
 
+/// Key of the name of pattern `p` in the colour `dye`.
+fn pattern_key(p: usize, dye: Option<usize>) -> String {
+    let patterns = PATTERNS.read().unwrap_or_else(|p| p.into_inner());
+    format!("{}.{}", patterns.get(p).map_or("", |e| &e.2), DYES[dye.unwrap_or(0)])
+}
+
+/// Empty slot under the mouse, and its rectangle.
+fn empty_slot_at(c: &Container, s: Sp, (gx, gy): (i32, i32), m: (f32, f32)) -> Option<(usize, Rect)> {
+    let empty = (0..c.slots.len()).filter(|&i| c.slots[i].is_none());
+    let rect = |i: usize| {
+        let d = crate::menu_special::slot_def(s, i, c.slots.len());
+        (gx + d.x - 1, gy + d.y - 1, 18, 18)
+    };
+    empty.map(|i| (i, rect(i))).find(|&(_, (x, y, w, h))| inside(Some(m), x, y, w, h))
+}
+
+/// Tooltip of the element at `r`: its paragraphs cut at 170 pixels.
+fn widget_tooltip(cx: &mut Ctx<'_, '_>, paragraphs: &[Vec<StyledChar>], r: Rect, m: (f32, f32)) {
+    let mut lines = Vec::new();
+    for p in paragraphs {
+        match p.is_empty() {
+            true => lines.push(Vec::new()),
+            false => lines.extend(rc_text::wrap(cx.gui, p, 170.0)),
+        }
+    }
+    crate::widgets::draw_tooltip(cx.gui, cx.queue, &lines, r, Some(m));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Lists of the stonecutter and of the loom.
+
+/// Buttons of the stonecutter or of the loom, for the image's corner: those of the item in the
+/// machine, 4 in a row.
+fn list_of(c: &Container, s: Sp, (gx, gy): (i32, i32)) -> List {
+    let w = &c.extra.work;
+    let (area, cell, count) = if s == Sp::Loom {
+        ((gx + 60, gy + 13, 56, 56), (14, 14), if w.show_patterns { w.patterns.len() } else { 0 })
+    } else {
+        let filled = c.slots.first().is_some_and(Option::is_some);
+        ((gx + 52, gy + 15, 64, 54), (16, 18), if filled { w.recipes.len() } else { 0 })
+    };
+    List { area, gap: 3, handle: (12, 15), columns: 4, cell, count }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Stonecutter (§ 3.3).
 
-fn sc_rows(w: &Work) -> i32 {
-    (w.recipes.len() as i32 + 3) / 4 - 3
-}
-
-fn sc_start(w: &Work) -> usize {
-    let rows = sc_rows(w).max(0);
-    ((w.scroll * rows as f32 + 0.5).floor() as usize) * 4
-}
-
-/// Input slot seen at the tick: recipes listed again for a new item; any change of the slot
-/// (its count too, after taking a result) brings the list back to the top.
-fn stonecutter_input(w: &mut Work, input: Option<&ItemStack>, changed: bool, same_item: bool) {
-    if !same_item {
-        w.recipes = input.map_or_else(Vec::new, |s| crate::menu_special::stonecutter_for(s.item));
-    }
-    if changed {
-        w.scroll = 0.0;
-    }
-}
-
-/// Cell of the stonecutter clicked: index of its recipe, `None` without a recipe for the input or on
-/// the one already `chosen`. The 12 cells answer even past the end of the list (index out of it):
-/// sound and packet still leave, as in the game.
-fn stonecutter_cell(w: &Work, chosen: i32, gx: i32, gy: i32, m: (f32, f32)) -> Option<i32> {
-    if w.recipes.is_empty() {
-        return None;
-    }
-    let cell = (0..12).find(|&j| inside(Some(m), gx + 52 + 16 * (j % 4), gy + 14 + 18 * (j / 4), 16, 18))?;
-    Some(sc_start(w) as i32 + cell).filter(|&i| i != chosen)
-}
-
-/// Recipe under the mouse for its tooltip: the drawn cell (2 lower than the click cell).
-fn recipe_at(w: &Work, gx: i32, gy: i32, m: (f32, f32)) -> Option<usize> {
-    let start = sc_start(w);
-    (0..12).find_map(|j| {
-        let (x, y) = (gx + 52 + 16 * (j % 4) as i32, gy + 16 + 18 * (j / 4) as i32);
-        let i = start + j;
-        (i < w.recipes.len() && inside(Some(m), x, y, 16, 18)).then_some(i)
-    })
+/// Another input: its recipes, from the top. The same one in another number changes nothing.
+fn stonecutter_input(w: &mut Work, input: Option<&ItemStack>) {
+    w.recipes = input.map_or_else(Vec::new, |s| crate::menu_special::stonecutter_for(s.item));
+    w.scroll = Scroll::default();
 }
 
 fn draw_stonecutter(cx: &mut Ctx<'_, '_>, c: &Container) {
     let (gx, gy) = (cx.gx, cx.gy);
     let f = |v: i32| v as f32;
     let w = &c.extra.work;
-    let n = w.recipes.len();
-    let sprite = if n > 12 { "container/stonecutter/scroller" } else { "container/stonecutter/scroller_disabled" };
-    cx.gui.sprite(sprite, f(gx + 119), f(gy + 15 + (41.0 * w.scroll) as i32), 12.0, 15.0, 0xffff_ffff);
-    crate::widgets::bar_cursor(inside(cx.mouse, gx + 119, gy + 15, 12, 54), n > 12, w.dragging);
-    if c.slots.first().is_none_or(Option::is_none) {
-        return;
-    }
-    let start = sc_start(w);
-    for j in 0..12usize {
-        let i = start + j;
-        if i >= n {
-            break;
-        }
-        let (x, y) = (gx + 52 + 16 * (j % 4) as i32, gy + 16 + 18 * (j / 4) as i32);
+    let list = list_of(c, Sp::Stonecutter, (gx, gy));
+    let sprites = ["container/stonecutter/scroller", "container/stonecutter/scroller_disabled"];
+    list.draw_bar(cx.gui, sprites, &w.scroll, cx.mouse);
+    let over = list.hit(&w.scroll, cx.mouse);
+    // Even on the recipe already chosen.
+    crate::widgets::button_cursor(over.is_some(), true);
+    cx.gui.set_clip(Some(list.clip()));
+    for i in list.shown(&w.scroll) {
+        let (x, y, ..) = list.cell(&w.scroll, i);
         let bg = if i as i32 == c.props[0] {
             "container/stonecutter/recipe_selected"
-        } else if inside(cx.mouse, x, y, 16, 18) {
+        } else if over == Some(i) {
             "container/stonecutter/recipe_highlighted"
         } else {
             "container/stonecutter/recipe"
         };
-        cx.gui.sprite(bg, f(x), f(y - 1), 16.0, 18.0, 0xffff_ffff);
-        // Even on the recipe already chosen.
-        crate::widgets::button_cursor(inside(cx.mouse, x, y - 1, 16, 18), true);
+        cx.gui.sprite(bg, f(x), f(y), 16.0, 18.0, 0xffff_ffff);
         if let Some(st) = &w.recipes[i] {
-            crate::special::item(cx.gui, cx.it, st, f(x), f(y));
+            crate::special::item(cx.gui, cx.it, st, f(x), f(y + 1));
         }
     }
+    cx.gui.set_clip(None);
 }
 
 // ---------------------------------------------------------------------------------------------
 // Loom (§ 3.4).
 
-fn loom_rows(w: &Work) -> i32 {
-    (w.patterns.len() as i32 + 3) / 4 - 4
-}
-
-/// First row shown for the bar position; kept in `start_row` when the bar moves only (a new
-/// list keeps it while it still has that row).
-fn loom_first_row(w: &Work) -> usize {
-    (w.scroll * loom_rows(w).max(0) as f32 + 0.5).floor() as usize
-}
-
-/// New loom inputs: the shown row (and the bar) go back to the top only when the new list no
-/// longer has that row.
-fn loom_list_changed(w: &mut Work, list: Vec<usize>, show: bool) {
-    if w.start_row >= list.len().div_ceil(4) {
-        w.start_row = 0;
-        w.scroll = 0.0;
+/// New loom inputs: the list comes back where it was when it last showed, as far as it goes.
+fn loom_list_changed(c: &mut Container, list: Vec<usize>, show: bool) {
+    let w = &mut c.extra.work;
+    if w.show_patterns {
+        w.patterns_scroll = w.scroll.amount();
     }
     w.patterns = list;
     w.show_patterns = show;
-}
-
-fn pattern_at(w: &Work, gx: i32, gy: i32, m: (f32, f32)) -> Option<usize> {
-    let first = w.start_row * 4;
-    (0..16).find_map(|k| {
-        let (x, y) = (gx + 60 + 14 * (k % 4) as i32, gy + 13 + 14 * (k / 4) as i32);
-        let i = first + k;
-        (i < w.patterns.len() && inside(Some(m), x, y, 14, 14)).then_some(i)
-    })
+    let mut scroll = Scroll::at(w.patterns_scroll);
+    list_of(c, Sp::Loom, (0, 0)).refresh(&mut scroll);
+    c.extra.work.scroll = scroll;
 }
 
 /// Layers of a banner (`banner_patterns`), handed to `layer` in order: pattern index, dye.
@@ -530,11 +500,8 @@ fn draw_loom(cx: &mut Ctx<'_, '_>, c: &Container) {
     let (gx, gy) = (cx.gx, cx.gy);
     let f = |v: i32| v as f32;
     let w = &c.extra.work;
-    let n = w.patterns.len();
-    let sprite = if w.show_patterns && n > 16 { "container/loom/scroller" } else { "container/loom/scroller_disabled" };
-    cx.gui.sprite(sprite, f(gx + 119), f(gy + 13 + (41.0 * w.scroll) as i32), 12.0, 15.0, 0xffff_ffff);
-    let over_bar = inside(cx.mouse, gx + 119, gy + 13, 12, 56);
-    crate::widgets::bar_cursor(over_bar, w.show_patterns && n > 16, w.dragging);
+    let list = list_of(c, Sp::Loom, (gx, gy));
+    list.draw_bar(cx.gui, ["container/loom/scroller", "container/loom/scroller_disabled"], &w.scroll, cx.mouse);
     let banner = c.slots.first().and_then(Option::as_ref);
     let layers = banner.map_or(0, |b| banner_layer_count(cx.it, b));
     // Preview (flattened: flag seen from the front) or error with 6 layers.
@@ -553,18 +520,15 @@ fn draw_loom(cx: &mut Ctx<'_, '_>, c: &Container) {
             });
         });
     }
-    if !w.show_patterns {
-        return;
-    }
-    let first = w.start_row * 4;
-    for k in 0..16usize {
-        let i = first + k;
-        let Some(&p) = w.patterns.get(i) else { break };
-        let (x, y) = (gx + 60 + 14 * (k % 4) as i32, gy + 13 + 14 * (k / 4) as i32);
+    let over = list.hit(&w.scroll, cx.mouse);
+    crate::widgets::button_cursor(over.is_some(), true);
+    cx.gui.set_clip(Some(list.clip()));
+    for i in list.shown(&w.scroll) {
+        let p = w.patterns[i];
+        let (x, y, ..) = list.cell(&w.scroll, i);
         let bg = if i as i32 == c.props[0] {
             "container/loom/pattern_selected"
-        } else if inside(cx.mouse, x, y, 14, 14) {
-            crate::widgets::button_cursor(true, true);
+        } else if over == Some(i) {
             "container/loom/pattern_highlighted"
         } else {
             "container/loom/pattern"
@@ -582,6 +546,7 @@ fn draw_loom(cx: &mut Ctx<'_, '_>, c: &Container) {
             );
         }
     }
+    cx.gui.set_clip(None);
 }
 
 /// Patterns offered (§ 3.4): without a pattern item, those of the `no_item_required` tag;
@@ -999,7 +964,7 @@ fn draw_enchant(cx: &mut Ctx<'_, '_>, c: &Container) {
             ("container/enchanting_table/enchantment_slot", icon, 0xff68_5e4a, 0xff80_ff20)
         };
         cx.gui.sprite(bg, f(x), f(y), 108.0, 19.0, 0xffff_ffff);
-        cx.gui.sprite(icon, f(x + 1), f(y + 1), 16.0, 16.0, 0xffff_ffff);
+        cx.gui.sprite(icon, f(x + 1), f(y), 16.0, 16.0, 0xffff_ffff);
         for (k, l) in text.name.iter().enumerate() {
             cx.gui.text(cx.queue, l, f(gx + 80), f(gy + 16 + 19 * i as i32 + 9 * k as i32), name_color, false, 0);
         }
@@ -1009,49 +974,57 @@ fn draw_enchant(cx: &mut Ctx<'_, '_>, c: &Container) {
 }
 
 fn enchant_tooltip(cx: &mut Ctx<'_, '_>, c: &Container, m: (f32, f32)) {
-    let (gx, gy) = (cx.gx, cx.gy);
-    let w = &c.extra.work;
     for i in 0..3usize {
-        if !inside(Some(m), gx + 60, gy + 14 + 19 * i as i32, 108, 17) {
+        let r @ (x, y, bw, bh) = enchant_line((cx.gx, cx.gy), i);
+        if !inside(Some(m), x, y, bw, bh) {
             continue;
         }
-        let (cost, ench, lvl) = (c.props[i], c.props[4 + i], c.props[7 + i]);
-        if cost <= 0 || ench < 0 {
-            return;
+        let Some(texts) = enchant_lines(c, i, cx.enchantments) else { return };
+        let mut lines: Vec<_> = texts.iter().map(|l| crate::special::chars(cx.gui, l)).collect();
+        if lines.len() > 1 {
+            // Between the enchantment and its cost.
+            lines.insert(1, Vec::new());
         }
-        // Full name: grey (red if curse), level omitted for a single-level enchantment.
-        let Some(name) = crate::tooltips::enchantment_line(ench, lvl, cx.enchantments, &crate::screens::SINGLE_LEVEL)
-        else {
-            return;
-        };
-        let mut clue = rc_text::Component::translate("container.enchant.clue", vec![rc_text::Arg::Component(name)]);
-        clue.style.color = Some(0xff_ffff);
-        let mut lines = vec![crate::special::chars(cx.gui, &clue)];
-        if !w.creative {
-            lines.push(Vec::new());
-            let need = i as i32 + 1;
-            if w.level < cost {
-                let mut l = rc_text::Component::translate(
-                    "container.enchant.level.requirement",
-                    vec![rc_text::Arg::Text(cost.to_string())],
-                );
-                l.style.color = Some(0xff_5555);
-                lines.push(crate::special::chars(cx.gui, &l));
-            } else {
-                let lapis = c.slots.get(1).and_then(Option::as_ref).map_or(0, |s| s.count);
-                let key = if need == 1 { "container.enchant.lapis.one" } else { "container.enchant.lapis.many" };
-                let mut l = rc_text::Component::translate(key, vec![rc_text::Arg::Text(need.to_string())]);
-                l.style.color = Some(if lapis >= need { 0xaa_aaaa } else { 0xff_5555 });
-                lines.push(crate::special::chars(cx.gui, &l));
-                let key = if need == 1 { "container.enchant.level.one" } else { "container.enchant.level.many" };
-                let mut l = rc_text::Component::translate(key, vec![rc_text::Arg::Text(need.to_string())]);
-                l.style.color = Some(0xaa_aaaa);
-                lines.push(crate::special::chars(cx.gui, &l));
-            }
-        }
-        crate::special::text_tooltip(cx.gui, cx.queue, &lines, m);
+        widget_tooltip(cx, &lines, r, m);
         return;
     }
+}
+
+/// The enchantment offered on line `i`, then what it costs (nothing in creative mode); `None`: no offer.
+fn enchant_lines(c: &Container, i: usize, enchantments: &[String]) -> Option<Vec<rc_text::Component>> {
+    let w = &c.extra.work;
+    let (cost, ench, lvl) = (c.props[i], c.props[4 + i], c.props[7 + i]);
+    if cost <= 0 || ench < 0 {
+        return None;
+    }
+    // Full name: grey (red if curse), level omitted for a single-level enchantment.
+    let name = crate::tooltips::enchantment_line(ench, lvl, enchantments, &crate::screens::SINGLE_LEVEL)?;
+    let line = |key: &str, arg: rc_text::Arg, colour: u32| {
+        let mut l = rc_text::Component::translate(key, vec![arg]);
+        l.style.color = Some(colour);
+        l
+    };
+    let mut lines = vec![line("container.enchant.clue", rc_text::Arg::Component(name), 0xff_ffff)];
+    let need = i as i32 + 1;
+    let number = |n: i32| rc_text::Arg::Text(n.to_string());
+    if w.creative {
+        return Some(lines);
+    }
+    if w.level < cost {
+        lines.push(line("container.enchant.level.requirement", number(cost), 0xff_5555));
+    } else {
+        let lapis = c.slots.get(1).and_then(Option::as_ref).map_or(0, |s| s.count);
+        let key = if need == 1 { "container.enchant.lapis.one" } else { "container.enchant.lapis.many" };
+        lines.push(line(key, number(need), if lapis >= need { 0xaa_aaaa } else { 0xff_5555 }));
+        let key = if need == 1 { "container.enchant.level.one" } else { "container.enchant.level.many" };
+        lines.push(line(key, number(need), 0xaa_aaaa));
+    }
+    Some(lines)
+}
+
+/// Button of the enchantment `i`, for the image's corner.
+fn enchant_line((gx, gy): (i32, i32), i: usize) -> Rect {
+    (gx + 60, gy + 14 + 19 * i as i32, 108, 19)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1071,6 +1044,7 @@ pub(crate) fn anvil_press(w: &mut Work, corner: (i32, i32), m: (f32, f32), b: u8
         && let Some(t) = &mut w.name
     {
         t.click(m.0.floor() as i32 - x, fw, shift, double);
+        w.typing = true;
     }
     w.dragging
 }
@@ -1083,9 +1057,10 @@ fn draw_anvil(cx: &mut Ctx<'_, '_>, c: &Container) {
     let bg = if has { "container/anvil/text_field" } else { "container/anvil/text_field_disabled" };
     cx.gui.sprite(bg, f(gx + 59), f(gy + 20), 110.0, 16.0, 0xffff_ffff);
     if let Some(t) = &w.name {
-        let blink = has && (cx.it.env.tick / 6) % 2 == 0;
+        let edited = has && w.typing;
+        let blink = edited && (cx.it.env.tick / 6) % 2 == 0;
         let r @ [x, y, fw, fh] = anvil_field((gx, gy));
-        crate::widgets::draw_field_blink(cx.gui, cx.queue, t, r, has, blink);
+        crate::widgets::draw_field_blink(cx.gui, cx.queue, t, r, edited, blink);
         crate::widgets::text_cursor(inside(cx.mouse, x, y, fw, fh), has);
     }
     // Cost.
@@ -1216,17 +1191,11 @@ fn beacon_active(c: &Container, i: usize) -> bool {
     }
 }
 
-/// Active button of the beacon under the mouse.
-fn beacon_button_at(c: &Container, gx: i32, gy: i32, m: (f32, f32)) -> Option<usize> {
-    let at = |x, y| inside(Some(m), x, y, 22, 22);
-    let i = if at(gx + 164, gy + 107) {
-        BEACON_CONFIRM
-    } else if at(gx + 190, gy + 107) {
-        BEACON_CANCEL
-    } else {
-        beacon_buttons(&c.extra.work, gx, gy).position(|b| at(b.x, b.y))?
-    };
-    beacon_active(c, i).then_some(i)
+/// Active buttons of the beacon and where they are.
+fn beacon_rects(c: &Container, (gx, gy): (i32, i32)) -> impl Iterator<Item = (usize, Rect)> {
+    let powers = beacon_buttons(&c.extra.work, gx, gy).enumerate().map(|(i, b)| (i, (b.x, b.y)));
+    let below = [(BEACON_CONFIRM, (gx + 164, gy + 107)), (BEACON_CANCEL, (gx + 190, gy + 107))];
+    powers.chain(below).filter(|&(i, _)| beacon_active(c, i)).map(|(i, (x, y))| (i, (x, y, 22, 22)))
 }
 
 fn beacon_rank(i: usize) -> usize {
@@ -1264,7 +1233,7 @@ fn draw_beacon(cx: &mut Ctx<'_, '_>, c: &Container) {
     for (i, b) in beacon_buttons(w, gx, gy).enumerate() {
         let (active, selected) = beacon_state(w, levels, &b, beacon_rank(i));
         let hovered = inside(cx.mouse, b.x, b.y, 22, 22);
-        frame(cx.gui, b.x, b.y, active, selected, hovered || w.beacon_focus == Some(i));
+        frame(cx.gui, b.x, b.y, active, selected, hovered);
         crate::widgets::button_cursor(hovered, active);
         let name = if b.upgrade { b.effect.map_or("", |e| effect_name(w, e)) } else { b.name };
         cx.gui.sprite(&effect_sprite(name), f(b.x + 2), f(b.y + 2), 18.0, 18.0, 0xffff_ffff);
@@ -1284,11 +1253,8 @@ fn draw_beacon(cx: &mut Ctx<'_, '_>, c: &Container) {
 fn beacon_tooltip(cx: &mut Ctx<'_, '_>, c: &Container, m: (f32, f32)) {
     let (gx, gy) = (cx.gx, cx.gy);
     let w = &c.extra.work;
-    // Beacon buttons: widget tooltips (menu positioner, cut at 170 px).
-    let widget_tip = |cx: &mut Ctx<'_, '_>, l: Vec<StyledChar>, x: i32, y: i32| {
-        let lines = rc_text::wrap(cx.gui, &l, 170.0);
-        crate::widgets::draw_tooltip(cx.gui, cx.queue, &lines, (x, y, 22, 22), Some(m));
-    };
+    let widget_tip =
+        |cx: &mut Ctx<'_, '_>, l: Vec<StyledChar>, x: i32, y: i32| widget_tooltip(cx, &[l], (x, y, 22, 22), m);
     if inside(Some(m), gx + 164, gy + 107, 22, 22) {
         let l = crate::special::tr(cx.gui, "gui.done");
         widget_tip(cx, l, gx + 164, gy + 107);
@@ -1317,7 +1283,7 @@ fn beacon_tooltip(cx: &mut Ctx<'_, '_>, c: &Container, m: (f32, f32)) {
 struct InputChanges {
     changed: bool,
     first_changed: bool,
-    /// The first slot holds the same item as before, whatever its count or components.
+    /// The first slot holds the same item with the same components as before, whatever its count.
     same_item: bool,
 }
 
@@ -1325,11 +1291,15 @@ struct InputChanges {
 /// again only when one of them changed.
 fn see_inputs(seen: &mut Vec<Option<ItemStack>>, slots: &[Option<ItemStack>]) -> InputChanges {
     let inputs = &slots[..slots.len().min(3)];
-    let item = |list: &[Option<ItemStack>]| list.first().and_then(Option::as_ref).map(|s| s.item);
+    let first = |list: &[Option<ItemStack>]| list.first().cloned().flatten();
+    let same_first = |a: Option<ItemStack>, b: Option<ItemStack>| match (a, b) {
+        (Some(a), Some(b)) => crate::menu::same(&a, &b),
+        (a, b) => a.is_none() && b.is_none(),
+    };
     let changes = InputChanges {
         changed: inputs != seen.as_slice(),
         first_changed: inputs.first() != seen.first(),
-        same_item: item(inputs) == item(seen),
+        same_item: inputs.first() == seen.first() || same_first(first(inputs), first(seen)),
     };
     if changes.changed {
         seen.clear();
@@ -1345,55 +1315,84 @@ enum Pressed {
     Nothing,
     /// This button of the menu goes to the server, after this sound.
     Button(i32, Option<&'static str>),
-    /// The beacon button that has just taken the focus is activated.
-    BeaconFocus,
+    /// This button of the beacon has been chosen.
+    Beacon(usize),
+    /// The press changes nothing and goes no further.
+    Done,
 }
 
-/// Press of the mouse button `b` at `m` on the screen `s` whose corner is `(gx, gy)`, its local
-/// effects applied. Cells, enchanting lines and bars answer to every mouse button, the beacon to the
-/// left one; a grabbed bar lets the press go on to the slots (nothing underneath).
-fn press_at(c: &mut Container, s: Sp, (gx, gy): (i32, i32), m: (f32, f32), b: u8) -> Pressed {
-    let w = &mut c.extra.work;
-    match s {
-        Sp::Stonecutter => {
-            if let Some(i) = stonecutter_cell(w, c.props[0], gx, gy, m) {
-                // Chosen at once, without waiting for the server, which alone knows the result.
-                if (i as usize) < w.recipes.len() {
-                    c.props[0] = i;
-                    c.slots[1] = None;
-                }
-                return Pressed::Button(i, Some("minecraft:ui.stonecutter.select_recipe"));
-            }
-            w.dragging |= !w.recipes.is_empty() && inside(Some(m), gx + 119, gy + 9, 12, 54);
-        }
-        Sp::Loom if w.show_patterns => {
-            if let Some(i) = pattern_at(w, gx, gy, m) {
-                c.props[0] = i as i32;
-                return Pressed::Button(i as i32, Some("minecraft:ui.loom.select_pattern"));
-            }
-            w.dragging |= inside(Some(m), gx + 119, gy + 9, 12, 56);
-        }
-        Sp::Enchant => {
-            let line = (0..3).find(|&i| inside(Some(m), gx + 60, gy + 14 + 19 * i, 108, 19));
-            if let Some(i) = line.filter(|&i| enchant_available(c, i as usize)) {
-                return Pressed::Button(i, None);
-            }
-        }
-        Sp::Beacon if b == 0 => {
-            if let Some(i) = beacon_button_at(c, gx, gy, m) {
-                c.extra.work.beacon_focus = Some(i);
-                return Pressed::BeaconFocus;
-            }
-        }
-        _ => {}
+/// Press of the mouse button `b` at `m` on the screen `s` whose corner is `corner`, its local
+/// effects applied. The buttons and the bars answer to the left one; a grabbed bar lets the press go
+/// on to the slots (nothing underneath).
+fn press_at(c: &mut Container, s: Sp, corner: (i32, i32), m: (f32, f32), b: u8) -> Pressed {
+    if b != 0 {
+        return Pressed::Nothing;
     }
-    Pressed::Nothing
+    let over = |&(x, y, w, h): &Rect| inside(Some(m), x, y, w, h);
+    let hit = match s {
+        Sp::Stonecutter | Sp::Loom => {
+            let list = list_of(c, s, corner);
+            let scroll = &mut c.extra.work.scroll;
+            if list.grab(scroll, m) { None } else { list.hit(scroll, Some(m)) }
+        }
+        Sp::Enchant => (0..3).find(|&i| over(&enchant_line(corner, i))),
+        Sp::Beacon => beacon_rects(c, corner).find(|(_, r)| over(r)).map(|(i, _)| i),
+        _ => None,
+    };
+    hit.map_or(Pressed::Nothing, |i| activate(c, s, i))
 }
 
-/// The beacon button that has the focus, its choice of effects made; `None` if there is none or if
-/// it is no longer active.
-fn beacon_activate(c: &mut Container) -> Option<usize> {
-    let i = c.extra.work.beacon_focus.filter(|&i| beacon_active(c, i))?;
+/// Button `i` of the screen `s` is activated, by the mouse or the keyboard.
+fn activate(c: &mut Container, s: Sp, i: usize) -> Pressed {
+    let chosen = c.props[0] == i as i32;
+    match s {
+        // Chosen at once, without waiting for the server, which alone knows the result.
+        Sp::Stonecutter if i < c.extra.work.recipes.len() && !chosen => {
+            c.props[0] = i as i32;
+            c.slots[1] = None;
+            Pressed::Button(i as i32, Some("minecraft:ui.stonecutter.select_recipe"))
+        }
+        Sp::Stonecutter if chosen => Pressed::Done,
+        // The pattern already chosen is sent again, without a sound.
+        Sp::Loom if i < c.extra.work.patterns.len() => {
+            c.props[0] = i as i32;
+            Pressed::Button(i as i32, (!chosen).then_some("minecraft:ui.loom.select_pattern"))
+        }
+        Sp::Enchant if enchant_available(c, i) => Pressed::Button(i as i32, None),
+        Sp::Beacon => beacon_activate(c, i).map_or(Pressed::Nothing, Pressed::Beacon),
+        _ => Pressed::Nothing,
+    }
+}
+
+/// What the keyboard reaches on the screen `s`, besides its slots.
+pub(crate) fn nodes(c: &Container, s: Sp, corner: (i32, i32)) -> Vec<Node> {
+    let w = &c.extra.work;
+    let button = |i: usize| Target::Button(i as u32);
+    match s {
+        Sp::Stonecutter | Sp::Loom => vec![list_of(c, s, corner).node(BETWEEN_TAB, &w.scroll)],
+        Sp::Enchant => {
+            let lines = (0..3).filter(|&i| enchant_available(c, i));
+            vec![Node::group(BETWEEN_TAB, lines.map(|i| (button(i), enchant_line(corner, i))).collect())]
+        }
+        Sp::Anvil => {
+            let [x, y, fw, fh] = anvil_field(corner);
+            vec![Node::button(0, ANVIL_FIELD, (x, y, fw, fh))]
+        }
+        Sp::Beacon => beacon_rects(c, corner)
+            .map(|(i, r)| Node::button(if i < BEACON_CONFIRM { BEFORE_INPUT_TAB } else { BETWEEN_TAB }, i as u32, r))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Number of the anvil's name field among the buttons of its screen.
+pub(crate) const ANVIL_FIELD: u32 = 0;
+
+/// Button `i` of the beacon, its choice of effects made; `None` if it is not active.
+fn beacon_activate(c: &mut Container, i: usize) -> Option<usize> {
+    if !beacon_active(c, i) {
+        return None;
+    }
     let w = &mut c.extra.work;
     let chosen = beacon_buttons(w, 0, 0).nth(i).map(|b| (b.primary, b.effect));
     if let Some((primary, effect)) = chosen {
@@ -1421,7 +1420,7 @@ impl crate::App {
         let link = &self.session.link;
         let w = c.window;
         let _ = link
-            .send_raw(link.ids.container_button_click, |b| rc_proto_v777::special::write_button_click(b, w, button));
+            .send_raw(link.ids.container_button_click, |b| rc_packets::special::write_button_click(b, w, button));
     }
 
     pub(crate) fn work_press(&mut self, s: Sp, m: (f32, f32), b: u8) -> bool {
@@ -1431,8 +1430,31 @@ impl crate::App {
             let (shift, double) = (self.mods.shift_key(), self.screens.clicks.quick);
             return anvil_press(&mut c.extra.work, corner, m, b, shift, double);
         }
-        match press_at(c, s, corner, m, b) {
+        let pressed = press_at(c, s, corner, m, b);
+        self.work_pressed(pressed)
+    }
+
+    /// The keyboard activates button `i` of the screen `s`.
+    pub(crate) fn work_activate(&mut self, s: Sp, i: usize) {
+        if let Some(c) = &mut self.inventory.container {
+            let pressed = activate(c, s, i);
+            self.work_pressed(pressed);
+        }
+    }
+
+    /// The keyboard goes to button `i` of the screen `s`: a list shows it.
+    pub(crate) fn work_reveal(&mut self, s: Sp, i: usize) {
+        if let (Some(corner), Some(c)) = (self.work_origin(s), &mut self.inventory.container)
+            && matches!(s, Sp::Stonecutter | Sp::Loom)
+        {
+            list_of(c, s, corner).reveal(&mut c.extra.work.scroll, i);
+        }
+    }
+
+    fn work_pressed(&mut self, pressed: Pressed) -> bool {
+        match pressed {
             Pressed::Nothing => false,
+            Pressed::Done => true,
             Pressed::Button(i, sound) => {
                 if let Some(sound) = sound {
                     self.play_ui(sound, 1.0);
@@ -1440,20 +1462,18 @@ impl crate::App {
                 self.send_button(i);
                 true
             }
-            Pressed::BeaconFocus => self.beacon_button(),
+            Pressed::Beacon(i) => self.beacon_chosen(i),
         }
     }
 
-    /// The beacon button that has the focus is activated (click, then Enter or Space); false if there
-    /// is none or if it is no longer active.
-    pub(crate) fn beacon_button(&mut self) -> bool {
-        let Some(c) = &mut self.inventory.container else { return false };
-        let Some(i) = beacon_activate(c) else { return false };
+    /// Button `i` of the beacon has been activated.
+    fn beacon_chosen(&mut self, i: usize) -> bool {
+        let Some(c) = &self.inventory.container else { return false };
         let (p, s) = (c.extra.work.primary, c.extra.work.secondary);
         self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
         if i == BEACON_CONFIRM {
             let link = &self.session.link;
-            let _ = link.send_raw(link.ids.set_beacon, |b| rc_proto_v777::special::write_set_beacon(b, p, s));
+            let _ = link.send_raw(link.ids.set_beacon, |b| rc_packets::special::write_set_beacon(b, p, s));
         }
         if i == BEACON_CONFIRM || i == BEACON_CANCEL {
             self.close_screen();
@@ -1465,6 +1485,7 @@ impl crate::App {
     pub(crate) fn work_release(&mut self) -> bool {
         if let Some(c) = &mut self.inventory.container {
             c.extra.work.dragging = false;
+            c.extra.work.scroll.release();
         }
         false
     }
@@ -1477,43 +1498,23 @@ impl crate::App {
                 || (self.renderer.as_ref())
                     .is_some_and(|r| self.screens.hovered_slot(&r.gui, &self.inventory, m).is_some()));
         let Some(c) = &mut self.inventory.container else { return };
+        if matches!(s, Sp::Stonecutter | Sp::Loom) {
+            return list_of(c, s, (gx, gy)).drag(&mut c.extra.work.scroll, m);
+        }
         let w = &mut c.extra.work;
-        if !w.dragging || of_slots {
-            return;
-        }
-        if s == Sp::Anvil {
+        if s == Sp::Anvil
+            && w.dragging
+            && !of_slots
+            && let Some(t) = &mut w.name
+        {
             let [x, _, fw, _] = anvil_field((gx, gy));
-            if let Some(t) = &mut w.name {
-                t.drag(m.0.floor() as i32 - x, fw);
-            }
-            return;
-        }
-        // The bar follows the mouse only if it is active (more elements than slots).
-        w.scroll = match s {
-            Sp::Stonecutter if w.recipes.len() > 12 => ((m.1 - gy as f32 - 14.0 - 7.5) / 39.0).clamp(0.0, 1.0),
-            Sp::Loom if w.show_patterns && w.patterns.len() > 16 => {
-                ((m.1 - gy as f32 - 13.0 - 7.5) / 41.0).clamp(0.0, 1.0)
-            }
-            _ => return,
-        };
-        if s == Sp::Loom {
-            w.start_row = loom_first_row(w);
+            t.drag(m.0.floor() as i32 - x, fw);
         }
     }
 
-    pub(crate) fn work_wheel(&mut self, s: Sp, _m: (f32, f32), dy: f64) -> bool {
-        let Some(c) = &mut self.inventory.container else { return false };
-        let w = &mut c.extra.work;
-        let rows = match s {
-            Sp::Stonecutter if w.recipes.len() > 12 => sc_rows(w),
-            Sp::Loom if w.show_patterns && w.patterns.len() > 16 => loom_rows(w),
-            _ => return false,
-        };
-        w.scroll = (w.scroll - dy as f32 / rows.max(1) as f32).clamp(0.0, 1.0);
-        if s == Sp::Loom {
-            w.start_row = loom_first_row(w);
-        }
-        true
+    pub(crate) fn work_wheel(&mut self, s: Sp, m: (f32, f32), dy: f64) -> bool {
+        let (Some(corner), Some(c)) = (self.work_origin(s), &mut self.inventory.container) else { return false };
+        matches!(s, Sp::Stonecutter | Sp::Loom) && list_of(c, s, corner).wheel(&mut c.extra.work.scroll, m, dy)
     }
 
     /// Screen tick: input changes, animations, anvil field, beacon.
@@ -1535,9 +1536,10 @@ impl crate::App {
         let InputChanges { changed, first_changed, same_item } = see_inputs(&mut w.seen, &c.slots);
         match s {
             Sp::Stonecutter => {
-                stonecutter_input(w, c.slots[0].as_ref(), first_changed, same_item);
                 // Another item: nothing chosen any more, without waiting for the server.
                 if !same_item {
+                    stonecutter_input(w, c.slots[0].as_ref());
+                    self.screens.focus = self.screens.focus.filter(|f| matches!(f, Target::Slot(_)));
                     c.props[0] = -1;
                     c.slots[1] = None;
                 }
@@ -1600,7 +1602,8 @@ impl crate::App {
         let list = if banner.is_some() && dye.is_some() { loom_patterns(&it, pat.as_ref()) } else { Vec::new() };
         let show = banner.is_some() && dye.is_some() && layers < 6 && !list.is_empty();
         if let Some(c) = &mut self.inventory.container {
-            loom_list_changed(&mut c.extra.work, list, show);
+            loom_list_changed(c, list, show);
+            self.screens.focus = self.screens.focus.filter(|f| matches!(f, Target::Slot(_)));
             // A single proposal: chosen by default, locally (the server does the same on its side).
             if show && c.extra.work.patterns.len() == 1 {
                 c.props[0] = 0;
@@ -1608,11 +1611,11 @@ impl crate::App {
         }
     }
 
-    /// Anvil name field (permanent focus): true if the key was used.
+    /// Anvil name field, while it has the focus: true if the key was used.
     pub(crate) fn anvil_key(&mut self, k: KeyCode, text: Option<&str>) -> bool {
         let mods: ModifiersState = self.mods;
         let Some(c) = &mut self.inventory.container else { return false };
-        if k == KeyCode::Escape || c.slots.first().is_none_or(Option::is_none) {
+        if k == KeyCode::Escape || !c.extra.work.typing || c.slots.first().is_none_or(Option::is_none) {
             return false;
         }
         let w = &mut c.extra.work;
@@ -1710,6 +1713,8 @@ pub(crate) fn anvil_watch_first_slot(
     field.set_value(item.as_ref().map_or("", |(display, _)| display.as_str()));
     let rename = item.and_then(|(display, custom)| anvil_rename(&display, &display, custom, &mut w.sent_name));
     w.name = Some(field);
+    // An item put in gives the focus to the field, unless the keyboard is on a slot.
+    w.typing = if first.is_some() { !crate::input_mode::keyboard() || w.typing } else { false };
     w.anvil_first_seen = first;
     if let Some(name) = rename {
         send_anvil_rename(link, &name);
@@ -1717,7 +1722,7 @@ pub(crate) fn anvil_watch_first_slot(
 }
 
 fn send_anvil_rename(link: &rc_client::link::Link, name: &str) {
-    let _ = link.send_raw(link.ids.rename_item, |w| rc_proto_v777::special::write_rename_item(w, name));
+    let _ = link.send_raw(link.ids.rename_item, |w| rc_packets::special::write_rename_item(w, name));
 }
 
 /// Longest anvil name the menu accepts, in UTF-16 units like the game's string length.
@@ -1761,7 +1766,7 @@ pub(crate) fn crafter_switch_cell(
     c.props[i] = i32::from(!disabled);
     let window = c.window;
     let _ = link.send_raw(link.ids.container_slot_state_changed, |w| {
-        rc_proto_v777::special::write_slot_state(w, i as i32, window, disabled)
+        rc_packets::special::write_slot_state(w, i as i32, window, disabled)
     });
     Some(if disabled { 1.0 } else { 0.75 })
 }
@@ -1811,6 +1816,8 @@ mod tests {
         assert_eq!(see_inputs(&mut seen, &slots), changes(true, true, true), "another count of the same item");
         slots[0] = stack(2, 4);
         assert_eq!(see_inputs(&mut seen, &slots), changes(true, true, false));
+        slots[0].as_mut().expect("stack").added[0].0 = 9;
+        assert_eq!(see_inputs(&mut seen, &slots), changes(true, true, false), "other components");
         assert_eq!(seen, slots[..3]);
         assert_eq!(see_inputs(&mut Vec::new(), &[]), changes(false, false, true), "no slot yet");
     }
@@ -1876,7 +1883,7 @@ mod tests {
         inv.carried = Some(ItemStack { item: sword, count: 1, added: Vec::new(), removed: Vec::new() });
         let components = data.registry("minecraft:data_component_type").map(|r| r.entries.clone()).unwrap_or_default();
         let hasher =
-            rc_proto_v777::container::ComponentHasher { components, enchantments: Vec::new(), potions: Vec::new() };
+            rc_packets::container::ComponentHasher { components, enchantments: Vec::new(), potions: Vec::new() };
         let mut screens = crate::screens::Screens::new(hasher);
         let put_in_slot_zero = crate::screens::Click { slot: 0, button: 0, mode: 0 };
         screens.perform(&mut inv, &rules, false, link, put_in_slot_zero, &mut watch);
@@ -1921,34 +1928,29 @@ mod tests {
         assert_eq!(anvil_rename(&surrogates, "Stick", false, &mut last), None, "52 UTF-16 units");
     }
 
-    /// Stonecutter: the tooltip cell is the drawn one (2 below the click cell); the count of
-    /// the input changing alone still brings the list back to the top.
-    #[test]
-    fn stonecutter_tooltip_cell_and_scroll_reset() {
-        let mut w = Work { recipes: vec![None; 20], ..Default::default() };
-        let (gx, gy) = (100, 50);
-        assert_eq!(recipe_at(&w, gx, gy, (153.0, 65.0)), None, "click cell only");
-        assert_eq!(recipe_at(&w, gx, gy, (153.0, 66.0)), Some(0));
-        assert_eq!(recipe_at(&w, gx, gy, (153.0, 83.0)), Some(0));
-        assert_eq!(recipe_at(&w, gx, gy, (153.0, 84.0)), Some(4));
-        w.scroll = 1.0;
-        stonecutter_input(&mut w, None, true, true);
-        assert_eq!(w.scroll, 0.0, "same item, other count");
-        assert_eq!(w.recipes.len(), 20, "same item: list kept");
-        w.scroll = 0.5;
-        stonecutter_input(&mut w, None, false, true);
-        assert_eq!(w.scroll, 0.5, "nothing changed");
+    /// Loom open with `patterns` offered.
+    fn loom(patterns: usize) -> crate::inventory::PlayerInventory {
+        let mut inv = crate::inventory::PlayerInventory::default();
+        inv.open(1, crate::menu::Kind::Special(Sp::Loom), None);
+        loom_list_changed(inv.container.as_mut().expect("loom"), (0..patterns).collect(), true);
+        inv
     }
 
-    /// Loom: new inputs keep the shown row while the new list still has it.
+    /// Loom: the list keeps its place, to the pixel, over new inputs and over inputs that offer
+    /// nothing; a shorter list brings it back to its end.
     #[test]
-    fn loom_keeps_its_row_while_it_exists() {
-        let mut w = Work { patterns: (0..40).collect(), start_row: 4, scroll: 0.66, ..Default::default() };
-        loom_list_changed(&mut w, (0..20).collect(), true);
-        assert_eq!((w.start_row, w.scroll), (4, 0.66), "5 rows: row 4 still there");
-        loom_list_changed(&mut w, (0..16).collect(), true);
-        assert_eq!((w.start_row, w.scroll), (0, 0.0), "4 rows: back to the top");
-        assert_eq!(w.patterns.len(), 16);
+    fn loom_keeps_its_place_between_two_lists() {
+        let mut inv = loom(43);
+        let c = inv.container.as_mut().expect("loom");
+        c.extra.work.scroll = Scroll::at(61.0);
+        loom_list_changed(c, Vec::new(), false);
+        assert_eq!(c.extra.work.scroll.amount(), 0.0, "nothing to scroll");
+        loom_list_changed(c, (0..40).collect(), true);
+        assert_eq!(c.extra.work.scroll.amount(), 61.0, "10 rows: 84 pixels hidden");
+        loom_list_changed(c, (0..20).collect(), true);
+        assert_eq!(c.extra.work.scroll.amount(), 14.0, "5 rows");
+        loom_list_changed(c, (0..40).collect(), true);
+        assert_eq!(c.extra.work.scroll.amount(), 14.0);
     }
 
     #[test]

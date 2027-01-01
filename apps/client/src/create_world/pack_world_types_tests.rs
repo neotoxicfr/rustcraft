@@ -35,7 +35,7 @@ impl Screen {
         let block: Vec<String> =
             hidden.iter().map(|path| format!(r#"{{"namespace":"minecraft","path":"{path}"}}"#)).collect();
         let meta = format!(
-            r#"{{"pack":{{"description":"","min_format":121,"max_format":121}},"filter":{{"block":[{}]}}}}"#,
+            r#"{{"pack":{{"description":"","min_format":129,"max_format":129}},"filter":{{"block":[{}]}}}}"#,
             block.join(",")
         );
         for (path, text) in [("pack.mcmeta", meta.as_str())].iter().chain(files) {

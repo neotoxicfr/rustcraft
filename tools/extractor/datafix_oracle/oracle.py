@@ -13,7 +13,7 @@ Usage: python -I tools/extractor/datafix_oracle/oracle.py <DatafixOracle argumen
                                                the overworld's (minecraft:noise without it)
        ... oracle.py compare <world> <world>   lists the differences between two world folders
 Game folder: RUSTCRAFT_MC_DIR, or .minecraft in %APPDATA% (in the home folder without it, as on Linux);
-version: RUSTCRAFT_ORACLE_VERSION or 26.3; Java: the first that exists of RUSTCRAFT_JAVA, the
+version: RUSTCRAFT_ORACLE_VERSION or that of tools/game_version.py; Java: the first that exists of RUSTCRAFT_JAVA, the
 launcher's runtime and JAVA_HOME (the same search as rc-data).
 """
 
@@ -28,7 +28,8 @@ import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+sys.path[:0] = [str(HERE), str(HERE.parents[1])]
+from game_version import VERSION  # noqa: E402
 import nbt  # noqa: E402
 import worlds  # noqa: E402
 
@@ -91,7 +92,7 @@ def java(mc: Path) -> str:
 
 
 def game_version() -> str:
-    return os.environ.get("RUSTCRAFT_ORACLE_VERSION", "26.3")
+    return os.environ.get("RUSTCRAFT_ORACLE_VERSION", VERSION)
 
 
 def run(*args, **options) -> int:

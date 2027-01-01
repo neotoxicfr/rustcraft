@@ -86,7 +86,7 @@ impl Load {
         match self {
             Load::Absent | Load::Skipped(Skip::NotFull(_) | Skip::Corrupt(_)) => true,
             Load::Unreadable(e) => !e.may_be_sound(),
-            Load::Skipped(Skip::OldVersion(_)) | Load::Loaded(_) => false,
+            Load::Skipped(Skip::OldVersion(_) | Skip::BesideUnread(_)) | Load::Loaded(_) => false,
         }
     }
 }
@@ -118,6 +118,8 @@ pub struct Dimension {
     /// Region files kept open for reading between loads (`RUSTCRAFT_OPT_REGION_HANDLE_CACHE`),
     /// shared by the clones; closed with the last clone or by [`Dimension::close_region_files`].
     pub(crate) region_files: std::sync::Arc<SharedRegions>,
+    /// The step its old chunks go through again ([`Dimension::upgrade_chunk`]), shared by the clones.
+    pub(crate) biome_rerun: std::sync::Arc<crate::biome_rerun::BiomeRerun>,
     /// Chunks that could not be read, or found in the wrong place, shared by the clones until the
     /// server tells the player.
     pub(crate) failed_reads: std::sync::Arc<FailedChunks>,
@@ -185,6 +187,7 @@ impl Dimension {
             kind: std::sync::OnceLock::new(),
             sea_level: std::sync::OnceLock::new(),
             region_files: Default::default(),
+            biome_rerun: Default::default(),
             failed_reads: Default::default(),
         }
     }
@@ -192,6 +195,11 @@ impl Dimension {
     /// The same dimension, its chunks made by a generator of type `generator`.
     pub(crate) fn with_generator(self, generator: Option<&str>) -> Dimension {
         Dimension { generator: generator.map(str::to_owned), ..self }
+    }
+
+    /// The same dimension, in the world of seed `seed`.
+    pub(crate) fn with_seed(self, seed: i64) -> Dimension {
+        Dimension { biome_rerun: std::sync::Arc::new(crate::biome_rerun::BiomeRerun::new(seed)), ..self }
     }
 
     /// Region file of a chunk in the folder `sub` (`region`, `entities`, `poi`).
@@ -254,9 +262,9 @@ impl Dimension {
             .collect()
     }
 
-    /// One chunk read on the calling thread: an occasional read from the server thread (the biome
-    /// of a neighbour not loaded) skips the grouping by region and the two pool hand-overs of
+    /// One chunk read on the calling thread: an occasional read from the server thread skips the grouping by region and the two pool hand-overs of
     /// [`Dimension::load`], which cost more than the read of an absent chunk itself.
+    #[cfg(test)]
     pub(crate) fn load_one(&self, (x, z): (i32, i32), data: &VersionData, states: &States) -> Load {
         let plan = LoadPlan::from_switches();
         if !(plan.shared_handle && plan.handle_cache) {
@@ -264,28 +272,6 @@ impl Dimension {
         }
         let file = self.region_files.get(&self.region_dir().join(region_name(x, z)));
         read_one_shared(file.as_ref().map(Option::as_deref), x, z, plan.read, data, states, self)
-    }
-
-    /// Biome of one cell of a chunk as saved complete, read on the calling thread without
-    /// converting the chunk (see [`crate::chunk::saved_biome_cell`]); `None` when absent, not
-    /// complete or unreadable. Without the kept region files, the chunk is read whole.
-    pub(crate) fn saved_biome_cell(
-        &self,
-        (x, z): (i32, i32),
-        section_y: i32,
-        cell: usize,
-        data: &VersionData,
-        states: &States,
-    ) -> Option<u32> {
-        let plan = LoadPlan::from_switches();
-        if !(plan.shared_handle && plan.handle_cache) {
-            let Load::Loaded(chunk) = self.load_one((x, z), data, states) else { return None };
-            let section = usize::try_from(section_y - self.height.min_section()).ok()?;
-            return Some(chunk.sections.get(section)?.biomes.get(cell));
-        }
-        let file = self.region_files.get(&self.region_dir().join(region_name(x, z))).ok()??;
-        let root = file.read_then(local_index(x, z), x, z, plan.read, crate::nbtio::parse_root).ok()??.ok()?;
-        crate::chunk::saved_biome_cell(root, section_y, cell, states, self.height, &self.name, self.generator.as_deref())
     }
 
     /// Loads chunks: grouped by region, one task per region.
@@ -495,17 +481,17 @@ impl Dimension {
         data: &VersionData,
         states: &States,
     ) -> Vec<((i32, i32), Load)> {
-        let read = |root: Option<rc_proto::nbt::Nbt>| {
+        let read = |at: (i32, i32), root: Option<rc_proto::nbt::Nbt>| {
             let Some(mut root) = root else { return Load::Absent };
-            if let Err(why) = chunk::upgrade(&mut root, &self.name, self.generator.as_deref()) {
-                return Load::Skipped(why);
+            if let Err(why) = self.upgrade_chunk(at, &mut root) {
+                return not_converted(why);
             }
-            crate::nbtio::set(&mut root, "Status", rc_proto::nbt::Nbt::String("minecraft:full".into()));
+            crate::nbtio::set(&mut root, "status", rc_proto::nbt::Nbt::String("minecraft:full".into()));
             chunk::parse(root, data, states, self.height).map_or_else(Load::Skipped, |c| Load::Loaded(Box::new(c)))
         };
         self.read_raw("region", chunks)
             .into_iter()
-            .map(|(p, root)| (p, root.map_or_else(Load::Unreadable, read)))
+            .map(|(p, root)| (p, root.map_or_else(Load::Unreadable, |root| read(p, root))))
             .collect()
     }
 
@@ -643,6 +629,14 @@ fn read_raw_shared(
     f.read_then(local_index(x, z), x, z, plan, crate::nbtio::parse_root)
 }
 
+/// A chunk whose conversion lacks what the disk did not give goes the way of one it did not give.
+fn not_converted(why: Skip) -> Load {
+    match why {
+        Skip::BesideUnread(e) => Load::Unreadable(e),
+        why => Load::Skipped(why),
+    }
+}
+
 fn chunk_of(
     root: Result<rc_proto::nbt::Nbt, crate::Error>,
     x: i32,
@@ -655,9 +649,9 @@ fn chunk_of(
         Ok(r) => r,
         Err(e) => return Load::Skipped(Skip::Corrupt(e.to_string())),
     };
-    let converted = match chunk::upgrade(&mut root, &dim.name, dim.generator.as_deref()) {
+    let converted = match dim.upgrade_chunk((x, z), &mut root) {
         Ok(converted) => converted,
-        Err(s) => return Load::Skipped(s),
+        Err(s) => return not_converted(s),
     };
     if let Some(stored) = chunk::settle_at(&mut root, (x, z)) {
         dim.failed_reads.note_misplaced(dim.region_path("region", (x, z)), (x, z), Some(stored));

@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use rc_client::Event;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::play::SoundRef;
 
 use crate::blocks::entities::EntKind;
 use crate::blocks::probe::Probe;

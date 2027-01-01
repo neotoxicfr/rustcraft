@@ -6,8 +6,8 @@
 
 use super::tests_g2f03::{Kit, kit};
 use super::*;
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::Meta;
+use rc_packets::item::ItemStack;
 
 /// FNV-1a 64-bit fingerprint.
 pub(super) fn fnv(h: &mut u64, bytes: &[u8]) {
@@ -180,8 +180,8 @@ pub(super) fn scene(k: &Kit) -> Vec<Entity> {
         let id = names
             .iter()
             .position(|n| n.strip_prefix("minecraft:") == Some(kind))
-            .unwrap_or_else(|| panic!("kind {kind} missing from the 26.3 registry"));
-        let add = rc_proto_v777::entity::AddEntity {
+            .unwrap_or_else(|| panic!("kind {kind} missing from the registry"));
+        let add = rc_packets::entity::AddEntity {
             id: i as i32 + 1,
             uuid: 5000 + i as u128,
             kind: id as i32,
@@ -285,7 +285,7 @@ pub(super) fn prep(k: &mut Kit, ents: &[Entity], opt: EntOpt) {
     );
 }
 
-/// Expected fingerprint of the scene (26.3 data and game): any change to what `prepare`
+/// Expected fingerprint of the scene (26.4.1 data and game): any change to what `prepare`
 /// places makes it fail. Batch 5 integration: 0xf3e2_3c99_f7b8_6fb5 -> current value, sole
 /// cause G2-F05 fidelity (items and blocks drawn as entities; fixed white biome tint
 /// in `prep`), verified on c3-m11 + g2-f05 alone: same value, all variants equal.
@@ -298,23 +298,28 @@ pub(super) fn prep(k: &mut Kit, ents: &[Entity], opt: EntOpt) {
 /// ECART-M32: the five changed for one cause, the raised trident arm of the drowned swaying once
 /// and not twice; with the second sway alone put back, the test passes with the values before (the
 /// scene now says what the renderer used to guess: who swims, the camel's dash, the dragon's crystal).
-const GOLDEN_LIBRARY_SINE: u64 = 0x7058_46b0_111b_a2ff;
+/// 26.4.1: the five changed for three rules of the game and for its data. The rules: the edges of flat
+/// items drawn as runs of pixels (fewer vertices), the armor stand facing its yaw from its first frame,
+/// the sine read at the nearest entry of its table. With the three put back as in 26.3, every matrix,
+/// instance, shadow and texture size of the 92 entities is the one of 26.3, in both sines; what is left
+/// is where the vertices and the textures lie in their shared buffer and sheet, which follows the data.
+const GOLDEN_LIBRARY_SINE: u64 = 0x1819_5158_1938_88af;
 
 /// The scene animated through the game's sine table, library rotations. Validated against the
 /// game by its parts: the table is the game's bit for bit (`frozen_table_is_the_game_table`),
 /// each animation site was checked in the game's code to read that table (the few that take
 /// the library sine in double precision do so here too), and the cow and zombie walk angles
 /// equal the game's formulas (`walk_angles_follow_the_game_sine_table`).
-const GOLDEN: u64 = 0x81dc_2045_2bd7_ba2a;
+const GOLDEN: u64 = 0x33e3_5cf9_7320_67ec;
 
 /// Every exact path new and the polynomial root rotations (the default before C3-M23).
-const GOLDEN_POLY_ROTATIONS: u64 = 0x0858_406d_b011_047f;
+const GOLDEN_POLY_ROTATIONS: u64 = 0x4b19_e14a_3176_f7aa;
 
 /// The polynomial root rotations and the closed-form part rotations, layers placed one by one.
-const GOLDEN_ROUNDED_ROTATIONS: u64 = 0x7f27_b9ab_482a_41c8;
+const GOLDEN_ROUNDED_ROTATIONS: u64 = 0xbc2d_f456_4452_0753;
 
 /// Every path new (the default): the rounded rotations and the layers sharing their matrices.
-const GOLDEN_DEFAULT: u64 = 0x9795_530c_11f9_3971;
+const GOLDEN_DEFAULT: u64 = 0xb486_21a6_4d60_5006;
 
 /// Largest difference between two lists of part matrices, relative to each entry's size
 /// (at least 1: translations of a few blocks are compared absolutely).
@@ -466,7 +471,7 @@ fn keyframe_scene(k: &Kit, age: u32) -> Vec<Entity> {
     let mut out = Vec::new();
     for (i, kind) in kinds.into_iter().enumerate() {
         let id = names.iter().position(|n| n.strip_prefix("minecraft:") == Some(kind)).expect("kind in the registry");
-        let add = rc_proto_v777::entity::AddEntity {
+        let add = rc_packets::entity::AddEntity {
             id: i as i32 + 1,
             uuid: 9000 + i as u128,
             kind: id as i32,
@@ -546,7 +551,7 @@ fn kind_table_matches_predicates() {
             (K_MANNEQUIN, n == "mannequin"),
             (
                 K_SPEAR_MOB,
-                matches!(n, "zombie" | "husk" | "zombie_villager" | "drowned" | "zombified_piglin")
+                matches!(n, "zombie" | "husk" | "zombie_villager" | "drowned" | "frostbite" | "zombified_piglin")
                     || matches!(n, "piglin" | "piglin_brute")
                     || is_skeleton(n),
             ),
@@ -562,7 +567,7 @@ fn kind_table_matches_predicates() {
             }
         }
         // Real entity of this kind: skin of the families, item, table by id.
-        let add = rc_proto_v777::entity::AddEntity {
+        let add = rc_packets::entity::AddEntity {
             id: 1,
             uuid: 77,
             kind: i as i32,
@@ -668,7 +673,7 @@ fn meta_map_indexes_match_scan() {
     };
     let names = ["Dinnerbone", "Grumm", "jeb_", "Toast", "§cRed"];
     let mut all = crate::entities::Entities { type_names: vec!["minecraft:cow".into()], ..Default::default() };
-    let add = rc_proto_v777::entity::AddEntity {
+    let add = rc_packets::entity::AddEntity {
         id: 1,
         uuid: 1,
         kind: 0,
@@ -832,7 +837,7 @@ pub(super) fn copied_scene(base: &[Entity], n: usize) -> Vec<Entity> {
 #[ignore]
 fn bench_meta_lookups() {
     let mut all = crate::entities::Entities { type_names: vec!["minecraft:cow".into()], ..Default::default() };
-    let add = rc_proto_v777::entity::AddEntity {
+    let add = rc_packets::entity::AddEntity {
         id: 1,
         uuid: 1,
         kind: 0,

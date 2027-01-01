@@ -5,7 +5,7 @@
 
 use rc_data::flags;
 use rc_physics::ray::{FACES, Fluids, RayHit, RayWorld, item_clip};
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 use super::UseRes;
 
@@ -73,8 +73,8 @@ const LAVA: Pouring =
 fn fluid_kind(data: &rc_data::VersionData, s: u32) -> u8 {
     let name = data.state(s).and_then(|i| data.fluids.get(usize::from(i.fluid))).map_or("", String::as_str);
     match name {
-        "minecraft:water" | "minecraft:flowing_water" => 1,
-        "minecraft:lava" | "minecraft:flowing_lava" => 2,
+        "minecraft:water" => 1,
+        "minecraft:lava" => 2,
         _ => 0,
     }
 }
@@ -245,10 +245,13 @@ impl crate::App {
         false
     }
 
-    /// Lily pad, frogspawn: placement above the targeted source (or the ray's arrival block
-    /// if it touches nothing), by the ordinary placement of a block item.
+    /// Lily pad, frogspawn: placement above the targeted source, by the ordinary placement of a
+    /// block item; nothing if the ray touches nothing.
     fn on_water_use(&mut self, hand: usize, lily: bool) -> UseRes {
         let hit = self.item_ray(Fluids::SourceOnly);
+        if hit.miss {
+            return UseRes::Pass;
+        }
         let clicked = [hit.pos[0], hit.pos[1] + 1, hit.pos[2]];
         let replaceable = |s: u32| self.data.state(s).is_some_and(|i| i.has(flags::REPLACEABLE));
         let target = if replaceable(self.act_state(clicked)) {
@@ -268,11 +271,7 @@ impl crate::App {
             .state(below)
             .and_then(|i| self.data.fluids.get(usize::from(i.fluid)))
             .is_some_and(|f| f == "minecraft:water");
-        let ice = lily
-            && self
-                .data
-                .block_of(below)
-                .is_some_and(|b| matches!(b.name.as_str(), "minecraft:ice" | "minecraft:frosted_ice"));
+        let ice = lily && self.state_tag("minecraft:supports_lily_pad", below);
         if !(water_source || ice) || fluid_kind(&self.data, self.act_state(target)) != 0 {
             return UseRes::Fail;
         }
@@ -405,6 +404,10 @@ impl crate::App {
         let view =
             crate::environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
         if water && self.env.water_evaporates_at(&view, c) {
+            // Out of the world's height, the bucket stays full.
+            if !(view.min_y..view.min_y + view.height).contains(&pos[1]) {
+                return false;
+            }
             // Evaporation: sound only (the particles come from the server).
             let pitch = 2.6 + (self.act.rand() as f32 - self.act.rand() as f32) * 0.8;
             if let Some(a) = self.audio.get() {

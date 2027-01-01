@@ -707,8 +707,8 @@ pub struct ItemQuad {
     pub translucent: bool,
 }
 
-/// Extruded layer kept as pixels (`RUSTCRAFT_OPT_ITEMQUADPACK`): front and back faces, then
-/// one edge per entry of `edges` (`y << 17 | x << 2 | kind`, in (y, x, kind) order).
+/// Extruded layer kept as pixels (`RUSTCRAFT_OPT_ITEMQUADPACK`): front and back faces, then one edge per entry of
+/// `edges`, a run of pixels (`y << 42 | x << 22 | kind << 20 | length`, in this order).
 #[derive(Debug, Clone, PartialEq)]
 struct PackedLayer {
     sprite: u32,
@@ -716,11 +716,8 @@ struct PackedLayer {
     translucent: bool,
     w: u32,
     h: u32,
-    edges: Vec<u32>,
+    edges: Vec<u64>,
 }
-
-/// Maximum side of a sprite stored as pixels (15 bits per coordinate).
-const PACK_MAX: u32 = 1 << 15;
 
 #[derive(Debug, Clone)]
 pub struct BakedItem {
@@ -757,7 +754,7 @@ impl BakedItem {
     /// Bytes on the heap (unfolded quads and pixel layers).
     pub fn heap_bytes(&self) -> usize {
         self.quads.get().map_or(0, |q| q.capacity() * size_of::<ItemQuad>())
-            + self.packed.iter().map(|l| size_of::<PackedLayer>() + l.edges.capacity() * 4).sum::<usize>()
+            + self.packed.iter().map(|l| size_of::<PackedLayer>() + l.edges.capacity() * size_of::<u64>()).sum::<usize>()
     }
 }
 
@@ -911,37 +908,19 @@ impl Loader<'_> {
         let mut packed = Vec::new();
         match &m.geometry {
             ItemGeometry::Generated if opt.quad_pack => {
-                let mut todo = Vec::new();
                 for layer in 0..5 {
                     let Some(t) = m.resolve(&format!("layer{layer}")) else { break };
-                    todo.push((self.sprite(&t.value), layer, t.force_translucent));
-                }
-                // Sprite too large for 15 bits per coordinate: quads right away.
-                let fits = todo.iter().all(|&(s, ..)| {
-                    let img = &self.sprites[s as usize];
-                    img.width <= PACK_MAX && img.height <= PACK_MAX
-                });
-                for (s, layer, force) in todo {
+                    let s = self.sprite(&t.value);
                     let (img, frames) = (&self.sprites[s as usize], &self.frames[s as usize]);
-                    if fits {
-                        packed.push(pack_layer(img, frames, s, layer, force));
-                    } else {
-                        extrude(img, frames, s, layer, force, &mut quads);
-                    }
+                    packed.push(pack_layer(img, frames, s, layer, t.force_translucent));
                 }
             }
             ItemGeometry::Generated => {
                 for layer in 0..5 {
                     let Some(t) = m.resolve(&format!("layer{layer}")) else { break };
                     let s = self.sprite(&t.value);
-                    extrude(
-                        &self.sprites[s as usize],
-                        &self.frames[s as usize],
-                        s,
-                        layer,
-                        t.force_translucent,
-                        &mut quads,
-                    );
+                    let (img, frames) = (&self.sprites[s as usize], &self.frames[s as usize]);
+                    unfold(&pack_layer(img, frames, s, layer, t.force_translucent), &mut quads);
                 }
             }
             ItemGeometry::Elements(elements) => {
@@ -1393,84 +1372,11 @@ fn num_prop(v: &Value) -> NumProp {
     }
 }
 
-/// Extrusion of a layer (`items.md` part 2 § 2): south and north faces, then one edge per side
-/// of an opaque pixel next to a transparent pixel (union over the frames of an animation).
-fn extrude(img: &Image, frames: &[Image], sprite: u32, layer: i32, force: bool, out: &mut Vec<ItemQuad>) {
-    // Whole texture: all the frames of an animation count, like the game.
-    let translucent = force
-        || img.transparency(0.0, 0.0, 1.0, 1.0).translucent
-        || frames.iter().any(|f| f.transparency(0.0, 0.0, 1.0, 1.0).translucent);
-    let (z0, z1) = (7.5 / 16.0, 8.5 / 16.0);
-    let quad = |pos: [V3; 4], uv: [[f32; 2]; 4], dir: Dir| ItemQuad { pos, uv, sprite, tint: layer, dir, translucent };
-    out.push(quad(
-        [[0.0, 1.0, z1], [0.0, 0.0, z1], [1.0, 0.0, z1], [1.0, 1.0, z1]],
-        [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]],
-        Dir::South,
-    ));
-    out.push(quad(
-        [[1.0, 1.0, z0], [1.0, 0.0, z0], [0.0, 0.0, z0], [0.0, 1.0, z0]],
-        [[1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]],
-        Dir::North,
-    ));
-    let (w, h) = (img.width as i32, img.height as i32);
-    let list: Vec<&Image> = if frames.is_empty() { vec![img] } else { frames.iter().collect() };
-    // Edges: (kind 0 top, 1 bottom, 2 left, 3 right), stored for a fixed order.
-    let mut edges = std::collections::BTreeSet::new();
-    for f in &list {
-        let alpha = |x: i32, y: i32| {
-            if x < 0 || y < 0 || x >= w || y >= h || x >= f.width as i32 || y >= f.height as i32 {
-                0
-            } else {
-                f.rgba[((y * f.width as i32 + x) * 4 + 3) as usize]
-            }
-        };
-        for y in 0..h {
-            for x in 0..w {
-                if alpha(x, y) == 0 {
-                    continue;
-                }
-                for (k, (dx, dy)) in [(0, -1), (0, 1), (-1, 0), (1, 0)].into_iter().enumerate() {
-                    if alpha(x + dx, y + dy) == 0 {
-                        edges.insert((y, x, k));
-                    }
-                }
-            }
-        }
-    }
-    let (sx, sy) = (1.0 / w as f32, 1.0 / h as f32);
-    for (y, x, k) in edges {
-        let (x0, x1) = (x as f32 * sx, (x + 1) as f32 * sx);
-        let (yh, yb) = (1.0 - y as f32 * sy, 1.0 - (y + 1) as f32 * sy);
-        let (u0, u1) = ((x as f32 + 0.1) * sx, (x as f32 + 0.9) * sx);
-        let (va, vb) = ((y as f32 + 0.1) * sy, (y as f32 + 0.9) * sy);
-        let q = match k {
-            0 => quad(
-                [[x0, yh, z0], [x0, yh, z1], [x1, yh, z1], [x1, yh, z0]],
-                [[u0, va], [u0, vb], [u1, vb], [u1, va]],
-                Dir::Up,
-            ),
-            1 => quad(
-                [[x0, yb, z1], [x0, yb, z0], [x1, yb, z0], [x1, yb, z1]],
-                [[u0, va], [u0, vb], [u1, vb], [u1, va]],
-                Dir::Down,
-            ),
-            2 => quad(
-                [[x0, yh, z0], [x0, yb, z0], [x0, yb, z1], [x0, yh, z1]],
-                [[u0, vb], [u0, va], [u1, va], [u1, vb]],
-                Dir::West,
-            ),
-            _ => quad(
-                [[x1, yh, z1], [x1, yb, z1], [x1, yb, z0], [x1, yh, z0]],
-                [[u0, vb], [u0, va], [u1, va], [u1, vb]],
-                Dir::East,
-            ),
-        };
-        out.push(q);
-    }
-}
-
-/// Extruded layer stored as pixels: same transparency and edges as `extrude`, without the quads.
+/// Edges of a layer (`items.md` part 2 § 2): each run of opaque pixels next to transparent ones, along its row for the
+/// top and the bottom (kinds 0 and 1), down its column for the left and the right (2 and 3), once for all the frames
+/// where it is the same.
 fn pack_layer(img: &Image, frames: &[Image], sprite: u32, layer: i32, force: bool) -> PackedLayer {
+    // Whole texture: all the frames of an animation count, like the game.
     let translucent = force
         || img.transparency(0.0, 0.0, 1.0, 1.0).translucent
         || frames.iter().any(|f| f.transparency(0.0, 0.0, 1.0, 1.0).translucent);
@@ -1479,33 +1385,41 @@ fn pack_layer(img: &Image, frames: &[Image], sprite: u32, layer: i32, force: boo
     let list: &[Image] = if frames.is_empty() { std::slice::from_ref(img) } else { frames };
     for f in list {
         let (fw, fh) = (w.min(f.width as i32), h.min(f.height as i32));
-        let alpha = |x: i32, y: i32| {
-            if x < 0 || y < 0 || x >= fw || y >= fh { 0 } else { f.rgba[((y * f.width as i32 + x) * 4 + 3) as usize] }
+        let opaque = |x: i32, y: i32| {
+            x >= 0 && y >= 0 && x < fw && y < fh && f.rgba[((y * f.width as i32 + x) * 4 + 3) as usize] != 0
         };
-        for y in 0..h {
-            for x in 0..w {
-                if alpha(x, y) == 0 {
-                    continue;
-                }
-                for (k, (dx, dy)) in [(0, -1), (0, 1), (-1, 0), (1, 0)].into_iter().enumerate() {
-                    if alpha(x + dx, y + dy) == 0 {
-                        edges.push((y as u32) << 17 | (x as u32) << 2 | k as u32);
+        for (k, (dx, dy)) in [(0, -1), (0, 1), (-1, 0), (1, 0)].into_iter().enumerate() {
+            let along_a_row = k < 2;
+            let (lines, length) = if along_a_row { (fh, fw) } else { (fw, fh) };
+            for line in 0..lines {
+                let mut run = 0;
+                // One pixel past the end closes the last run.
+                for i in 0..=length {
+                    let (x, y) = if along_a_row { (i, line) } else { (line, i) };
+                    if opaque(x, y) && !opaque(x + dx, y + dy) {
+                        run += 1;
+                    } else if run > 0 {
+                        let (x, y) = if along_a_row { (x - run, y) } else { (x, y - run) };
+                        edges.push((y as u64) << 42 | (x as u64) << 22 | (k as u64) << 20 | run as u64);
+                        run = 0;
                     }
                 }
             }
         }
     }
-    // Order (y, x, kind) and union over the frames, like the ordered set of `extrude`.
     edges.sort_unstable();
     edges.dedup();
     PackedLayer { sprite, layer, translucent, w: img.width, h: img.height, edges }
 }
 
-/// Quads of a layer stored as pixels, in the order and with the numbers of `extrude`.
+/// Quads of a layer stored as pixels: south and north faces, slightly sunk between the edges, then the edges, each layer
+/// a little farther out than the one before.
 fn unfold(l: &PackedLayer, out: &mut Vec<ItemQuad>) {
+    /// Gap between an edge and the pixels it does not show, in pixels of the sprite.
+    const INSET: f32 = 0.01;
     let (sprite, tint, translucent) = (l.sprite, l.layer, l.translucent);
-    let (z0, z1) = (7.5 / 16.0, 8.5 / 16.0);
     let quad = |pos: [V3; 4], uv: [[f32; 2]; 4], dir: Dir| ItemQuad { pos, uv, sprite, tint, dir, translucent };
+    let (z0, z1) = (7.51 / 16.0, 8.49 / 16.0);
     out.push(quad(
         [[0.0, 1.0, z1], [0.0, 0.0, z1], [1.0, 0.0, z1], [1.0, 1.0, z1]],
         [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]],
@@ -1516,35 +1430,50 @@ fn unfold(l: &PackedLayer, out: &mut Vec<ItemQuad>) {
         [[1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]],
         Dir::North,
     ));
-    let (w, h) = (l.w as i32, l.h as i32);
-    let (sx, sy) = (1.0 / w as f32, 1.0 / h as f32);
+    let out_by = 0.001 * l.layer as f32;
+    let (z0, z1) = ((7.5 - out_by) / 16.0, (8.5 + out_by) / 16.0);
+    let (sx, sy) = (16.0 / l.w as f32, 16.0 / l.h as f32);
     for &e in &l.edges {
-        let (y, x) = ((e >> 17) as i32, (e >> 2 & 0x7fff) as i32);
-        let (x0, x1) = (x as f32 * sx, (x + 1) as f32 * sx);
-        let (yh, yb) = (1.0 - y as f32 * sy, 1.0 - (y + 1) as f32 * sy);
-        let (u0, u1) = ((x as f32 + 0.1) * sx, (x as f32 + 0.9) * sx);
-        let (va, vb) = ((y as f32 + 0.1) * sy, (y as f32 + 0.9) * sy);
-        out.push(match e & 3 {
-            0 => quad(
-                [[x0, yh, z0], [x0, yh, z1], [x1, yh, z1], [x1, yh, z0]],
-                [[u0, va], [u0, vb], [u1, vb], [u1, va]],
-                Dir::Up,
-            ),
-            1 => quad(
-                [[x0, yb, z1], [x0, yb, z0], [x1, yb, z0], [x1, yb, z1]],
-                [[u0, va], [u0, vb], [u1, vb], [u1, va]],
-                Dir::Down,
-            ),
-            2 => quad(
-                [[x0, yh, z0], [x0, yb, z0], [x0, yb, z1], [x0, yh, z1]],
-                [[u0, vb], [u0, va], [u1, va], [u1, vb]],
-                Dir::West,
-            ),
-            _ => quad(
-                [[x1, yh, z1], [x1, yb, z1], [x1, yb, z0], [x1, yh, z0]],
-                [[u0, vb], [u0, va], [u1, va], [u1, vb]],
-                Dir::East,
-            ),
+        let part = |shift: u32, bits: u32| (e >> shift & ((1 << bits) - 1)) as f32;
+        let (y, x, kind, run) = (part(42, 20), part(22, 20), e >> 20 & 3, part(0, 20));
+        let (columns, rows) = if kind < 2 { (run, 1.0) } else { (1.0, run) };
+        let (u0, u1) = ((x + INSET) * sx / 16.0, (x + columns - INSET) * sx / 16.0);
+        let (va, vb) = ((y + INSET) * sy / 16.0, (y + rows - INSET) * sy / 16.0);
+        let (x0, x1) = (x * sx / 16.0, (x + columns) * sx / 16.0);
+        let (yh, yb) = ((16.0 - y * sy) / 16.0, (16.0 - (y + rows) * sy) / 16.0);
+        out.push(match kind {
+            0 => {
+                let y = (16.0 - (y * sy - out_by)) / 16.0;
+                quad(
+                    [[x0, y, z0], [x0, y, z1], [x1, y, z1], [x1, y, z0]],
+                    [[u0, va], [u0, vb], [u1, vb], [u1, va]],
+                    Dir::Up,
+                )
+            }
+            1 => {
+                let y = (16.0 - ((y + 1.0) * sy + out_by)) / 16.0;
+                quad(
+                    [[x0, y, z1], [x0, y, z0], [x1, y, z0], [x1, y, z1]],
+                    [[u0, va], [u0, vb], [u1, vb], [u1, va]],
+                    Dir::Down,
+                )
+            }
+            2 => {
+                let x = (x * sx - out_by) / 16.0;
+                quad(
+                    [[x, yh, z0], [x, yb, z0], [x, yb, z1], [x, yh, z1]],
+                    [[u1, va], [u1, vb], [u0, vb], [u0, va]],
+                    Dir::West,
+                )
+            }
+            _ => {
+                let x = ((x + 1.0) * sx + out_by) / 16.0;
+                quad(
+                    [[x, yh, z1], [x, yb, z1], [x, yb, z0], [x, yh, z0]],
+                    [[u1, va], [u1, vb], [u0, vb], [u0, va]],
+                    Dir::East,
+                )
+            }
         });
     }
 }
@@ -2905,8 +2834,8 @@ mod tests {
                 "ground"
             }
         }
-        let jar = rc_data::locate("26.3").expect("installed game 26.3").client_jar;
-        let assets = crate::Assets::for_install(&jar, &[], None).expect("installed game 26.3 jar");
+        let jar = rc_data::locate(rc_data::game::VERSION).expect("installed game").client_jar;
+        let assets = crate::Assets::for_install(&jar, &[], None).expect("installed game jar");
         let want = [
             ("minecraft:enchanted_golden_apple", "minecraft:item/golden_apple"),
             ("minecraft:shield", "minecraft:block/dark_oak_planks"),
@@ -2923,18 +2852,78 @@ mod tests {
         }
     }
 
-    #[test]
-    fn extrusion_of_single_pixel() {
-        let mut rgba = vec![0u8; 2 * 2 * 4];
-        rgba[3] = 255;
-        let img = Image { width: 2, height: 2, rgba };
+    /// Quads of a layer of a picture drawn in characters, `#` opaque, in sixteenths of a block.
+    fn drawn(rows: &[&str], layer: i32) -> Vec<ItemQuad> {
+        let rgba = rows.iter().flat_map(|r| r.bytes()).flat_map(|c| [1, 2, 3, if c == b'#' { 255 } else { 0 }]).collect();
+        let img = Image { width: rows[0].len() as u32, height: rows.len() as u32, rgba };
         let mut out = Vec::new();
-        extrude(&img, &[], 0, 1, false, &mut out);
-        // Front and back faces, then 4 edges around the single opaque pixel.
-        assert_eq!(out.len(), 6);
-        assert!(out.iter().all(|q| q.tint == 1));
-        let top = out.iter().find(|q| q.dir == Dir::Up).unwrap();
-        assert!(top.pos.iter().all(|p| p[1] == 1.0));
+        unfold(&pack_layer(&img, &[], 0, layer, false), &mut out);
+        for q in &mut out {
+            q.pos.iter_mut().flatten().chain(q.uv.iter_mut().flatten()).for_each(|v| *v *= 16.0);
+        }
+        out
+    }
+
+    fn assert_quad(q: &ItemQuad, pos: [V3; 4], uv: [[f32; 2]; 4]) {
+        let far = |a: &f32, b: &f32| (a - b).abs() > 1e-5;
+        let bad = q.pos.iter().flatten().zip(pos.iter().flatten()).any(|(a, b)| far(a, b))
+            || q.uv.iter().flatten().zip(uv.iter().flatten()).any(|(a, b)| far(a, b));
+        assert!(!bad, "{q:?}, not {pos:?} {uv:?}");
+    }
+
+    #[test]
+    fn edges_of_a_flat_item_are_runs_of_pixels() {
+        let l = drawn(&["##..", "#...", "....", "...."], 2);
+        assert!(l.iter().all(|q| q.tint == 2));
+        let dirs: Vec<Dir> = l.iter().map(|q| q.dir).collect();
+        // The two faces; the top two pixels long, the left two pixels down, the right one pixel at each row, the bottom
+        // one pixel at each column.
+        assert_eq!(
+            dirs,
+            [Dir::South, Dir::North, Dir::Up, Dir::West, Dir::Down, Dir::East, Dir::Down, Dir::East],
+            "by row, then column"
+        );
+        // Sunk by a hundredth of a pixel whatever the layer.
+        assert_quad(
+            &l[0],
+            [[0.0, 16.0, 8.49], [0.0, 0.0, 8.49], [16.0, 0.0, 8.49], [16.0, 16.0, 8.49]],
+            [[0.0, 0.0], [0.0, 16.0], [16.0, 16.0], [16.0, 0.0]],
+        );
+        assert!(l[1].pos.iter().all(|p| p[2] == 7.51));
+        // A third layer: two thousandths of a pixel farther out.
+        assert_quad(
+            &l[2],
+            [[0.0, 16.002, 7.498], [0.0, 16.002, 8.502], [8.0, 16.002, 8.502], [8.0, 16.002, 7.498]],
+            [[0.04, 0.04], [0.04, 3.96], [7.96, 3.96], [7.96, 0.04]],
+        );
+        assert_quad(
+            &l[3],
+            [[-0.002, 16.0, 7.498], [-0.002, 8.0, 7.498], [-0.002, 8.0, 8.502], [-0.002, 16.0, 8.502]],
+            [[3.96, 0.04], [3.96, 7.96], [0.04, 7.96], [0.04, 0.04]],
+        );
+        assert_quad(
+            &l[4],
+            [[4.0, 11.998, 8.502], [4.0, 11.998, 7.498], [8.0, 11.998, 7.498], [8.0, 11.998, 8.502]],
+            [[4.04, 0.04], [4.04, 3.96], [7.96, 3.96], [7.96, 0.04]],
+        );
+        assert_quad(
+            &l[5],
+            [[8.002, 16.0, 8.502], [8.002, 12.0, 8.502], [8.002, 12.0, 7.498], [8.002, 16.0, 7.498]],
+            [[7.96, 0.04], [7.96, 3.96], [4.04, 3.96], [4.04, 0.04]],
+        );
+        // First layer: no gap.
+        let first = drawn(&["##..", "#...", "....", "...."], 0);
+        assert!(first[2].pos.iter().all(|p| p[1] == 16.0 && (p[2] == 7.5 || p[2] == 8.5)));
+    }
+
+    /// A hole cuts the run of its row, and has edges of its own.
+    #[test]
+    fn a_hole_cuts_the_runs_of_a_flat_item() {
+        let l = drawn(&["####", "#.##", "####", "####"], 0);
+        let count = |dir| l.iter().filter(|q| q.dir == dir).count();
+        assert_eq!([Dir::Up, Dir::Down, Dir::West, Dir::East].map(count), [2; 4], "outline, then hole");
+        let solid = drawn(&["####"; 4], 0);
+        assert_eq!(solid.len(), 6);
     }
 
     #[test]

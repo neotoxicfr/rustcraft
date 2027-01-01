@@ -136,7 +136,7 @@ fn storage_case(variant: &str, paths: CommandPaths) {
     std::fs::create_dir_all(pack.join("data/bs/function")).expect("pack folder");
     std::fs::write(
         pack.join("pack.mcmeta"),
-        r#"{"pack":{"description":"bs","pack_format":121,"min_format":121,"max_format":121}}"#,
+        r#"{"pack":{"description":"bs","pack_format":129,"min_format":129,"max_format":129}}"#,
     )
     .expect("pack");
     std::fs::write(pack.join("data/bs/function/f.mcfunction"), "$scoreboard players set #v bs $(v)\n").expect("pack");
@@ -313,7 +313,7 @@ fn bench_particle_options() {
         crate::tests_g3f13::finish(p, dir);
     }
     // The lookups alone: a walk of the registry entries (former) against the name index.
-    let data = rc_testdata::version_data().expect("26.3 version data missing");
+    let data = rc_testdata::version_data().expect("version data missing");
     let names = ["minecraft:dust", "minecraft:flame", "minecraft:witch"];
     let items = ["minecraft:stone", "minecraft:diamond_sword", "minecraft:mace"];
     for (variant, indexed) in [("walk", false), ("index", true)] {

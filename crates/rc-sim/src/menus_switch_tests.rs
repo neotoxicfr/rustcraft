@@ -264,7 +264,7 @@ fn menu_trace(w: &'static World, switches: MenuSwitches) -> Vec<String> {
 
 #[test]
 fn menu_switches_keep_every_packet() {
-    let w = world().expect("26.3 version data and the player's jar are needed for this proof");
+    let w = world().expect("version data and the player's jar are needed for this proof");
     let reference = menu_trace(w, MenuSwitches::ALL_OFF);
     assert!(reference.len() > 100, "scenario too short: {} lines", reference.len());
     let fingerprint = digest(&reference);

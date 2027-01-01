@@ -210,7 +210,7 @@ fn named_dragon_renames_the_fight_bar_once() {
             .into_iter()
             .filter_map(|e| match e {
                 rc_client::Event::Boss(b) => match b.op {
-                    rc_proto_v777::play::BossOp::Name(n) => n,
+                    rc_packets::play::BossOp::Name(n) => n,
                     _ => None,
                 },
                 _ => None,

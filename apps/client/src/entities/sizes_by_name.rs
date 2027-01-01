@@ -3,7 +3,7 @@
 //! settles the switch; the rules stored at spawn (`size_rules.rs`) must give the same bits
 //! (`tests_size_rules.rs`).
 
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::{Entity, Kind, Size};
 
@@ -50,7 +50,7 @@ pub(crate) fn baby_size(kind: &str, ty: Size, pose: i32) -> Size {
         "strider" => own(0.45, 0.85, 0.4375),
         "hoglin" | "zoglin" => own(0.75, 0.85, 0.625),
         "piglin" | "zombified_piglin" => own(0.49, 0.98, 0.78),
-        "zombie" | "drowned" => own(0.49, 0.98, 0.775),
+        "zombie" | "drowned" | "frostbite" => own(0.49, 0.98, 0.775),
         "husk" => own(0.49, 0.98, 0.825),
         "zombie_villager" => own(0.49, 0.98, 0.67),
         "villager" => own(0.49, 0.98, 0.63),

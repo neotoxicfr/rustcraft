@@ -12,8 +12,8 @@ use rc_client::link::Move;
 use rc_data::seats;
 use rc_physics::mounts::{Controls, Kind as MountKind, Mount, Pilot};
 use rc_physics::{FallRule, World as _};
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::Meta;
+use rc_packets::item::ItemStack;
 
 use crate::App;
 use crate::entities::{Entity, Kind, MountView};
@@ -473,6 +473,14 @@ pub(crate) struct Riding {
 }
 
 impl Riding {
+    /// The server throws vehicle `id`: its velocity becomes `thrown` of the current one, if it is
+    /// the one the local player pilots.
+    pub(crate) fn vehicle_thrown(&mut self, id: i32, thrown: impl FnOnce([f64; 3]) -> [f64; 3]) {
+        if let Some((_, m)) = self.sim.as_mut().filter(|(v, _)| *v == id) {
+            m.vel = thrown(m.vel);
+        }
+    }
+
     pub fn new() -> Self {
         let script = rc_data::env_str!("RUSTCRAFT_RIDETEST").map(|s| Script {
             steps: s.split(';').filter(|x| !x.is_empty()).map(|x| x.split(':').map(str::to_owned).collect()).collect(),
@@ -918,8 +926,10 @@ impl App {
             play("minecraft:entity.minecart.inside", RideSoundKind::Minecart { underwater: false });
         } else if kind == "happy_ghast" {
             play("minecraft:entity.happy_ghast.riding", RideSoundKind::Ghast);
-        } else if kind == "nautilus" || kind == "zombie_nautilus" {
+        } else if kind == "nautilus" {
             play("minecraft:entity.nautilus.riding", RideSoundKind::Nautilus);
+        } else if kind == "zombie_nautilus" {
+            play("minecraft:entity.zombie_nautilus.riding", RideSoundKind::Nautilus);
         }
     }
 

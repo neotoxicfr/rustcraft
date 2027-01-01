@@ -1,0 +1,5 @@
+{
+    DataVersion: 5023,
+    retrogen: {missing_bedrock: [L; 1, 0], has_below_zero_retrogen: 1b, statuses_to_rerun: []},
+    status: "minecraft:noise_biomes"
+}

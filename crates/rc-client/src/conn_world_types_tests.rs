@@ -148,3 +148,42 @@ fn an_invalid_timeline_ends_the_connection() {
     let refused = conn.registry_data(&mut Reader::new(&body), &mut out);
     assert!(matches!(&refused, Err(Error::Invalid(why)) if why.contains("t:bad")), "{refused:?}");
 }
+
+/// A block sound set the game cannot read ends the connection with the game's own reason; the
+/// limits themselves, and an unknown sound described in place, do not.
+#[test]
+fn an_invalid_block_sound_set_ends_the_connection() {
+    let Some(data) = rc_testdata::version_data() else { return };
+    let (link, seq, _events) = memory_link(&data);
+    let cfg = Config::default();
+    let mut conn = in_play(&cfg, &link, &data);
+    let mut out = Emit::new(&seq);
+    let mut received = |set: Nbt| {
+        let body = registry("minecraft:block_sound_set", &[("minecraft:stone", None), ("t:mine", Some(set))]);
+        conn.registry_data(&mut Reader::new(&body), &mut out)
+    };
+    let unknown = compound(vec![("sound_id", text("t:unknown"))]);
+    for set in [
+        compound(vec![]),
+        compound(vec![("volume", Nbt::Float(10.0)), ("pitch", Nbt::Float(2.0))]),
+        compound(vec![("volume", Nbt::Float(1.0e-5)), ("pitch", Nbt::Float(1.0e-5)), ("hit_sound", unknown)]),
+        compound(vec![("step_sound", text("block.wool.step"))]),
+    ] {
+        received(set.clone()).unwrap_or_else(|e| panic!("{set:?}: {e}"));
+    }
+    for set in [
+        compound(vec![("volume", Nbt::Float(10.1))]),
+        compound(vec![("volume", Nbt::Float(0.0))]),
+        compound(vec![("volume", Nbt::Float(f32::NAN))]),
+        compound(vec![("pitch", Nbt::Float(2.1))]),
+        compound(vec![("pitch", text("1"))]),
+        compound(vec![("break_sound", text("t:unknown"))]),
+        compound(vec![("fall_sound", compound(vec![("sound_id", text("Not An Id"))]))]),
+        text("minecraft:stone"),
+    ] {
+        let refused = received(set.clone());
+        assert!(matches!(&refused, Err(Error::Registry(why)) if why.contains("t:mine")), "{set:?}: {refused:?}");
+        let reason = crate::reason::from_error(&refused.unwrap_err(), Some("minecraft:registry_data"));
+        assert!(matches!(crate::reason::parse(&reason), crate::reason::Reason::Key("disconnect.packetError")), "{reason}");
+    }
+}

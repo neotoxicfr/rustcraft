@@ -1,5 +1,4 @@
 {
-    Status: "minecraft:full",
     block_entities: [
         {CustomName: 5, Items: [{count: 1, id: "swamp_explorer_map"}, 5], id: "minecraft:chest"},
         {
@@ -64,12 +63,14 @@
             }
         }
     ],
+    retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:full"},
     block_ticks: [{i: "water"}, {x: 1}],
     structures: 5,
     DataVersion: 4786,
     blending_data: {max_section: 20, min_section: -4},
     sections: [
-        {biomes: {palette: ["plains", 5]}, Y: 0b, block_states: 5},
+        {Y: 0b, noise_biomes: {palette: ["plains", 5]}, block_states: 5},
         {Y: 1b, block_states: {palette: [5, {properties: {a: "b"}, id: "minecraft:sand"}]}}
-    ]
+    ],
+    status: "minecraft:noise_biomes"
 }

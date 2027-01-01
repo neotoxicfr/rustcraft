@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use rc_client::misc::{Misc as Packet, MinecartStep};
 use rc_mesh::wire::Sections;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 use rc_text::Component;
 
 use crate::App;
@@ -316,7 +316,9 @@ impl App {
     /// `take_item_entity` (§ 2).
     fn on_take(&mut self, item: i32, collector: i32, amount: i32) {
         let Some(e) = self.entities.map.get(&item) else { return };
-        if !e.meta_bool(4)
+        let silent = |e: &crate::entities::Entity| e.meta_bool(4);
+        if !silent(e)
+            && !entity(&self.entities, collector).is_some_and(silent)
             && let Some(a) = self.audio.get()
         {
             let (r1, r2) = (self.world_random.f(), self.world_random.f());

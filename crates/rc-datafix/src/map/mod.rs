@@ -100,7 +100,8 @@ pub(crate) fn choice(id: &str, namespaced: bool, cases: &[Case], plain: &[&str],
     let full: Cow<'_, str>;
     let id = if namespaced {
         full = namespaced_id(id);
-        full.strip_prefix("minecraft:").unwrap_or(&full)
+        // The one identifier without a namespace is not this name with it.
+        full.strip_prefix("minecraft:").filter(|id| *id != "DUMMY").unwrap_or(&full)
     } else {
         id
     };
@@ -185,6 +186,7 @@ const ITEM_NAME: Node = Node::Of(Kind::ItemName);
 const BLOCK_NAME: Node = Node::Of(Kind::BlockName);
 const ENTITY_NAME: Node = Node::Of(Kind::EntityName);
 const BIOME: Node = Node::Of(Kind::Biome);
+const FLUID_NAME: Node = Node::Of(Kind::FluidName);
 const RECIPE: Node = Node::Of(Kind::Recipe);
 
 /// Where `kind` holds other data, in `schema`.

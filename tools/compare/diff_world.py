@@ -68,8 +68,8 @@ def fields(found: Found, kind: str, place: str, a: dict, b: dict) -> None:
 
 
 def chunk(found: Found, kind: str, place: str, at: tuple[int, int], a: dict, b: dict) -> None:
-    if a.get("Status") != b.get("Status"):
-        found.add(f"{kind}: Status", f"{place}: {a.get('Status')} / {b.get('Status')}")
+    if a.get("status") != b.get("status"):
+        found.add(f"{kind}: status", f"{place}: {a.get('status')} / {b.get('status')}")
         return
     if kind == "region":
         a, b = dict(a), dict(b)

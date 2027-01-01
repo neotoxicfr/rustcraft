@@ -71,6 +71,8 @@ impl Mover {
 
 /// Simulation state of the blocks of a world.
 pub(crate) struct Sim {
+    /// Entities whose fire went out less than 20 ticks ago (id, tick): they do not hiss again yet.
+    pub hissed: Vec<(i32, i64)>,
     pub t: Arc<Table>,
     pub block_ticks: TickQueue,
     pub fluid_ticks: TickQueue,
@@ -140,7 +142,7 @@ pub(crate) struct Sim {
 /// Kept state of a ticking block entity (G6-F01).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BeTick {
-    /// Jukebox with a disc: track in progress.
+    /// Jukebox with a disc or in playlist: track in progress.
     Jukebox(Option<super::jukebox::Song>),
     /// Campfire: food present (cooking lit), cooking started (cooling
     /// off); with neither, the tick is skipped.
@@ -181,6 +183,7 @@ impl Sim {
         let mut rng = JavaRandom::new(seed);
         let lcg = rng.next_int();
         Sim {
+            hissed: Vec::new(),
             t: Table::shared(data),
             block_ticks: TickQueue::default(),
             fluid_ticks: TickQueue::default(),
@@ -238,14 +241,9 @@ impl Fluid {
         self.kind == 0
     }
 
-    /// Exact type of the game (source and flowing are two types): 0 empty, 1 water, 2 flowing
-    /// water, 3 lava, 4 flowing lava.
-    pub fn type_id(self) -> u8 {
-        match (self.kind, self.source) {
-            (0, _) => 0,
-            (k, true) => k * 2 - 1,
-            (k, false) => k * 2,
-        }
+    /// Source of water, the only fluid a block can hold along with its own state.
+    pub fn is_still_water(self) -> bool {
+        self.kind == 1 && self.source
     }
 
     pub fn own_height(self) -> f32 {
@@ -539,7 +537,7 @@ impl Server {
 
     /// Placement (§ 1.8, course in 11 steps).
     pub(crate) fn set_block_limit(&mut self, p: P, state: u32, flags: u32, limit: i32) -> bool {
-        if !self.in_build_height(p[1]) || self.debug_world {
+        if !self.in_build_height(p[1]) {
             return false;
         }
         let Some(old) = self.write_raw(p, state) else { return false };
@@ -592,7 +590,7 @@ impl Server {
         }
         if self.view().has_block_entity(state) && self.view().block(self.get(p)) == nb {
             self.ensure_block_entity(p, state);
-            // G6-F01: jukebox ticker according to `has_record`.
+            // G6-F01: jukebox ticker according to `has_record` and `playlist_mode`.
             if new_kind == Kind::Jukebox && self.get(p) == state {
                 self.jukebox_ticker_sync(p, state);
             }
@@ -666,13 +664,9 @@ impl Server {
         if self.view().is_air(state) {
             return false;
         }
-        // Break particles; the straw bed has its own, without sound (2014); fire (and soul fire)
-        // breaks with no effect at all.
-        let fire = [self.bs.t.id.fire, self.bs.t.id.soul_fire].contains(&self.view().block(state));
-        if !fire {
-            let straw = self.data.block_of(state).is_some_and(|b| b.name == "minecraft:straw_bed");
-            self.level_event(if straw { 2014 } else { 2001 }, p, state as i32);
-        }
+        // Break particles; the straw bed has its own, without sound (2014).
+        let straw = self.data.block_of(state).is_some_and(|b| b.name == "minecraft:straw_bed");
+        self.level_event(if straw { 2014 } else { 2001 }, p, state as i32);
         // Loot before removal (empty tool), then after-break effects.
         if drop {
             self.drop_resources_by(p, state, None, breaker);
@@ -1032,7 +1026,7 @@ impl Server {
                 removed.get("id").and_then(rc_proto::nbt::Nbt::as_str),
                 Some("minecraft:chest" | "minecraft:trapped_chest")
             ) {
-                self.golem_chest_removed(p, removed);
+                self.golem_chest_removed(p);
             }
         }
     }
@@ -1342,6 +1336,12 @@ impl Server {
                 }
             }
             Kind::NoteBlock => self.note_neighbor_changed(state, p),
+            Kind::Jukebox => {
+                let s = self.jukebox_with_playlist(state, p);
+                if s != state {
+                    self.set_block(p, s, flag::CLIENTS);
+                }
+            }
             Kind::CopperBulb => self.copper_bulb_check(p, state),
             Kind::Rail | Kind::PoweredRail | Kind::DetectorRail => self.rail_neighbor_changed(state, p, from),
             // Frosted ice warned by a neighbouring frosted ice: melts if fewer than two

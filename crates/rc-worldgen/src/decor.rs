@@ -449,11 +449,7 @@ impl Decorator {
         // Possible biomes: present in the 3×3 chunks.
         let mut present = vec![false; self.biome_names.len()];
         for c in r.chunks.iter() {
-            for &b in &c.biomes {
-                if let Some(p) = present.get_mut(b as usize) {
-                    *p = true;
-                }
-            }
+            c.mark_biomes(&mut present);
         }
         let mut stats = DecorStats::default();
         let mut ctx = Ctx::new(r, self);
@@ -525,11 +521,7 @@ impl Decorator {
         let deco_seed = rng.set_decoration_seed(self.seed, bx, bz);
         let mut present = vec![false; self.biome_names.len()];
         for c in r.chunks.iter() {
-            for &b in &c.biomes {
-                if let Some(p) = present.get_mut(b as usize) {
-                    *p = true;
-                }
-            }
+            c.mark_biomes(&mut present);
         }
         let mut indices: Vec<u32> = Vec::new();
         for s in 0..self.steps.len() {
@@ -569,11 +561,7 @@ impl Decorator {
         let deco_seed = rng.set_decoration_seed(self.seed, bx, bz);
         let mut present = vec![false; self.biome_names.len()];
         for c in r.chunks.iter() {
-            for &b in &c.biomes {
-                if let Some(p) = present.get_mut(b as usize) {
-                    *p = true;
-                }
-            }
+            c.mark_biomes(&mut present);
         }
         let mut stats = DecorStats::default();
         let mut indices: Vec<u32> = Vec::new();

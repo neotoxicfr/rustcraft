@@ -132,25 +132,21 @@ fn marked_liquid_arrives(s: &mut Server, liquid: &str, y: i32) {
     s.load_now(&around_the_crafted_chunk());
 }
 
-/// The debug world takes its marks away and changes nothing, like the game, whose debug world
-/// refuses every block.
+/// The debug world takes up its marks like any other (26.3 took them away and changed nothing).
 #[test]
-fn the_debug_world_drops_its_marks() {
+fn the_debug_world_takes_up_its_marks() {
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-m08-debug-{}", std::process::id())));
     let data = std::sync::Arc::new(rc_testdata::version_data().expect("game data"));
     let mut w = crate::newworld::NewWorld::new("m08-debug");
     w.preset = crate::newworld::Preset::Debug;
     crate::newworld::create_world(&dir, &data, &w).expect("creation");
     let mut p = crate::other_dimension_send_tests::open_world(&dir);
-    // The liquid is laid as in an ordinary world: this one refuses it.
-    p.s.debug_world = false;
     marked_liquid_arrives(&mut p.s, "minecraft:water", 100);
-    p.s.debug_world = true;
     assert_eq!(marks_left(&p), 1, "setup");
     p.s.wake_chunks();
     assert_eq!(marks_left(&p), 0, "done once");
     assert_eq!(block(&p, here(3, 100, 3)), "minecraft:water", "setup");
-    assert_eq!(block(&p, here(3, 99, 3)), "minecraft:air", "the water flowed");
+    assert_ne!(block(&p, here(3, 99, 3)), "minecraft:air", "the water did not flow");
     finish(p, dir);
 }
 
@@ -254,7 +250,7 @@ fn half_generated_chunks_read_their_ticks_like_complete_ones() {
     let elsewhere = [AT.0 * 16 - 1, -60, 3];
     let fluids = vec![
         whole("water", here(3, -60, 3)),
-        whole("minecraft:flowing_lava", here(4, -60, 3)),
+        whole("minecraft:lava", here(4, -60, 3)),
         whole("water", elsewhere),
         whole("not_a_fluid", here(5, -60, 3)),
     ];
@@ -263,7 +259,7 @@ fn half_generated_chunks_read_their_ticks_like_complete_ones() {
     let root = Nbt::Compound(
         [
             ("DataVersion", Nbt::Int(crate::chunk::DATA_VERSION)),
-            ("Status", Nbt::String(crate::generation_nbt::TERRAIN.into())),
+            ("status", Nbt::String(crate::generation_nbt::TERRAIN.into())),
             ("xPos", Nbt::Int(AT.0)),
             ("zPos", Nbt::Int(AT.1)),
             ("fluid_ticks", Nbt::List(fluids)),
@@ -276,7 +272,7 @@ fn half_generated_chunks_read_their_ticks_like_complete_ones() {
     let (read, _, _) = conv.from_nbt(&root).expect("half-generated chunk");
     let name = |k: u8| rc_worldgen::decor_region::FLUID_TICK_NAMES[usize::from(k)];
     let fluids: Vec<_> = read.fluid_ticks.iter().map(|&(at, k, _)| (at, name(k))).collect();
-    assert_eq!(fluids, [(here(3, -60, 3), "minecraft:water"), (here(4, -60, 3), "minecraft:flowing_lava")]);
+    assert_eq!(fluids, [(here(3, -60, 3), "minecraft:water"), (here(4, -60, 3), "minecraft:lava")]);
     let sand = blocks.block_id("minecraft:sand").expect("sand");
     assert_eq!(read.block_ticks, [(here(6, -60, 3), sand, 0)]);
     assert_eq!(read.post_process, [here(3, -60, 5)]);
@@ -367,7 +363,10 @@ fn saved_events_read_any_number() {
         event("a:byte", Nbt::Byte(6)),
         event("a:text", text("5")),
     ];
-    let root = compound(vec![("data", compound(vec![("events", Nbt::List(events))]))]);
+    let root = compound(vec![
+        ("DataVersion", Nbt::Int(rc_data::game::DATA_VERSION)),
+        ("data", compound(vec![("events", Nbt::List(events))])),
+    ]);
     std::fs::write(&file, nbtio::gzip(&nbtio::encode_root(&root))).expect("file");
     let mut q = ScheduledFunctions::new(true);
     q.read_saved(&world);

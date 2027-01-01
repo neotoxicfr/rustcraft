@@ -7,8 +7,8 @@ static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
     let t = Instant::now();
-    let data = rc_data::load_or_prepare("26.3", |s| eprintln!("{s}")).expect("data");
-    let install = rc_data::locate("26.3").expect("installation");
+    let data = rc_data::load_or_prepare(rc_data::game::VERSION, |s| eprintln!("{s}")).expect("data");
+    let install = rc_data::locate(rc_data::game::VERSION).expect("installation");
     let t1 = Instant::now();
     let assets = rc_assets::Assets::for_install(&install.client_jar, &[], None).expect("jar");
     let t2 = Instant::now();

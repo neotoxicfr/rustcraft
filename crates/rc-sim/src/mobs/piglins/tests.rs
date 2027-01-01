@@ -102,9 +102,9 @@ fn piglin_metadata_and_nbt_round_trip() {
         b.mem.pig.angry_at.set_exp(42, 600);
     }
     m.sync_data();
-    assert_eq!(m.get(16), Some(&rc_proto_v777::entity::Meta::Bool(true)));
-    assert_eq!(m.get(17), Some(&rc_proto_v777::entity::Meta::Bool(true)));
-    assert_eq!(m.get(19), Some(&rc_proto_v777::entity::Meta::Bool(true)));
+    assert_eq!(m.get(16), Some(&rc_packets::entity::Meta::Bool(true)));
+    assert_eq!(m.get(17), Some(&rc_packets::entity::Meta::Bool(true)));
+    assert_eq!(m.get(19), Some(&rc_packets::entity::Meta::Bool(true)));
     let e = m.save();
     let mut n = Mob::new(Kind::Piglin, 2, 2, [0.0; 3], 0.0, test_rng());
     on_new(&mut n);
@@ -145,7 +145,8 @@ use crate::blocks::probe::Probe;
 use crate::other_dimension_send_tests::{new_world, run};
 
 fn spawn(p: &mut Probe, k: Kind, pos: [f64; 3]) -> i32 {
-    let m = p.s.new_mob(k, pos, 0.0);
+    let mut m = p.s.new_mob(k, pos, 0.0);
+    m.head_yaw = 0.0;
     let id = m.id;
     p.s.add_mob(m);
     id
@@ -254,6 +255,7 @@ fn mob_spear_reach_follows_the_attack_range_component() {
     p.s.pos = [20.5, -60.0, 20.5];
     let target = spawn(&mut p, Kind::Zombie, [0.5, -60.0, 3.5]);
     let mut m = p.s.new_mob(Kind::Piglin, [0.5, -60.0, 0.5], 0.0);
+    m.head_yaw = 0.0;
     m.equipment[0] = spear_stack(None);
     assert_eq!(p.s.mob_weapon_reach(m.equipment[0].as_ref()), ((1.0, 2.25), 0.125), "standard spear reach");
     // One tick of use past the delay (well within the contact windows), moving 0.1 block per tick.

@@ -109,15 +109,16 @@ pub enum TKind {
         warm: bool,
         integrity: f32,
     },
-    /// Igloo: top (trapdoor), offset of the part.
+    /// Igloo: top (trapdoor), how far it went up or down to the ground once placed
+    /// (its box follows, its position does not).
     Igloo {
         top: bool,
-        offset: [i32; 3],
+        rise: std::sync::OnceLock<i32>,
     },
     /// Nether fossil: placed whole as soon as a chunk touches it, desiccated ghast.
     NetherFossil,
-    /// End city piece (chests, sentinel shulkers, elytra frame).
-    EndCity,
+    /// End city piece (chests, sentinel shulkers, elytra frame); `depth`: label drawn for its branch.
+    EndCity { depth: i32 },
     /// Mansion piece (oriented chests, evokers, vindicators, allays).
     Mansion,
 }
@@ -307,7 +308,7 @@ fn portal_y(g: &mut GenStart, p: VPlace, air_pocket: bool, surface: i32, span: i
         let mut n = 0;
         for col in &cols {
             let id = col.get((py - g.t.world_min_y) as usize).copied().unwrap_or(0);
-            if if ocean { tb.blocks_motion(id) } else { !tb.is_air(id) } {
+            if if ocean { tb.is_ground(id) } else { !tb.is_air(id) } {
                 n += 1;
                 if n == 3 {
                     return py;
@@ -328,16 +329,10 @@ pub fn nether_fossil(g: &mut GenStart, height: &crate::decor_pred::HeightP) -> O
     let mut y = height.sample(&mut g.rng, g.hctx);
     let col = g.t.base_column(x, z);
     let tb = &g.t.blocks;
-    let b = g.b;
-    let at = |y: i32| -> State {
-        let id = col.get((y - g.t.world_min_y) as usize).copied().unwrap_or(0);
-        b.state_from_str(tb.name(id)).unwrap_or(0)
-    };
+    let at = |y: i32| col.get((y - g.t.world_min_y) as usize).copied().unwrap_or(0);
     while y > sea {
-        let cur = at(y);
         y -= 1;
-        let below = at(y);
-        if b.is_air(cur) && (b.block_id("soul_sand") == Some(b.block(below)) || b.sturdy(below, Dir::Up)) {
+        if tb.is_air(at(y + 1)) && tb.is_ground(at(y)) {
             break;
         }
     }
@@ -625,17 +620,20 @@ pub fn place(cx: &mut Ctx, sg: &StructureGen, tp: &TemplPiece, rng: &mut DecoRng
             p[1] = ruin_height(cx.r, p, corner);
             *tp.pos.lock().expect("position") = p;
         }
-        TKind::Igloo { .. } | TKind::EndCity | TKind::Mansion => {}
+        TKind::Igloo { .. } | TKind::EndCity { .. } | TKind::Mansion => {}
         TKind::NetherFossil => {
             // The game widens the cut-out to the whole fossil (placed whole, neighbours included).
             zone.encapsulate(&t.bbox(*tp.pos.lock().expect("position"), &tp.settings()));
         }
     }
     let mut pos = *tp.pos.lock().expect("position");
-    if let TKind::Igloo { offset, .. } = &tp.kind {
+    if let TKind::Igloo { rise, .. } = &tp.kind
+        && let Some((_, offset)) = crate::structure_scattered::known_igloo_part(&tp.location)
+    {
         let e = transform([3 - offset[0], 0, -offset[2]], tp.mirror, tp.rot, tp.pivot);
         let h = cx.r.height_at(Hm::WorldSurfaceWg, pos[0] + e[0], pos[2] + e[2]);
         pos[1] += h - 90 - 1;
+        let _ = rise.set(h - 90 - 1);
     }
     let s = Placing {
         mirror: tp.mirror,
@@ -647,7 +645,7 @@ pub fn place(cx: &mut Ctx, sg: &StructureGen, tp: &TemplPiece, rng: &mut DecoRng
         seed: None,
         shared: false,
         known_shape: false,
-        entities: if matches!(tp.kind, TKind::EndCity | TKind::Mansion) { None } else { Some(None) },
+        entities: if matches!(tp.kind, TKind::EndCity { .. } | TKind::Mansion) { None } else { Some(None) },
     };
     let placed = place_template(cx.r, b, &sg.templates.transforms, sg.seed, &t, pos, reference, &s, rng, 2);
     if let TKind::NetherFossil = &tp.kind {
@@ -796,7 +794,7 @@ fn data_marker(r: &mut Region, tp: &TemplPiece, m: &str, w: [i32; 3], rng: &mut 
                 r.set_p(w, b.default_state(b.k.air), 2);
             }
         }
-        TKind::EndCity => {
+        TKind::EndCity { .. } => {
             if m.starts_with("Chest") {
                 let below = [w[0], w[1] - 1, w[2]];
                 if zone.contains(below) {

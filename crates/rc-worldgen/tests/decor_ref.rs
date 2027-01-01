@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use rc_worldgen::biome::SectionBiomes;
 use rc_worldgen::decor::Decorator;
 use rc_worldgen::decor_blocks::Blocks;
 use rc_worldgen::decor_data::DecorData;
@@ -61,13 +62,8 @@ impl Rd<'_> {
 fn read_case(path: &Path, source_index: &BTreeMap<String, u16>) -> Case {
     let data = std::fs::read(path).unwrap();
     let mut r = Rd { b: &data, i: 0 };
-    let magic = r.take(4).to_vec();
-    let dim = if magic == b"DEC2" {
-        [r.be_i32(), r.be_i32(), r.be_i32(), r.be_i32(), r.be_i32()]
-    } else {
-        assert_eq!(magic, b"DEC1");
-        [MIN_Y, HEIGHT, 63, MIN_Y, HEIGHT]
-    };
+    assert_eq!(r.take(4), b"DEC3", "{}: written by another probe", path.display());
+    let dim = [r.be_i32(), r.be_i32(), r.be_i32(), r.be_i32(), r.be_i32()];
     let size = 256 * dim[1] as usize;
     let seed = r.be_i64();
     let cx = r.be_i32();
@@ -90,6 +86,12 @@ fn read_case(path: &Path, source_index: &BTreeMap<String, u16>) -> Case {
         c.heights[Hm::OceanFloorWg as usize].copy_from_slice(&wg[256..]);
         before_final.push(r.le_i16s(1024));
         c.biomes = r.take(size / 64).iter().map(|&i| map[i as usize]).collect();
+        c.block_biomes = (r.take(size).chunks(4096))
+            .map(|section| match section.iter().all(|&i| i == section[0]) {
+                true => Some(SectionBiomes::One(map[section[0] as usize])),
+                false => Some(SectionBiomes::Each(section.iter().map(|&i| map[i as usize]).collect())),
+            })
+            .collect();
         before.push(c);
     }
     let mut after = Vec::new();
@@ -135,7 +137,7 @@ fn world() -> Option<World> {
     let pack = common::data_pack()?;
     let jar = common::client_jar()?;
     let data = DecorData::from_jar(&jar).expect("decoration data");
-    let v = rc_data::load_or_prepare("26.3", |m| eprintln!("rc-data : {m}")).expect("rc-data");
+    let v = rc_data::load_or_prepare(rc_data::game::VERSION, |m| eprintln!("rc-data : {m}")).expect("rc-data");
     let blocks = Blocks::new(&v, &data).expect("blocks");
     let (src, _) = rc_worldgen::biome::BiomeSource::from_preset(&pack, "normal", "overworld").unwrap();
     let (nether, _) = rc_worldgen::biome::BiomeSource::from_preset(&pack, "normal", "the_nether").unwrap();
@@ -282,7 +284,7 @@ impl<'t> Checker<'t> {
     }
 }
 
-/// Checks all the cases of a prefix; `force`: forced placement (feature and attempts read from the trace).
+/// Checks all the cases of a prefix; `force`: forced placement (features and attempts read from the trace).
 fn check_all(prefix: &str, force: bool) {
     let files = cases_with(prefix);
     if files.is_empty() {
@@ -291,7 +293,7 @@ fn check_all(prefix: &str, force: bool) {
     }
     let Some(w) = world() else { return };
     let b = &w.blocks;
-    let names = if prefix.starts_with("nether_") {
+    let names = if prefix.starts_with("nether_") || prefix.starts_with("nforce_") {
         &w.nether_names
     } else if prefix.starts_with("end_") {
         &w.end_names
@@ -303,6 +305,8 @@ fn check_all(prefix: &str, force: bool) {
     let (mut total_bad, mut total_order, mut total_final) = (0usize, 0usize, 0usize);
     let mut missing_all: BTreeMap<String, u32> = BTreeMap::new();
     let mut deco_cache: BTreeMap<i64, Decorator> = BTreeMap::new();
+    // What the game wrote for each forced feature: one that writes nothing proves nothing.
+    let mut written: BTreeMap<String, usize> = BTreeMap::new();
     for path in &files {
         let case = read_case(path, &source_index);
         let trace = read_trace(&path.with_extension("trace"));
@@ -322,9 +326,15 @@ fn check_all(prefix: &str, force: bool) {
         let stats = {
             let mut reg = region(&mut chunks, b, case.seed, case.dim);
             if force {
-                let name = trace.steps.first().map(|s| s.0.clone()).unwrap_or_default();
-                let n = trace.steps.len() as u32;
-                deco.force_traced(&mut reg, &name, n, |r, f| ck.step(r, b, deco.reg.placed_name(f).to_owned()))
+                let mut stats = rc_worldgen::decor::DecorStats::default();
+                for tries in trace.steps.chunk_by(|a, b| a.0 == b.0) {
+                    let n = tries.len() as u32;
+                    let of = deco.force_traced(&mut reg, &tries[0].0, n, |r, f| ck.step(r, b, deco.reg.placed_name(f).to_owned()));
+                    *written.entry(tries[0].0.clone()).or_insert(0) += tries.iter().map(|t| t.1.len()).sum::<usize>();
+                    stats.features_run += of.features_run;
+                    stats.missing.extend(of.missing);
+                }
+                stats
             } else {
                 deco.decorate_traced(&mut reg, |r, _s, f| ck.step(r, b, deco.reg.placed_name(f).to_owned()))
             }
@@ -372,6 +382,8 @@ fn check_all(prefix: &str, force: bool) {
     }
     eprintln!("set buckets that became trees (process total): {}", rc_worldgen::jset::treeified_count());
     eprintln!("total outside known limits: {total_bad} differences; missing {missing_all:?}");
+    let silent: Vec<_> = written.iter().filter(|w| *w.1 == 0).map(|w| w.0).collect();
+    assert!(silent.is_empty(), "forced features that write no block in the references: {silent:?}");
     assert_eq!(total_bad, 0, "decoration differences");
     assert_eq!(total_order, 0, "features out of order, or in the game's trace and never placed");
     assert_eq!(total_final, 0, "final blocks different from the game's");
@@ -382,6 +394,8 @@ fn check_all(prefix: &str, force: bool) {
 #[test]
 fn missing_captures_fail_when_required() {
     let refs = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-decor-no-captures-{}", std::process::id())));
+    std::fs::create_dir_all(&refs).expect("reference folder");
+    std::fs::write(refs.join("version.txt"), rc_data::game::VERSION).expect("version of the references");
     let passes = |required: &str| {
         let out = std::process::Command::new(std::env::current_exe().expect("test program"))
             .args(["--exact", "decoration_matches_reference"])
@@ -482,9 +496,9 @@ fn pipeline_check(prefix: &str, settings: &str, dimension: &str) {
         return;
     }
     let Some(w) = world() else { return };
-    let jar = rc_data::locate("26.3").expect("installed game 26.3").client_jar;
-    let v = rc_data::load_or_prepare("26.3", |m| eprintln!("rc-data : {m}")).expect("rc-data");
-    let reports = rc_data::cache_root().join("26.3").join("generated").join("reports");
+    let jar = rc_data::locate(rc_data::game::VERSION).expect("installed game").client_jar;
+    let v = rc_data::load_or_prepare(rc_data::game::VERSION, |m| eprintln!("rc-data : {m}")).expect("rc-data");
+    let reports = rc_data::cache_root().join(rc_data::game::VERSION).join("generated").join("reports");
     let wd = rc_worldgen::chunkgen::WorldData::load(&jar, Some(&reports), &v).unwrap();
     let names = if prefix == "nether_" { &w.nether_names } else { &w.end_names };
     let source_index: BTreeMap<String, u16> =
@@ -564,12 +578,18 @@ fn forced_features_match_reference() {
     check_all("force_", true);
 }
 
+#[test]
+fn nether_forced_features_match_reference() {
+    check_all("nforce_", true);
+}
+
 /// Capture the geodes are forced on; [`GEODE_FNV`] holds for it alone, whatever `DECOR_CASE` says.
 const GEODE_CASE: &str = "decor_-6214586474519478921_-3_-48.bin";
 
-/// Expected fingerprint of the forced geodes on [`GEODE_CASE`], taken on the old path
+/// Expected fingerprint of the forced geodes on [`GEODE_CASE`]; the geodes the game forces on the same
+/// chunk are compared block by block in [`forced_features_match_reference`]. Taken on the old path
 /// (`RUSTCRAFT_OPT_GEODE_REUSE=0 RUSTCRAFT_OPT_GEODE_ROWSKIP=0`).
-const GEODE_FNV: u64 = 0x7b6e_a576_0aef_99b0;
+const GEODE_FNV: u64 = 0x55a9_b6fe_2310_94af;
 
 /// Forced geodes (480 attempts of the placed feature on a game case): blocks identical to the old
 /// path, stored fingerprint.

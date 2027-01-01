@@ -66,7 +66,7 @@ rc-data = { path = "crates/rc-data" }
 rc-world = { path = "crates/rc-world" }
 rc-env = { path = "crates/rc-env" }
 rc-text = { path = "crates/rc-text" }
-rc-proto-v777 = { path = "crates/rc-proto-v777" }
+rc-packets = { path = "crates/rc-packets" }
 rc-audio = { path = "crates/rc-audio" }
 rc-commands = { path = "crates/rc-commands" }
 rc-datafix = { path = "crates/rc-datafix" }

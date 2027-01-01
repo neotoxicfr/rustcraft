@@ -691,7 +691,7 @@ Implementation: `projectile_sim.rs`, `entity_motion.rs`, `entity_fx.rs`.
   pack sends (`rc_data::WorldTypes`). The data cache does not hold the game's own four, completed by
   name in `world_types.rs`. A particle of a pack that this client does not draw is left out; the
   dripstone attribute (`visual/default_dripstone_particle`) is not read.
-- Not done (incomplete network codec, `rc-proto-v777`): `vibration`, `trail`, arrival colour and
+- Not done (incomplete network codec, `rc-packets`): `vibration`, `trail`, arrival colour and
   scale of `dust_color_transition` received, `noxious_gas_cloud`; TNT minecart smoke (fuse given
   by entity event 10).
 - Geysers (done): `geyser` is an emitter without rendering, 20 ticks plus the tick of its

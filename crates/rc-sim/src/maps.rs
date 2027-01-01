@@ -11,7 +11,7 @@ use hashbrown::HashMap;
 
 use rc_client::Event;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::map::{MapDecoration, MapItemData, MapPatch};
+use rc_packets::map::{MapDecoration, MapItemData, MapPatch};
 use smallvec::SmallVec;
 
 use crate::commands::snbt::{java_order_in, java_table_grown};
@@ -1071,7 +1071,18 @@ impl Server {
         let watery_tag: Vec<String> = self.biome_tag_members("minecraft:water_on_map_outlines");
         let points: Vec<[i32; 3]> =
             (0..128).flat_map(|row| (0..128).map(move |col| [(sx + col) * scale, sea, (sz + row) * scale])).collect();
-        let found = self.generated_biomes(&points);
+        // A loaded chunk gives the biome of its blocks; elsewhere the generator chooses it.
+        let cells: Vec<[i32; 3]> = points
+            .iter()
+            .map(|p| {
+                let (qx, qy, qz) = rc_worldgen::biome::zoom(self.wgs.zoom_seed, p[0], p[1], p[2]);
+                [qx << 2, qy << 2, qz << 2]
+            })
+            .collect();
+        let mut found = self.generated_biomes(&cells);
+        for (biome, p) in found.iter_mut().zip(&points) {
+            *biome = self.biome_at(*p).or(*biome);
+        }
         let watery: Vec<bool> =
             found.iter().map(|b| b.and_then(|i| biomes.get(i)).is_some_and(|n| watery_tag.contains(n))).collect();
         let at = |x: i32, z: i32| watery[(z * 128 + x) as usize];

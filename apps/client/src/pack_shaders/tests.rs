@@ -60,7 +60,7 @@ pub(crate) const REFUSED_SHADER: &[(&str, &str)] = &[(TEXT, "mistake\n")];
 fn refuse_mistakes(replaced: &Replaced) -> Verdict {
     let texts = replaced.programs.iter().map(|p| (&p.id, &replaced.sources.programs[p]));
     let refused = texts.filter(|(_, text)| text.contains("mistake")).map(|(id, _)| (id.clone(), "mistake".into()));
-    Verdict { refused: refused.collect(), ..Default::default() }
+    Verdict { refused: refused.collect() }
 }
 
 fn never(_: &Replaced) -> Result<Verdict, Unjudged> {
@@ -102,22 +102,15 @@ fn two_includes_of_the_same_name_fail_without_a_judge() {
     assert!(loaded.is_none());
 }
 
-/// Without a compiler nothing can be judged: the packs stay, even with a fault, and their shaders are marked. A shader
-/// the game does without is no failure either.
+/// Without a compiler nothing can be judged: the packs stay, even with a fault, and their shaders are marked.
 #[test]
-fn a_missing_compiler_or_an_optional_shader_keeps_the_packs() {
+fn a_missing_compiler_keeps_the_packs() {
     let g = SmallGame::new("kept");
     let bad = g.assets(&[g.pack("bad", REFUSED_SHADER)]);
     let (shaders, ()) = judged_beside(&bad, |_| Err(Unjudged::NoCompiler), || Some(())).expect("kept");
     let shaders = shaders.expect("shaders of the pack");
     assert_eq!(shaders.unjudged, Some(Unjudged::NoCompiler));
     assert_eq!(shaders.to_string(), "shaders of packs: 1 programs and 0 screen effects replaced by bad (not judged)");
-
-    let optional = |_: &Replaced| {
-        Ok(Verdict { optional_refused: vec![("wireframe".into(), "mistake".into())], ..Default::default() })
-    };
-    let (shaders, ()) = judged_beside(&bad, optional, || Some(())).expect("kept");
-    assert_eq!(shaders.expect("shaders of the pack").unjudged, None);
 }
 
 /// Packs without shaders, and none at all: no judge, no thread (the resources are loaded on this one either way), and
@@ -139,7 +132,7 @@ fn packs_without_shaders_are_not_judged() {
 
 /// The installed game, if its compiler is there too.
 pub(crate) fn installed() -> Option<Install> {
-    let install = need(rc_data::locate(VERSION).ok(), "26.3 installation")?;
+    let install = need(rc_data::locate(VERSION).ok(), "game installation")?;
     need(Judge::open(&install), "compiler of the installed game")?;
     Some(install)
 }
@@ -167,17 +160,17 @@ pub(crate) fn witness_pack(install: &Install, test: &str) -> PathBuf {
 fn the_witness_pack_is_accepted() {
     let Some(install) = installed() else { return };
     let assets = over(&install, &witness_pack(&install, "accepted"));
-    let judge = |replaced: &_| verdict_of_the_game(&install, replaced);
+    let judge = |replaced: &_| verdict_of_the_game(&install, replaced, USUAL);
     let (shaders, ()) = judged_beside(&assets, judge, || Some(())).expect("accepted");
     let shaders = shaders.expect("everything replaced");
     assert_eq!(shaders.unjudged, None);
     let Replaced { sources, programs, chains, .. } = &shaders.replaced;
-    assert_eq!((programs.len(), chains.len()), (72, 5));
+    assert_eq!((programs.len(), chains.len()), (75, 5));
     assert!(programs.iter().eq(sources.programs.keys()) && chains.iter().eq(sources.chains.keys()));
 }
 
-/// The game compiles what it draws improved transparency with whether the option is on or not: a fault only met there
-/// fails the load, and by the real path of a load, fonts and models included.
+/// The game only compiles what its options draw with: a fault only met in improved transparency fails the load when that
+/// option is on, and by the real path of a load, fonts and models included.
 #[test]
 fn a_fault_under_improved_transparency_fails_the_load() {
     let Some(install) = installed() else { return };
@@ -188,21 +181,27 @@ fn a_fault_under_improved_transparency_fails_the_load() {
     let pack = g.pack("fault", &[(path, &format!("{text}\n#ifdef OIT\nmistake\n#endif\n"))]);
 
     let replaced = rc_pack_shaders::scan(&over(&install, &pack)).expect("terrain replaced");
-    let verdict = verdict_of_the_game(&install, &replaced).expect("compiler");
+    let improved = Reload { improved_transparency: true, ..USUAL };
+    let verdict = |reload| verdict_of_the_game(&install, &replaced, reload).expect("compiler").refused;
+    assert_eq!(verdict(USUAL), []);
     let table = rc_data::shader_table(VERSION).expect("pipelines");
-    let transparent = table
-        .pipelines
-        .iter()
-        .filter(|p| p.fragment == "minecraft:core/terrain" && p.defines.iter().any(|(name, _)| name == "OIT"));
-    let expected: Vec<&str> = transparent.map(|p| p.name.as_str()).collect();
+    let transparent = table.pipelines.iter().filter(|p| {
+        let staged = p.defines.iter().any(|(name, _)| name == "OIT");
+        p.fragment == "minecraft:core/terrain" && staged && p.required_by(improved)
+    });
+    let expected: Vec<&str> = transparent.map(|p| p.game_name()).collect();
     assert!(!expected.is_empty());
-    assert_eq!(verdict.refused.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), expected);
+    assert_eq!(verdict(improved).iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), expected);
 
-    let data = Arc::new(rc_data::load_or_prepare(VERSION, |_| {}).expect("26.3 data"));
-    let options = crate::resources::LoadOptions {
-        lang: crate::resources::LanguageToLoad { code: "en_us", in_use: None },
-        atlases: super::atlas::settings(&Default::default(), 16384),
-    };
-    let loaded = crate::resources::load(&data, &[pack], &options, &Default::default(), &mut |_| {});
-    assert!(loaded.is_none(), "loaded with a refused shader");
+    let data = Arc::new(rc_data::load_or_prepare(VERSION, |_| {}).expect("game data"));
+    for (reload, accepted) in [(improved, false), (USUAL, true)] {
+        let options = crate::resources::LoadOptions {
+            lang: crate::resources::LanguageToLoad { code: "en_us", in_use: None },
+            atlases: super::atlas::settings(&Default::default(), 16384),
+            reload,
+        };
+        let packs = std::slice::from_ref(&pack);
+        let loaded = crate::resources::load(&data, packs, &options, &Default::default(), &mut |_| {});
+        assert_eq!(loaded.is_some(), accepted, "{reload:?}");
+    }
 }

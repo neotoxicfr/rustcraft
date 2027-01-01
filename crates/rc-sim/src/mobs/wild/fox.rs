@@ -272,7 +272,7 @@ pub fn post_tick(s: &mut Server, m: &mut Mob) {
         if flag(m, FACEPLANTED) && s.mobs.rng.next_float() < 0.2 {
             let p = m.block_pos();
             let st = s.st(p);
-            s.level_event(2001, p, st as i32);
+            s.mob_breaks(m, p, st);
         }
     }
     if flag(m, CROUCHING) {
@@ -367,9 +367,8 @@ pub(crate) fn pickup_choice(s: &Server, m: &Mob, filter_first: bool) -> Option<(
 }
 
 /// In front of the fox, one cell above, pickup delay 40, sound.
-fn spit_out(s: &mut Server, m: &Mob, st: Stack) {
-    let (yr, xr) = (m.yaw.to_radians(), m.pitch.to_radians());
-    let look = [-(yr.sin() * xr.cos()) as f64, -(xr.sin()) as f64, (yr.cos() * xr.cos()) as f64];
+pub(super) fn spit_out(s: &mut Server, m: &Mob, st: Stack) {
+    let look = super::super::cubes::view_vector(m.pitch, m.yaw);
     let at = [m.pos()[0] + look[0], m.pos()[1] + 1.0, m.pos()[2] + look[2]];
     let r = &mut s.life.rng;
     let v = [r.next_double() * 0.2 - 0.1, 0.2, r.next_double() * 0.2 - 0.1];

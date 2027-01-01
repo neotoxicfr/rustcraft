@@ -22,7 +22,7 @@ mod tests;
 mod world_tests;
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::mob::{Mob, Passenger};
 use super::species::{Category, Info, Kind, info as base_info};
@@ -535,7 +535,8 @@ pub fn save(m: &Mob, e: &mut Nbt) {
     set(e, "EatingHaystack", Nbt::Byte(i8::from(m.mount.flag(FLAG_EATING))));
     set(e, "Bred", Nbt::Byte(i8::from(m.mount.flag(FLAG_BRED))));
     set(e, "Temper", Nbt::Int(m.mount.temper));
-    set(e, "Tame", Nbt::Byte(i8::from(m.mount.tamed())));
+    // Nobody has to tame a camel.
+    set(e, "Tame", Nbt::Byte(i8::from(m.mount.tamed() || is_camel(m.kind))));
     match m.mount.owner {
         Some(o) => set(e, "Owner", nbtio::uuid_nbt(o)),
         None => nbtio::remove(e, "Owner"),
@@ -1009,8 +1010,11 @@ impl Server {
         create_inventory(m);
     }
 
-    /// Item dropped at the position, random velocity (world random).
+    /// Item dropped at the position, random velocity (world random); worn to its end, it is lost.
     pub(crate) fn mount_spawn_at(&mut self, m: &Mob, s: Stack) {
+        if self.life.items.broken(&s) {
+            return;
+        }
         let r = &mut self.mobs.rng;
         let v = [r.next_double() * 0.2 - 0.1, 0.2, r.next_double() * 0.2 - 0.1];
         self.spawn_item(m.pos(), v, s, 10);

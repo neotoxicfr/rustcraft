@@ -1,5 +1,4 @@
 {
-    Status: "minecraft:empty",
     block_entities: [
         {
             back_text: {
@@ -34,5 +33,6 @@
             }
         }
     ],
-    DataVersion: 3337
+    DataVersion: 3337,
+    status: "minecraft:empty"
 }

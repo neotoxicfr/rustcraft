@@ -649,11 +649,11 @@ fn sound_ids_bit_exact() {
 /// 26.3 game table, all events, reserves saturated then released: same handles,
 /// same voice parameters, same files, same subtitles; counters right at every step.
 fn vanilla_launches(opt: Opt) -> Option<Vec<String>> {
-    let install = rc_testdata::need(rc_data::locate("26.3").ok(), "installed 26.3 game")?;
-    let index = Some(rc_testdata::need(install.asset_index(), "26.3 sound files and fonts (asset index)")?);
+    let install = rc_testdata::need(rc_data::locate(rc_data::game::VERSION).ok(), "installed game")?;
+    let index = Some(rc_testdata::need(install.asset_index(), "game sound files and fonts (asset index)")?);
     let assets = rc_testdata::need(
         Assets::for_install(&install.client_jar, &[], index.as_ref().map(|(i, o)| (i.as_path(), o.as_path()))).ok(),
-        "26.3 game resources",
+        "game resources",
     )?;
     let table = SoundTable::load(&[&assets]);
     let mut ids: Vec<String> = table.ids().map(str::to_owned).collect();

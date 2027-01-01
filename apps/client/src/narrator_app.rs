@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 use rc_text::Component;
 use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
@@ -255,9 +255,33 @@ impl App {
         let back = due == Due::Whole { back: true };
         // A screen that opens has not been drawn: nothing in it is under the mouse yet.
         let drawn = matches!(due, Due::Changed(_)) || back && !on.made_again();
-        let mouse = self.gui_mouse().filter(|_| drawn);
+        let mouse = self.acting_mouse().filter(|_| drawn);
+        let focus = self.focus();
+        let env = self.hud_env();
         let Some(gui) = self.renderer.as_ref().map(|r| &r.gui) else { return };
         let o = &self.options;
+        let items = crate::hud::HotbarItems {
+            inv: &self.inventory,
+            ids: &self.component_ids,
+            data: &self.data,
+            infos: &self.data.items,
+            names: &self.item_names,
+            env: &env,
+            pt: 0.0,
+        };
+        let (enchantments, creative) = (&self.screens.hasher.enchantments, on == On::Creative);
+        let tooltip_of = |s: &ItemStack| {
+            let advanced = crate::screens::advanced();
+            let tip = crate::tooltips::shared_cache::item_tooltip(s, &items, enchantments, gui, advanced, creative, false);
+            let line = |l: &Vec<rc_text::StyledChar>| l.iter().map(|c| c.c).collect::<String>();
+            tip.lines.iter().skip(1).map(line).collect::<Vec<_>>().join("\n")
+        };
+        let rules = crate::screens::ItemRules {
+            infos: &self.data.items,
+            names: &self.item_names,
+            ids: &self.component_ids,
+            data: &self.data,
+        };
         let name_of = |s: &ItemStack| {
             let view = crate::stack::StackRef {
                 stack: s,
@@ -268,6 +292,9 @@ impl App {
             };
             rc_text::plain_string(&crate::tooltips_items::hover_name(&view), &gui.lang)
         };
+        let spectator = self.env.game_mode == 3;
+        let around =
+            crate::slot_narration::Around { focus, mouse, name_of: &name_of, tooltip_of: &tooltip_of, enchantments, spectator };
         self.narrator.read(o, &gui.lang, due, |out| {
             if back && on.made_again() {
                 out.forget_last();
@@ -279,12 +306,13 @@ impl App {
                     narrate_chat(&typed, restricted, out);
                 }
                 On::Container => {
-                    crate::screens::narration::narrate(gui, &self.inventory, &self.recipe_book, &name_of, mouse, out);
+                    let (inv, book) = (&self.inventory, &self.recipe_book);
+                    crate::screens::narration::narrate(gui, inv, book, &rules, &around, out);
                 }
-                On::Creative => self.creative_ui.narrate(gui, &self.data, out),
+                On::Creative => self.creative_ui.narrate(gui, &self.data, &self.inventory, &rules, &around, out),
                 On::Overlay => match &mut self.special.overlay {
                     Some(Overlay::Book(b)) => b.narrate(gui, mouse, out),
-                    Some(Overlay::Sign(s)) => s.narrate(gui, mouse, out),
+                    Some(Overlay::Sign(s)) => s.narrate(gui, out),
                     Some(Overlay::Op(op)) => op.narrate(gui, &mut self.cmd, mouse, out),
                     None => {}
                 },
@@ -337,11 +365,15 @@ impl App {
 
 /// The chat: how to use it, then what is typed. Neither the field nor the "Leave Bed" button is read
 /// as a component, like in the game.
-pub(crate) fn narrate_chat(typed: &str, restricted: bool, out: &mut crate::narrator::Reader<'_>) {
+pub(crate) fn narrate_chat(
+    typed: &str,
+    restricted: Option<crate::chat::Restriction>,
+    out: &mut crate::narrator::Reader<'_>,
+) {
     let t = |key: &str| crate::widgets::tr(out.lang, key, &[]);
     let (title, mut usage) = (t("chat_screen.title"), t("chat_screen.usage"));
-    if restricted {
-        usage = format!("{usage}. {}", t("chat_screen.restricted.narration"));
+    if let Some(r) = restricted {
+        usage = format!("{usage}. {}", t(r.narration()));
     }
     out.title(&[&title]);
     out.add(Part::Usage, usage);

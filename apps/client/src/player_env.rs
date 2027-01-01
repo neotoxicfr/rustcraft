@@ -4,8 +4,8 @@
 
 use rc_data::VersionData;
 use rc_physics::{Nearby, Pusher};
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::Meta;
+use rc_packets::item::ItemStack;
 
 use crate::entities::{Entities, Kind, kind_id_filters_on};
 use crate::scoreboard::Scoreboard;
@@ -226,7 +226,7 @@ pub(crate) fn local_flags(values: &[(u8, Meta)], player: &mut rc_physics::Player
 mod kind_tests {
     use super::*;
     use rc_client::EntityEvent;
-    use rc_proto_v777::entity::{AddEntity, Meta};
+    use rc_packets::entity::{AddEntity, Meta};
 
     fn data() -> rc_data::VersionData {
         rc_testdata::version_data().expect("version data missing (extraction)")
@@ -328,9 +328,9 @@ mod kind_tests {
             ents.apply(EntityEvent::Data { id, values: vec![(6, pose), (16, Meta::Bool(next().is_multiple_of(4)))] });
         }
         let mut scores = Scoreboard::default();
-        let params = rc_proto_v777::scores::TeamParams { display: None, prefix: None, suffix: None, nametag: 0, collision: 2, color: None, options: 0 };
+        let params = rc_packets::scores::TeamParams { display: None, prefix: None, suffix: None, nametag: 0, collision: 2, color: None, options: 0 };
         let members = (0..500).map(|i: u128| crate::app_entity_sets::UuidText::new(i).as_str().to_owned()).chain(["Me".to_owned()]).collect();
-        scores.apply(rc_proto_v777::scores::ScoreEvent::Team { name: "half".into(), mode: 0, params: Some(params), members });
+        scores.apply(rc_packets::scores::ScoreEvent::Team { name: "half".into(), mode: 0, params: Some(params), members });
         let players = crate::players::PlayerList::default();
         let spectator = |u: u128| u.is_multiple_of(7);
         let (mut a, mut b) = (Vec::new(), Vec::new());

@@ -13,7 +13,7 @@ pub use container::{
 pub use grid::{ChunkGrid, ColumnCopies, ColumnWriter, column_copies};
 
 pub const SECTION_BLOCKS: usize = 4096;
-pub const SECTION_BIOMES: usize = 64;
+pub const SECTION_BIOMES: usize = 4096;
 pub const LIGHT_BYTES: usize = 2048;
 
 /// Index of a block in its section (local coordinates 0..16).

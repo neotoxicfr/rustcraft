@@ -266,7 +266,7 @@ pub fn debug_state_at(x: i32, z: i32, state_count: usize, air: State) -> State {
     let width = ceil(n.sqrt());
     let height = ceil(n / width as f32);
     let (gx, gz) = (x / 2, z / 2);
-    if gx > width || gz > height {
+    if gx >= width || gz >= height {
         return air;
     }
     let index = (gx * width + gz).unsigned_abs() as usize;
@@ -439,9 +439,15 @@ impl std::fmt::Debug for OldSurroundings<'_> {
 
 type RetroGen = (Box<TerrainGenerator>, Vec<State>);
 
-/// Cave biomes kept by the regeneration below y = 0; the other quarts take the old
-/// biome of the column at y = 0.
-const RETAINED_RETRO_BIOMES: [&str; 3] = ["minecraft:lush_caves", "minecraft:dripstone_caves", "minecraft:deep_dark"];
+/// Cave biomes kept by the regeneration below y = 0 (tag `generated_in_below_zero_retrogen`); the other
+/// quarts take the old biome of the column at y = 0.
+const RETAINED_RETRO_BIOMES: [&str; 5] = [
+    "minecraft:lush_caves",
+    "minecraft:dripstone_caves",
+    "minecraft:deep_dark",
+    "minecraft:sulfur_caves",
+    "minecraft:ice_caves",
+];
 
 impl std::fmt::Debug for DimGen {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -722,7 +728,7 @@ impl DimGen {
     }
 
     /// Generator seen by the structures (noise, or flat world view).
-    pub(crate) fn structure_terrain(&self) -> Option<&TerrainGenerator> {
+    pub fn structure_terrain(&self) -> Option<&TerrainGenerator> {
         match &self.kind {
             Kind::Noise(t) => Some(t),
             Kind::Flat { t, .. } => t.as_deref(),
@@ -815,7 +821,7 @@ impl DimGen {
         }
     }
 
-    /// Like `structures_nbt` for a converted chunk (`below_zero_retrogen`): the starts
+    /// Like `structures_nbt` for a converted chunk (`retrogen`): the starts
     /// whose box leaves the −64..−1 band are rejected.
     pub fn structures_nbt_retro(&self, cx: i32, cz: i32) -> rc_proto::nbt::Nbt {
         match (&self.structures, self.structure_terrain()) {
@@ -900,8 +906,8 @@ impl DimGen {
         cache: &BiomeCache,
         structures: Option<&dyn StructureDensity>,
     ) -> DecoChunk {
-        let p = t.generate(cx, cz, cache, structures);
-        let c = self.convert_noise_terrain(t, &p, cache);
+        let mut p = t.generate(cx, cz, cache, structures);
+        let c = self.convert_noise_terrain(t, &mut p, cache);
         if self.conversion.reuse_proto_buffer {
             p.recycle_blocks();
         }
@@ -966,7 +972,7 @@ impl DimGen {
     /// Decoration chunk of the proto-chunk `p` of the noise generator `t`: network states,
     /// generation maps, biomes, fluid marks and final maps (public for the conversion bench).
     #[doc(hidden)]
-    pub fn convert_noise_terrain(&self, t: &TerrainGenerator, p: &ProtoTerrain, cache: &BiomeCache) -> DecoChunk {
+    pub fn convert_noise_terrain(&self, t: &TerrainGenerator, p: &mut ProtoTerrain, cache: &BiomeCache) -> DecoChunk {
         let (cx, cz) = (p.cx, p.cz);
         let mut c = DecoChunk::new(cx, cz, self.min_y, self.height);
         let final_maps = self.convert_noise_blocks(&p.blocks, &mut c);
@@ -978,6 +984,12 @@ impl DimGen {
             Some(b) => c.biomes.copy_from_slice(&b.data),
             None => c.biomes.copy_from_slice(&t.chunk_biomes(cx, cz).data),
         }
+        let mut each = std::mem::take(&mut p.block_biomes);
+        if each.is_empty() {
+            // A world outside the height of its noise.
+            each = t.chunk_block_biomes((cx, cz), cache);
+        }
+        c.block_biomes = each.into_iter().map(Some).collect();
         for &m in &p.post_processing {
             let sec = (m >> 16) as i32;
             let (x, y, z) = ((m & 15) as i32, ((m >> 4) & 15) as i32, ((m >> 8) & 15) as i32);
@@ -1038,7 +1050,7 @@ impl DimGen {
             .get_or_init(|| {
                 let p = self.old_terrain_parts.as_ref()?;
                 let height = (self.min_y, self.height);
-                let t = TerrainGenerator::with_blending(&p.0, &p.1, p.2.clone(), self.seed, height, true).ok()?;
+                let t = TerrainGenerator::with_blending(&p.0, &p.1, p.2.clone(), self.seed, height, height, true).ok()?;
                 let states: Option<Vec<State>> =
                     (0..t.blocks.len()).map(|i| self.blocks.state_from_str(t.blocks.name(i as u16))).collect();
                 (t.biome_names == self.biome_names && states? == self.to_state).then(|| Box::new(t))
@@ -1058,7 +1070,6 @@ impl DimGen {
     ) {
         use rayon::prelude::*;
         let Kind::Noise(t) = &self.kind else { return };
-        near.as_they_are = true;
         let around = |(x, z): (i32, i32), reach: i32| {
             (-reach..=reach).flat_map(move |dx| (-reach..=reach).map(move |dz| (x + dx, z + dz)))
         };
@@ -1098,7 +1109,7 @@ impl DimGen {
         }
     }
 
-    /// Regeneration below y = 0 of an old converted chunk (`below_zero_retrogen`): biomes of
+    /// Regeneration below y = 0 of an old converted chunk (`retrogen`): biomes of
     /// the −64..−1 band (cave biomes of the noise kept, otherwise the old biome of the column at
     /// y = 0), terrain of the band (noise, surface, aquifers, caves) under the kept old blocks,
     /// old bedrock (y 0 to 4) changed to deepslate, columns without bedrock emptied over
@@ -1134,7 +1145,7 @@ impl DimGen {
             whole.end_retro();
             return Some(whole);
         }
-        let p = t.generate_blended((cx, cz), biomes, beard, blend);
+        let mut p = t.generate_blended((cx, cz), biomes, beard, blend);
         let b = &self.blocks;
         if self.conversion.skip_air_sections {
             // The old blocks of the band are overwritten, plain air sections included.
@@ -1146,6 +1157,15 @@ impl DimGen {
         }
         let band = 16 * ((hi - lo) >> 2) as usize;
         c.biomes[..band].copy_from_slice(&biomes.chunks.get(&(cx, cz))?.data[..band]);
+        c.block_biomes.resize((c.height >> 4) as usize, None);
+        // Above 0 too: an old chunk only knows the biomes of its cells.
+        let below = ((hi - lo) >> 4) as usize;
+        let made = std::mem::take(&mut p.block_biomes);
+        for (i, (kept, new)) in c.block_biomes.iter_mut().zip(made).enumerate() {
+            if i < below || kept.is_none() {
+                *kept = Some(new);
+            }
+        }
         let deepslate = b.default_state(b.block_id("deepslate")?);
         let bedrock = b.block_id("bedrock")?;
         for y in 0..=4 {
@@ -1215,8 +1235,8 @@ impl DimGen {
     ) -> Option<DecoChunk> {
         let Kind::Noise(ordinary) = &self.kind else { return None };
         let t = if blend.is_some() { self.blending_gen().unwrap_or(ordinary) } else { ordinary };
-        let p = t.generate_blended((cx, cz), cache, structures, blend);
-        let c = self.convert_noise_terrain(t, &p, cache);
+        let mut p = t.generate_blended((cx, cz), cache, structures, blend);
+        let c = self.convert_noise_terrain(t, &mut p, cache);
         if self.conversion.reuse_proto_buffer {
             p.recycle_blocks();
         }
@@ -1584,6 +1604,9 @@ mod tests {
         assert_eq!(debug_state_at(2, 3, n, air), air);
         assert_eq!(debug_state_at(-1, 3, n, air), air);
         assert_eq!(debug_state_at(0, 3, n, air), air);
+        // One row of cells per row of the grid: 173 rows of 174 states.
+        assert_eq!(debug_state_at(1, 2 * 172 + 1, n, air), 172);
+        assert_eq!(debug_state_at(1, 2 * 173 + 1, n, air), air);
         // Last partial row: indices outside the list = air.
         let last = (n as i32 - 1) / width;
         assert_eq!(debug_state_at(last * 2 + 1, (n as i32 - 1 - last * width) * 2 + 1, n, air), (n - 1) as State);
@@ -1666,6 +1689,18 @@ mod tests {
         }
     }
 
+    /// The biomes the part below 0 of an old world keeps are those of the game's tag.
+    #[test]
+    fn biomes_kept_below_zero_are_those_of_the_tag() {
+        let Some(w) = world_data() else { return };
+        let names = dim(w, Some(1)).biome_names.clone();
+        let tag = crate::json::Json::Str("#minecraft:generated_in_below_zero_retrogen".into());
+        let kept = crate::structure::biome_set(&w.decor, Some(&tag), &names);
+        let ours: Vec<bool> = names.iter().map(|n| super::RETAINED_RETRO_BIOMES.contains(&n.as_str())).collect();
+        assert_eq!(ours.iter().filter(|k| **k).count(), 5, "all of them are generated");
+        assert_eq!(ours, kept);
+    }
+
     /// The start cache emptied at each insertion (another task's work, here made constant), on a
     /// swamp hut: the list its decoration holds stays the cache's, and the height kept when the hut
     /// was placed is recorded.
@@ -1711,5 +1746,31 @@ mod tests {
         assert_eq!(height(&chunks[4]), Some(-1), "recorded before any placement");
         dg.decorate(chunks.each_mut());
         assert!(height(&chunks[4]).is_some_and(|h| h >= 0), "kept height not recorded: {:?}", chunks[4].structures);
+    }
+
+    /// An igloo is drawn at height 90 and goes down to the ground when it is placed: its box is
+    /// recorded there, its position stays.
+    #[test]
+    fn an_igloo_is_recorded_where_it_was_placed() {
+        let Some(w) = world_data() else { return };
+        let dg = dim(w, Some(1234));
+        // A place the real game was asked about.
+        let ring: [(i32, i32); 9] = std::array::from_fn(|i| (-79 + i as i32 % 3 - 1, 35 + i as i32 / 3 - 1));
+        let mut cache = BiomeCache::default();
+        dg.prepare_biomes(&mut cache, &ring);
+        let mut chunks = ring.map(|(x, z)| {
+            let mut c = dg.terrain(x, z, &cache, None);
+            c.structures = Some(dg.structures_nbt(x, z));
+            c
+        });
+        let recorded = |c: &DecoChunk| {
+            let start = c.structures.as_ref()?.get("starts")?.get("minecraft:igloo")?;
+            let Some(Nbt::List(children)) = start.get("Children") else { return None };
+            let Some(Nbt::IntArray(bb)) = children[0].get("BB") else { return None };
+            Some((bb.clone(), children[0].get("TPY").and_then(Nbt::as_i64)))
+        };
+        assert_eq!(recorded(&chunks[4]), Some((vec![-1264, 90, 563, -1258, 94, 570], Some(90))));
+        dg.decorate(chunks.each_mut());
+        assert_eq!(recorded(&chunks[4]), Some((vec![-1264, 66, 563, -1258, 70, 570], Some(90))));
     }
 }

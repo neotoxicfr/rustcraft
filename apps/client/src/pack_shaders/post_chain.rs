@@ -486,13 +486,13 @@ pub(super) struct Compiler {
 
 impl Compiler {
     pub fn open() -> Option<Compiler> {
-        let install = rc_data::locate("26.3").map_err(|e| eprintln!("screen effects of the packs: {e}")).ok()?;
+        let install = rc_data::locate(rc_data::game::VERSION).map_err(|e| eprintln!("screen effects of the packs: {e}")).ok()?;
         Some(Compiler { judge: Judge::open(&install)?, game: OnceLock::new() })
     }
 
     pub fn game(&self) -> &Sources {
         self.game.get_or_init(|| {
-            let assets = rc_data::locate("26.3").ok().map(|i| Assets::for_install(&i.client_jar, &[], None));
+            let assets = rc_data::locate(rc_data::game::VERSION).ok().map(|i| Assets::for_install(&i.client_jar, &[], None));
             assets.and_then(Result::ok).map(|assets| rc_pack_shaders::game_sources(&assets)).unwrap_or_default()
         })
     }

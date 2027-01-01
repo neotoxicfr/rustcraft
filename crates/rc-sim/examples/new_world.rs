@@ -25,7 +25,7 @@ fn main() {
             std::process::exit(2);
         })
     });
-    let data = Arc::new(rc_data::load_or_prepare("26.3", |s| eprintln!("data: {s}")).expect("version data"));
+    let data = Arc::new(rc_data::load_or_prepare(rc_data::game::VERSION, |s| eprintln!("data: {s}")).expect("version data"));
     let dir = std::path::PathBuf::from(dir);
     let mut w = NewWorld::new(&dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
     w.seed = seed_from_text(args.get(1).map(String::as_str).unwrap_or(""));

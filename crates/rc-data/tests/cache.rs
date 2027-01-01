@@ -4,7 +4,7 @@
 use rc_data::{Bound, Phase, VersionData, flags};
 
 fn cache() -> Option<(Vec<u8>, u64, std::path::PathBuf)> {
-    let dir = rc_data::cache_root().join("26.3");
+    let dir = rc_data::cache_root().join(rc_data::game::VERSION);
     let bytes = std::fs::read(dir.join("data.bin")).ok()?;
     let tag = u64::from_le_bytes(bytes[12..20].try_into().unwrap());
     Some((bytes, tag, dir))
@@ -44,7 +44,7 @@ fn cache_matches_fresh_compilation() {
 /// preparation files). Explicit failure if the 26.3 cache is missing.
 #[test]
 fn name_index_matches_linear_search() {
-    let (bytes, tag, dir) = cache().expect("26.3 cache absent (data.bin): run the preparation");
+    let (bytes, tag, dir) = cache().expect("game cache absent (data.bin): run the preparation");
     let decoded = rc_data::decode(&bytes, tag).unwrap();
     let compiled =
         rc_data::compile(&dir.join("facts.json"), &dir.join("generated").join("reports"), decoded.protocol).unwrap();
@@ -102,7 +102,7 @@ fn rejects_corruption_and_stale_cache() {
 #[test]
 fn known_facts() {
     let Some(d) = data() else { return };
-    assert_eq!(d.protocol, 777);
+    assert_eq!(d.protocol, rc_data::game::PROTOCOL);
     assert_eq!(d.state_bits(), 16);
     let by_name = |n: &str| d.blocks.iter().find(|b| b.name == n).unwrap();
 
@@ -124,7 +124,7 @@ fn known_facts() {
     let props: Vec<_> = d.state_properties(stairs.default_state).collect();
     assert_eq!(props, [("facing", "north"), ("half", "bottom"), ("shape", "straight"), ("waterlogged", "false")]);
 
-    assert!(d.packet_id(Phase::Login, Bound::ToClient, "minecraft:login_compression").is_some());
+    assert!(d.packet_id(Phase::Login, Bound::ToClient, "minecraft:setup_compression").is_some());
     assert!(d.registry("minecraft:entity_type").is_some_and(|r| r.entries.len() > 100));
     let overworld = d.dimension_types.iter().find(|t| t.name == "minecraft:overworld").unwrap();
     assert_eq!((overworld.min_y, overworld.height), (-64, 384));
@@ -163,6 +163,12 @@ fn environment_attributes_and_timelines() {
     let end = d.dimension_types.iter().find(|t| t.name == "minecraft:the_end").unwrap();
     assert_eq!((ow.ambient_light, nether.ambient_light, end.ambient_light), (0.0, 0.1, 0.25));
     assert_eq!(nether.skybox, 0);
+    let occluded = d
+        .dimension_types
+        .iter()
+        .filter(|t| t.attributes.iter().any(|e| e.attr == "visual/has_sky_occluder" && e.arg[0] == 1.0));
+    let occluded: Vec<_> = occluded.map(|t| t.name.as_str()).collect();
+    assert_eq!(occluded, ["minecraft:overworld", "minecraft:overworld_caves"]);
     let day = d.timelines.iter().find(|t| t.name == "minecraft:day").unwrap();
     assert_eq!((day.clock.as_str(), day.period), ("minecraft:overworld", 24000));
     let sky = day.tracks.iter().find(|t| t.attr == "visual/sky_color").unwrap();
@@ -197,12 +203,12 @@ fn light_bits() {
 fn item_component_registries() {
     let Some(d) = data() else { return };
     let dct = &d.registry("minecraft:data_component_type").unwrap().entries;
-    assert_eq!(dct.len(), 122);
+    assert_eq!(dct.len(), 123);
     assert_eq!(
-        (dct[0].as_str(), dct[24].as_str(), dct[77].as_str()),
+        (dct[0].as_str(), dct[24].as_str(), dct[78].as_str()),
         ("minecraft:custom_data", "minecraft:consumable", "minecraft:container")
     );
-    assert_eq!(dct[121], "minecraft:cushion/color");
+    assert_eq!((dct[45].as_str(), dct[122].as_str()), ("minecraft:dispense_behavior", "minecraft:cushion/color"));
     let ce = &d.registry("minecraft:consume_effect_type").unwrap().entries;
     assert_eq!(
         ce,

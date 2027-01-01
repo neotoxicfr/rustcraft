@@ -27,6 +27,8 @@ pub enum Status {
     Empty,
     StructureStarts,
     StructureReferences,
+    /// Biomes at the density of the noise, then of the blocks.
+    NoiseBiomes,
     Biomes,
     Terrain,
     Features,
@@ -37,10 +39,11 @@ pub enum Status {
 }
 
 impl Status {
-    const ALL: [Status; 10] = [
+    const ALL: [Status; 11] = [
         Status::Empty,
         Status::StructureStarts,
         Status::StructureReferences,
+        Status::NoiseBiomes,
         Status::Biomes,
         Status::Terrain,
         Status::Features,
@@ -51,14 +54,14 @@ impl Status {
     ];
 
     /// Status of a chunk pulled by a full chunk at `d` chunks (cumulated dependencies of the full
-    /// status: light at 1, decorations at 1 from it, terrain, biomes, then structure starts at
-    /// 8 from the biomes).
+    /// status: light at 1, decorations at 1 from it, terrain, biomes of the noise, then structure
+    /// starts at 8 from them).
     pub(crate) fn around_full(d: i32) -> Option<Status> {
         match d {
             0 => Some(Status::Full),
             1 => Some(Status::InitializeLight),
             2 => Some(Status::Terrain),
-            3 => Some(Status::Biomes),
+            3 => Some(Status::NoiseBiomes),
             4..=REACH => Some(Status::StructureStarts),
             _ => None,
         }
@@ -399,7 +402,7 @@ mod tests {
         assert_eq!(at(3), Some(Status::Full));
         assert_eq!(at(4), Some(Status::InitializeLight));
         assert_eq!(at(5), Some(Status::Terrain));
-        assert_eq!(at(6), Some(Status::Biomes));
+        assert_eq!(at(6), Some(Status::NoiseBiomes));
         assert_eq!(at(7), Some(Status::StructureStarts));
         assert_eq!(at(14), Some(Status::StructureStarts));
         assert_eq!(at(15), None);
@@ -435,7 +438,7 @@ mod tests {
             world: dir.clone(),
             name: "AgentPrep".into(),
             uuid: rc_client::offline_uuid("AgentPrep"),
-            info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+            info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
             sim_distance: 2,
             packs: Default::default(),
         };
@@ -471,7 +474,7 @@ mod tests {
     /// still outside; a test lifts that limit for the preparations made on its thread only.
     #[test]
     fn tracking_stops_after_600_ticks_unless_lifted() {
-        let data = Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+        let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
         let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-prep-limit-{}", std::process::id())));
         let mut w = crate::newworld::NewWorld::new("prep-limit");
         w.preset = crate::newworld::Preset::Flat;

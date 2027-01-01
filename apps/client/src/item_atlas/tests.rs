@@ -27,8 +27,8 @@ struct Env {
 
 fn env() -> Option<Env> {
     let found =
-        rc_data::locate("26.3").ok().and_then(|i| rc_assets::Assets::for_install(&i.client_jar, &[], None).ok());
-    let assets = rc_testdata::need(found, "installed 26.3 game")?;
+        rc_data::locate(rc_data::game::VERSION).ok().and_then(|i| rc_assets::Assets::for_install(&i.client_jar, &[], None).ok());
+    let assets = rc_testdata::need(found, "installed game")?;
     let data = rc_testdata::version_data()?;
     crate::render::upload::tests::gpu_serial();
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());

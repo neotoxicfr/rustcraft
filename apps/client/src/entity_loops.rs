@@ -7,7 +7,7 @@
 //! Volumes follow the synchronized velocity (`set_entity_motion`) on every tick.
 
 use rc_data::VersionData;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use crate::entities::{Entities, Entity};
 use crate::environ::WorldView;
@@ -244,7 +244,7 @@ mod tests {
     fn a_sound_stays_with_its_entity_instance() {
         use rc_client::EntityEvent;
         let add = |id: i32, uuid: u128, kind: i32| {
-            EntityEvent::Add(Box::new(rc_proto_v777::entity::AddEntity {
+            EntityEvent::Add(Box::new(rc_packets::entity::AddEntity {
                 id,
                 uuid,
                 kind,

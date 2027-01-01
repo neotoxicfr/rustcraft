@@ -5,7 +5,7 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_data::PropKey;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::physics::{BlockHit, EntityHit, FACES, Hit, Target};
 use super::{PKind, Pickup, Proj};
@@ -197,10 +197,21 @@ impl Server {
             }
             _ => name(self).map(Thing::Nobodys),
         };
-        self.with_thing_named(thing, |s| s.proj_damage_now(t, ty, amount, by, kb))
+        let lands_at_zero = t == Ent::Player
+            && matches!(p.kind, PKind::Snowball | PKind::IceBall)
+            && self.item_tag(&p.item.id, "minecraft:knocks_back_players_even_with_zero_damage");
+        self.with_thing_named(thing, |s| s.proj_damage_now(t, ty, amount, by, kb, lands_at_zero))
     }
 
-    fn proj_damage_now(&mut self, t: Ent, ty: &str, amount: f32, by: Option<Ent>, kb: (f64, f64)) -> bool {
+    fn proj_damage_now(
+        &mut self,
+        t: Ent,
+        ty: &str,
+        amount: f32,
+        by: Option<Ent>,
+        kb: (f64, f64),
+        lands_at_zero: bool,
+    ) -> bool {
         // W8c: direct entity = the projectile (shield: side it comes from, no retaliation).
         if t == Ent::Player && self.prog.dmg_src.pos.is_none() {
             let pos = [self.pos[0] + kb.0, self.pos[1], self.pos[2] + kb.1];
@@ -210,6 +221,7 @@ impl Server {
             // A rocket's blast pushes away from the rocket, not along its flight.
             self.prog.dmg_src.along_flight = ty != "minecraft:fireworks";
             self.prog.dmg_src.cause = self.id_of(by);
+            self.prog.dmg_src.lands_at_zero = lands_at_zero;
         }
         match t {
             Ent::Player => match by {
@@ -366,11 +378,7 @@ impl Server {
         // a dragon part is not a living being: the memory is cleared.
         self.set_last_hurt_mob(owner, (!matches!(h.ent, Target::Part(..))).then_some(t));
         let kb = (-p.vel[0], -p.vel[2]);
-        // F15: the seated dragon sets the arrow on fire (1 s) which does not hurt it.
-        if matches!(h.ent, Target::Part(..)) && crate::mobs::end::sitting_dragon(self, t) {
-            p.fire = p.fire.max(20);
-            p.sync_fire_flag();
-        }
+        self.lit_by_a_seated_dragon(p, t);
         if t == Ent::Player {
             // W8c: arrow at its position; piercing, never parried.
             self.prog.dmg_src =
@@ -649,8 +657,11 @@ impl Server {
         p.needs_sync = true;
     }
 
-    /// Item on the ground without random velocity, delay 10.
+    /// Item on the ground without random velocity, delay 10; worn to its end, it is lost.
     pub(crate) fn proj_spawn_at(&mut self, pos: [f64; 3], s: Stack, y_off: f32) {
+        if self.life.items.broken(&s) {
+            return;
+        }
         let at = [pos[0], pos[1] + f64::from(y_off), pos[2]];
         let r = &mut self.life.rng;
         let v = [r.next_double() * 0.2 - 0.1, 0.2, r.next_double() * 0.2 - 0.1];
@@ -762,12 +773,21 @@ impl Server {
         p.sync_arrow_flags();
     }
 
+    /// F15: the seated dragon sets the arrow or the trident on fire (1 s) which does not hurt it.
+    fn lit_by_a_seated_dragon(&self, p: &mut Proj, t: Ent) {
+        if crate::mobs::end::sitting_dragon(self, t) {
+            p.fire = p.fire.max(20);
+            p.sync_fire_flag();
+        }
+    }
+
     /// 8 damage (+ impaling), the enchantments of the trident, bounce.
     fn trident_hit_entity(&mut self, p: &mut Proj, t: Ent) {
         let owner = self.proj_owner(p);
         let dmg = self.ench_damage(&p.item, p.kind, self.target_kind(t), 8.0);
         p.dealt_damage = true;
         let kb = (-p.vel[0], -p.vel[2]);
+        self.lit_by_a_seated_dragon(p, t);
         let hurt = self.proj_damage(p, t, "minecraft:trident", dmg, owner, kb);
         if hurt {
             // Thorns of the struck player or mob, then the enchantments of the trident (Channeling).
@@ -863,7 +883,20 @@ impl Server {
         match p.kind {
             PKind::Snowball => {
                 let blaze = self.target_kind(t).is_some_and(|k| k.info().name == "minecraft:blaze");
-                self.proj_damage(p, t, "minecraft:thrown", if blaze { 3.0 } else { 0.0 }, owner, kb);
+                let hurt = self.proj_damage(p, t, "minecraft:thrown", if blaze { 3.0 } else { 0.0 }, owner, kb);
+                if hurt && blaze {
+                    self.post_attack_by(t, owner, "minecraft:thrown", Some(p));
+                }
+            }
+            PKind::IceBall => {
+                let amount = super::ice_ball_damage(p.vel);
+                // The armor of a wither at half health stops it.
+                let armored = matches!(t, Ent::Mob(id) if self
+                    .mob_ref(id)
+                    .is_some_and(|m| m.kind == Kind::Wither && crate::mobs::wither::powered(m)));
+                if !armored && self.proj_damage(p, t, "minecraft:thrown", amount, owner, kb) && amount > 0.0 {
+                    self.post_attack_by(t, owner, "minecraft:thrown", Some(p));
+                }
             }
             PKind::Egg | PKind::EnderPearl => {
                 self.proj_damage(p, t, "minecraft:thrown", 0.0, owner, kb);
@@ -1077,7 +1110,7 @@ impl Server {
     fn proj_on_hit_other(&mut self, p: &mut Proj, t: Target) {
         let owner = self.proj_owner(p);
         let ty = match p.kind {
-            PKind::Snowball | PKind::Egg | PKind::EnderPearl => "minecraft:thrown",
+            PKind::Snowball | PKind::IceBall | PKind::Egg | PKind::EnderPearl => "minecraft:thrown",
             PKind::SmallFireball | PKind::LargeFireball if owner.is_some() => "minecraft:fireball",
             PKind::SmallFireball | PKind::LargeFireball => "minecraft:unattributed_fireball",
             PKind::WindCharge | PKind::BreezeWindCharge => "minecraft:wind_charge",
@@ -1092,6 +1125,7 @@ impl Server {
             _ => return,
         };
         let amount = match p.kind {
+            PKind::IceBall => super::ice_ball_damage(p.vel),
             PKind::SmallFireball => 5.0,
             PKind::LargeFireball => 6.0,
             PKind::WindCharge | PKind::BreezeWindCharge | PKind::LlamaSpit => 1.0,
@@ -1180,8 +1214,12 @@ impl Server {
     /// Kind-specific impact (after the impact against an entity / impact against a block).
     fn proj_on_hit(&mut self, p: &mut Proj, hit: Hit) {
         match p.kind {
-            PKind::Snowball => {
+            PKind::Snowball | PKind::IceBall => {
                 let _ = self.send(Event::Entity(EntityEvent::Event { id: p.id, event: 3 }));
+                if p.kind == PKind::IceBall && !p.kept.silent {
+                    let pitch = 0.4 / (self.mobs.rng.next_float() * 0.4 + 0.8);
+                    self.world_sound("minecraft:entity.ice_ball.break", 6, hit.loc(), 0.5, pitch);
+                }
                 p.removed = true;
             }
             PKind::Egg => {
@@ -1210,35 +1248,50 @@ impl Server {
             }
             PKind::SmallFireball | PKind::WindCharge | PKind::BreezeWindCharge => p.removed = true,
             PKind::ShulkerBullet => self.bullet_gone(p),
-            // F15: breath cloud, except on its thrower (a dragon part is not one).
-            PKind::DragonFireball => {
-                let hit_owner = match hit {
-                    Hit::Entity(EntityHit { ent: Target::Living(t), .. }) => self.proj_owner(p) == Some(t),
-                    _ => false,
-                };
-                self.dragon_fireball_impact(p, hit_owner);
-            }
-            PKind::LargeFireball => {
-                // F12: explosion (fire per `mob_griefing`), "player" type if an author exists.
-                let by = self.proj_owner(p);
-                let ty = if by.is_some() { "minecraft:player_explosion" } else { "minecraft:explosion" };
-                let griefing = self.rule("minecraft:mob_griefing", true);
-                self.mobs.fireballs.direct_large = true;
-                let src = Some(crate::mobs::recent::vibration::Src::Projectile(by));
-                self.game_event_src("minecraft:explode", p.pos, src, None);
-                self.prog.expl_cause_next = Some("minecraft:fireball"); // W8c
-                self.proj.blast_name_next = by.is_none().then(|| self.loose_display(Loose::Proj(p)));
-                self.carts.blast_direct = Some(true); // G5-F06: the ball burns
-                self.deco.blast_wet = p.in_water; // direct source: the fireball
-                self.proj.blast_by_next = Some(p.uuid);
-                self.explode_core(None, by, None, p.pos, p.power as f32, griefing, ty);
-                self.prog.expl_cause_next = None;
-                self.mobs.fireballs.direct_large = false;
-                p.removed = true;
-            }
+            // F15: breath cloud.
+            PKind::DragonFireball => self.dragon_fireball_impact(p),
+            PKind::LargeFireball => self.large_fireball_explode(p),
             PKind::WitherSkull => self.wither_skull_explode(p), // F16
             _ => {}
         }
+    }
+
+    /// F12: explosion of a large fireball (fire per `mob_griefing`), "player" type if an author
+    /// exists, and removal.
+    fn large_fireball_explode(&mut self, p: &mut Proj) {
+        let by = self.proj_owner(p);
+        let ty = if by.is_some() { "minecraft:player_explosion" } else { "minecraft:explosion" };
+        let griefing = self.rule("minecraft:mob_griefing", true);
+        self.mobs.fireballs.direct_large = true;
+        let src = Some(crate::mobs::recent::vibration::Src::Projectile(by));
+        self.game_event_src("minecraft:explode", p.pos, src, None);
+        self.prog.expl_cause_next = Some("minecraft:fireball"); // W8c
+        self.proj.blast_name_next = by.is_none().then(|| self.loose_display(Loose::Proj(p)));
+        self.carts.blast_direct = Some(true); // G5-F06: the ball burns
+        self.deco.blast_wet = p.in_water; // direct source: the fireball
+        self.proj.blast_by_next = Some(p.uuid);
+        self.proj.blast_silent_next = p.kept.silent;
+        self.explode_core(None, by, None, p.pos, p.power as f32, griefing, ty);
+        self.prog.expl_cause_next = None;
+        self.mobs.fireballs.direct_large = false;
+        p.removed = true;
+    }
+
+    /// A projectile that flies by itself is gone more than 30 blocks above the world's top: what
+    /// explodes explodes there.
+    pub(crate) fn proj_gone_too_high(&mut self, p: &mut Proj) -> bool {
+        let max_y = self.dim.height.min_y + self.dim.height.sections as i32 * 16 - 1;
+        if p.block_pos()[1] <= max_y + 30 {
+            return false;
+        }
+        match p.kind {
+            PKind::LargeFireball => self.large_fireball_explode(p),
+            PKind::WitherSkull => self.wither_skull_explode(p),
+            k if k.wind() => self.wind_explode(p, p.pos),
+            _ => {}
+        }
+        p.removed = true;
+        true
     }
 
     /// Chicks from the egg, `n` at most: the first one that finds no room stops the series
@@ -1613,20 +1666,22 @@ impl Server {
         self.proj_shown_to_commands(p, |s, p| s.block_projectile_hit_as(p, b, impact));
     }
 
-    /// Whether breaking on impact is allowed: kind in the `impact_projectiles` tag (`impact`),
-    /// the `projectiles_can_break_blocks` rule, and the adventure mode check: a player shooter in
-    /// adventure, a mob shooter, or no shooter in an adventure world all require the `can_break`
-    /// component of the carried stack (arrows and trident only; other projectiles do not get one).
+    /// Whether breaking on impact is allowed: kind in the `impact_projectiles` tag (`impact`) and the
+    /// `projectiles_can_break_blocks` rule; then the `can_break` component of the carried stack
+    /// (arrows and trident only; other projectiles do not get one), or who shot it: a player out of
+    /// adventure, a mob under the `mob_griefing` rule, nobody in a world that is not in adventure.
     pub(crate) fn proj_may_break(&mut self, p: &Proj, impact: bool, at: [i32; 3]) -> bool {
         if !impact || !self.rule("minecraft:projectiles_can_break_blocks", true) {
             return false;
         }
-        let restricted = match self.proj_owner(p) {
-            Some(Ent::Player) => self.game_mode == 2,
-            Some(Ent::Mob(_)) => true,
-            None => self.level.game_type == 2,
-        };
-        !restricted || (p.kind.arrow_like() && self.adventure_can_break(Some(&p.item), at))
+        if p.kind.arrow_like() && self.adventure_can_break(Some(&p.item), at) {
+            return true;
+        }
+        match self.proj_owner(p) {
+            Some(Ent::Player) => self.game_mode != 2,
+            Some(Ent::Mob(_)) => self.rule("minecraft:mob_griefing", true),
+            None => self.level.game_type != 2,
+        }
     }
 
     /// Like `block_projectile_hit`, with the impact tag membership given (the fishing hook
@@ -1684,8 +1739,8 @@ impl Server {
                 let by = Some(crate::mobs::recent::vibration::Src::Projectile(self.proj_owner(p)));
                 self.destroy_block_by(b.pos, true, 512, by, crate::block_loot::Breaker::Entity(Who::Proj(p)));
             }
-            // Speleothems (pointed dripstone, sulfur spike): broken by a fast trident.
-            "pointed_dripstone" | "sulfur_spike"
+            // Speleothems: broken by a fast trident.
+            "pointed_dripstone" | "sulfur_spike" | "icicle"
                 if p.kind == PKind::Trident
                     && griefing_ok
                     && self.proj_may_break(p, impact, b.pos)

@@ -7,16 +7,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use rc_client::{EntityEvent, Event};
-use rc_proto_v777::border::BorderPacket;
-use rc_proto_v777::play::{BossOp, SoundRef};
+use rc_packets::border::BorderPacket;
+use rc_packets::play::{BossOp, SoundRef};
 
 use crate::blocks::probe::Probe;
 use crate::dims::{NETHER, OVERWORLD};
 use crate::newworld::{NewWorld, Preset, create_world};
 
 fn version_data() -> Arc<rc_data::VersionData> {
-    let data = Arc::new(rc_testdata::version_data().expect("other dimension send tests: 26.3 data cache missing"));
-    assert!(crate::registries::client_jar(&data).is_some(), "other dimension send tests: 26.3 client jar missing");
+    let data = Arc::new(rc_testdata::version_data().expect("other dimension send tests: game data cache missing"));
+    assert!(crate::registries::client_jar(&data).is_some(), "other dimension send tests: client jar missing");
     data
 }
 
@@ -173,7 +173,7 @@ fn on_the_ground(p: &Probe, id: &str) -> (i32, i32) {
 
 /// The packet that makes the player's own client flash and tilt the camera on a hit.
 fn is_hurt_packet_of(e: &Event, player: i32) -> bool {
-    matches!(e, Event::Entity(EntityEvent::Damage(rc_proto_v777::entity::DamageEvent { id, .. })) if *id == player)
+    matches!(e, Event::Entity(EntityEvent::Damage(rc_packets::entity::DamageEvent { id, .. })) if *id == player)
 }
 
 /// `kill` run from the Nether kills the player in their own world, like the game: the inventory
@@ -341,7 +341,7 @@ fn add_dimension_with_moving_border(dir: &std::path::Path, name: &str, ticks: i6
     ]);
     let border_dir = crate::world::dimension_dir(dir, name).join("data").join("minecraft");
     std::fs::create_dir_all(&border_dir).expect("border folder");
-    let root = Nbt::Compound(vec![("data".into(), border)]);
+    let root = Nbt::Compound(vec![("DataVersion".into(), Nbt::Int(rc_data::game::DATA_VERSION)), ("data".into(), border)]);
     std::fs::write(border_dir.join("world_border.dat"), gzip(&encode_root(&root))).expect("border written");
 }
 

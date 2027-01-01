@@ -1,0 +1,18 @@
+{
+    Level: {
+        Entities: [
+            {id: "minecraft:ocelot"},
+            {CatType: 0, id: "minecraft:ocelot"},
+            {OwnerUUID: "", CatType: 0, id: "minecraft:ocelot"},
+            {Trusting: 1b, OwnerUUID: "a", id: "minecraft:ocelot"},
+            {Trusting: 1b, OwnerUUID: "a", CatType: 0, id: "minecraft:ocelot"},
+            {Trusting: 1b, Owner: "neighbour", id: "minecraft:ocelot"},
+            {OwnerUUID: "", CatType: 1, id: "minecraft:cat"},
+            {OwnerUUID: "a", CatType: 2, id: "minecraft:cat"},
+            {OwnerUUID: "", CatType: 3, Owner: "b", id: "minecraft:cat"},
+            {OwnerUUID: "a", CatType: 4, id: "minecraft:ocelot"},
+            {OwnerUUID: 5, CatType: 0, id: "minecraft:ocelot"}
+        ]
+    },
+    DataVersion: 1903
+}

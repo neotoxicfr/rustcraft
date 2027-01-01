@@ -2,7 +2,7 @@
 //! scrollbar, search, inventory tab with trash, tooltips.
 
 use rc_data::CreativeKind;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 use rc_text::{Component, StyledChar};
 
 use crate::creative::{CreativeLists, Params, Received, SearchIndex};
@@ -11,7 +11,8 @@ use crate::hud::HotbarItems;
 use crate::inventory::PlayerInventory;
 use crate::kept_text::Kept;
 use crate::menu::{self, Kind};
-use crate::screens::{Cached, ScreenButton, SearchIndexKey, decorate, draw_tooltip, refresh};
+use crate::screens::{Cached, ScreenButton, SearchIndexKey, decorate, draw_text_tooltip, refresh};
+use crate::slot_focus::{self, Node, Section, Target};
 use crate::tooltips::shared_cache::{self, ExtendedTooltip};
 use crate::widgets::TextField;
 
@@ -35,6 +36,10 @@ fn tab_sprite(gui: &mut Gui, top: bool, selected: bool, column: usize, x: f32, y
 /// Size of the image (§ 6.1).
 pub const W: i32 = 195;
 pub const H: i32 = 136;
+
+/// Numbers of the search field and of the tabs for the keyboard (`slot_focus::Target::Button`).
+pub(crate) const SEARCH: u32 = 0;
+pub(crate) const TABS: u32 = 1;
 
 /// What a mouse button coming up does on the slots or around them.
 #[derive(Debug, PartialEq, Eq)]
@@ -211,9 +216,8 @@ pub struct CreativeScreen {
     pub bar_drag: bool,
     /// Left button held since a press in the search field: the selection follows the mouse.
     pub search_drag: bool,
-    /// The screen gave the search field its focus: clicked since the screen was laid out. Its tab
-    /// alone only makes the field take what is typed (`narrator.md` § 3).
-    search_clicked: bool,
+    /// The search field has the focus: what is typed goes to it while its tab is shown.
+    pub(crate) editing: bool,
     pub lists: CreativeLists,
     /// Stacks of the current tab's grid.
     grid: Grid,
@@ -228,6 +232,7 @@ pub struct CreativeScreen {
     cache: Vec<Option<Cached>>,
     icons: Vec<Option<Cached>>,
     carried_cache: Option<Cached>,
+    held: crate::screens::HeldItem,
     /// Tooltip of the hovered stack with the lines this screen adds (tab names, visible tags).
     tooltip: Option<ExtendedTooltip<OwnTooltipInputs>>,
     /// Counts the changes of the lists and tags those added lines are made from.
@@ -273,6 +278,11 @@ fn tab_x(t: &rc_data::CreativeTab) -> i32 {
     if t.right { W - 27 * (7 - c) + 1 } else { 27 * c }
 }
 
+/// Rectangle of a tab for the image's corner; it laps over the image by 4 pixels.
+fn tab_rect(t: &rc_data::CreativeTab, (gx, gy): (i32, i32)) -> (i32, i32, i32, i32) {
+    (gx + tab_x(t), if t.row == 0 { gy - 28 } else { gy + H - 4 }, 26, 32)
+}
+
 /// Position of a menu 0 slot in the inventory tab (§ 5), `None` if off screen.
 pub fn inventory_slot_pos(i: usize) -> Option<(i32, i32)> {
     let i32_ = |v: usize| v as i32;
@@ -296,6 +306,15 @@ pub fn hit_key(h: Hit) -> usize {
         Hit::Grid(i) => crate::bundle::CREATIVE_GRID + i,
         Hit::Menu(i) => i,
         Hit::Trash => usize::MAX,
+    }
+}
+
+/// Slot of a key ([`hit_key`]).
+pub(crate) fn hit_of(key: usize) -> Hit {
+    match key.checked_sub(crate::bundle::CREATIVE_GRID) {
+        _ if key == usize::MAX => Hit::Trash,
+        Some(i) => Hit::Grid(i),
+        None => Hit::Menu(key),
     }
 }
 
@@ -349,7 +368,7 @@ impl CreativeScreen {
             scroll: 0.0,
             bar_drag: false,
             search_drag: false,
-            search_clicked: false,
+            editing: false,
             lists: CreativeLists::default(),
             grid: Grid::Copies(Vec::new()),
             search,
@@ -364,6 +383,7 @@ impl CreativeScreen {
             cache: Vec::new(),
             icons: Vec::new(),
             carried_cache: None,
+            held: Default::default(),
             tooltip: None,
             tooltip_lists_revision: 0,
             texts: Kept::default(),
@@ -416,34 +436,70 @@ impl CreativeScreen {
         })
     }
 
-    /// Tab under the cursor for a click (§ 6.2).
+    /// Tab under the cursor (§ 6.2).
     pub fn tab_at(&self, gui: &Gui, data: &rc_data::VersionData, mouse: (f32, f32)) -> Option<usize> {
-        let (gx, gy) = origin(gui);
-        let (mx, my) = (mouse.0 - gx as f32, mouse.1 - gy as f32);
         data.creative.tabs.iter().enumerate().find_map(|(k, t)| {
-            let x = tab_x(t) as f32;
-            let y = if t.row == 0 { -32.0 } else { H as f32 };
-            (self.visible(data, k) && x <= mx && mx <= x + 26.0 && y <= my && my <= y + 32.0).then_some(k)
+            let (x, y, w, h) = tab_rect(t, origin(gui));
+            (self.visible(data, k) && crate::special::inside(Some(mouse), x, y, w, h)).then_some(k)
         })
     }
 
-    /// Tab hovered for the tooltip (§ 6.2).
-    fn tab_hover(&self, gui: &Gui, data: &rc_data::VersionData, mouse: (f32, f32)) -> Option<usize> {
-        let (gx, gy) = origin(gui);
-        let (mx, my) = (mouse.0 - gx as f32, mouse.1 - gy as f32);
-        data.creative.tabs.iter().enumerate().find_map(|(k, t)| {
-            let x = tab_x(t) as f32 + 3.0;
-            let y = if t.row == 0 { -32.0 } else { H as f32 } + 3.0;
-            (self.visible(data, k) && x <= mx && mx < x + 21.0 && y <= my && my < y + 27.0).then_some(k)
-        })
+    /// What the keyboard reaches: the slots, the two rows of tabs, the search field.
+    pub(crate) fn nodes(&self, gui: &Gui, data: &rc_data::VersionData) -> Vec<Node> {
+        self.nodes_from(origin(gui), data)
     }
 
-    /// Outside the image and not on the current tab (§ 6.2).
+    fn nodes_from(&self, (gx, gy): (i32, i32), data: &rc_data::VersionData) -> Vec<Node> {
+        let slots = self.hit_iter(data).filter_map(|h| {
+            let section = match h {
+                Hit::Grid(_) => Section::Container,
+                Hit::Menu(i) => slot_focus::section(Kind::Player, i, 46),
+                Hit::Trash => Section::Destroy,
+            };
+            hit_pos(h).map(|(x, y)| (section, Target::Slot(hit_key(h)), (gx + x - 1, gy + y - 1, 18, 18)))
+        });
+        let mut nodes = slot_focus::grouped(Kind::Player, slots);
+        let target = |k: usize| Target::Button(TABS + k as u32);
+        for row in [true, false] {
+            let tabs = self.row_of_tabs(data, row);
+            let chosen = tabs.iter().any(|t| t.0 == self.tab).then(|| target(self.tab));
+            let tabs = tabs.into_iter().map(|(k, t)| (target(k), tab_rect(t, (gx, gy)))).collect();
+            nodes.push(Node::tabs(0, chosen, tabs));
+        }
+        if self.kind(data) == CreativeKind::Search {
+            let [x, y, w, h] = Self::search_rect((gx, gy));
+            nodes.push(Node::button(0, SEARCH, (x, y, w, h)));
+        }
+        nodes
+    }
+
+    /// Tabs of the top row or of the bottom one, from left to right.
+    fn row_of_tabs<'d>(&self, data: &'d rc_data::VersionData, top: bool) -> Vec<(usize, &'d rc_data::CreativeTab)> {
+        let mut tabs: Vec<_> = data.creative.tabs.iter().enumerate().collect();
+        tabs.retain(|&(k, t)| (t.row == 0) == top && self.visible(data, k));
+        tabs.sort_by_key(|(_, t)| t.right);
+        tabs
+    }
+
+    /// Down on the last rows of the grid, or Up on its first ones, scrolls it by a row under the
+    /// focus instead of moving it: false once there is nothing left to scroll.
+    pub(crate) fn scroll_row(&mut self, data: &rc_data::VersionData, focus: Hit, down: bool) -> bool {
+        let Hit::Grid(i) = focus else { return false };
+        let before = self.scroll;
+        if down && i / 9 >= 3 {
+            self.wheel(data, -1.0);
+        } else if !down && i / 9 < 2 {
+            self.wheel(data, 1.0);
+        }
+        self.scroll != before
+    }
+
+    /// Outside the image and not on a tab (§ 6.2).
     pub fn outside(&self, gui: &Gui, data: &rc_data::VersionData, mouse: (f32, f32)) -> bool {
         let (gx, gy) = origin(gui);
         let (mx, my) = (mouse.0.floor() as i32 - gx, mouse.1.floor() as i32 - gy);
         let out = mx < 0 || my < 0 || mx >= W || my >= H;
-        out && self.tab_at(gui, data, mouse) != Some(self.tab)
+        out && self.tab_at(gui, data, mouse).is_none()
     }
 
     /// Number of places of the grid's list.
@@ -537,7 +593,7 @@ impl CreativeScreen {
     pub fn laid_out_again(&mut self, data: &rc_data::VersionData, hotbars: &[Option<ItemStack>]) {
         self.reload(data, hotbars, true);
         self.search.made_again();
-        self.search_clicked = false;
+        self.editing = true;
     }
 
     /// [`Self::reload`] starting at `row` (`None`: at the top).
@@ -584,7 +640,9 @@ impl CreativeScreen {
     /// Click of any kind on a grid slot: the whole search text is selected, the next character typed
     /// replaces it (§ 4.3). Gives the stack of the slot.
     pub fn click_grid(&mut self, i: usize) -> Option<ItemStack> {
-        self.search.select_all();
+        if !crate::input_mode::keyboard() {
+            self.search.select_all();
+        }
         self.grid_stack(i).cloned()
     }
 
@@ -682,14 +740,14 @@ impl CreativeScreen {
         self.search_drag = (x..x + w).contains(&mx) && (y..y + h).contains(&my);
         if self.search_drag {
             self.search.click(mx - x, w, shift, double);
-            self.search_clicked = true;
+            self.editing = true;
         }
         self.search_drag
     }
 
     /// What is typed goes to the search field as the component of the screen with the focus.
     pub fn typing(&self, data: &rc_data::VersionData) -> bool {
-        self.search_clicked && self.kind(data) == CreativeKind::Search
+        self.editing && self.kind(data) == CreativeKind::Search
     }
 
     /// Mouse moved with the button held since [`Self::search_press`].
@@ -713,20 +771,17 @@ impl CreativeScreen {
         (self.drag, self.last_hit, self.last_quick_moved) = (None, None, None);
         // The release of the button that opened the screen is not a click in it.
         (self.double, self.skip_release) = (false, true);
-        self.search_clicked = false;
-        self.clear_search();
         self.update_lists(data, rec, params, hotbars, None);
         let tab = if self.visible(data, self.tab) { self.tab } else { Self::default_tab(data) };
         self.select(data, tab, hotbars);
+        self.editing = true;
     }
 
-    /// Choice of a tab (§ 6.2, § 4.3).
+    /// Choice of a tab (§ 6.2, § 4.3); it takes the focus of the search, emptied.
     pub fn select(&mut self, data: &rc_data::VersionData, k: usize, hotbars: &[Option<ItemStack>]) {
-        let was = self.tab;
         self.tab = k;
-        if self.kind(data) == CreativeKind::Search && was != k {
-            self.clear_search();
-        }
+        self.editing = false;
+        self.clear_search();
         self.bar_drag = false;
         if let Some((_, slots)) = &mut self.drag {
             slots.clear();
@@ -829,18 +884,12 @@ impl CreativeScreen {
         gui.next_layer();
         crate::widgets::ingame_ui_background(gui);
         // Unselected tabs, then background of the current tab.
-        let tab_rect = |t: &rc_data::CreativeTab| {
-            let x = gx + tab_x(t);
-            let y = if t.row == 0 { gy - 28 } else { gy + H - 4 };
-            (x, y)
-        };
         for (k, t) in tabs.iter().enumerate() {
             if k == self.tab || !self.visible(data, k) {
                 continue;
             }
-            let (x, y) = tab_rect(t);
-            // Strictly inside, like the game: the outline of the tab does not count.
-            crate::widgets::button_cursor(crate::special::inside(mouse, x + 1, y + 1, 25, 31), true);
+            let (x, y, w, h) = tab_rect(t, (gx, gy));
+            crate::widgets::button_cursor(crate::special::inside(mouse, x, y, w, h), true);
             tab_sprite(gui, t.row == 0, false, usize::from(t.column), f(x), f(y));
         }
         let made;
@@ -859,14 +908,14 @@ impl CreativeScreen {
             && let Some(id) = self.player_model
         {
             let rect = [f(gx + 73), f(gy + 6), f(gx + 105), f(gy + 49)];
-            let m = mouse.unwrap_or(((rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0));
+            let m = crate::input_mode::real_mouse(mouse).unwrap_or(((rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0));
             let req = crate::special::ModelReq::Entity { id, rect, size: 20.0, offset: 0.0625, mouse: m };
             crate::special::request_model(gui, req);
         }
         if kind == CreativeKind::Search {
             let blink = (time * 1000.0) as i64 / 300 % 2 == 0;
             let r @ [x, y, fw, fh] = Self::search_rect((gx, gy));
-            crate::widgets::draw_field_blink(gui, queue, &self.search, r, true, blink);
+            crate::widgets::draw_field_blink(gui, queue, &self.search, r, self.editing, blink);
             crate::widgets::text_cursor(crate::special::inside(mouse, x, y, fw, fh), true);
         }
         if cur.scroll {
@@ -875,7 +924,7 @@ impl CreativeScreen {
             gui.sprite_pre(name, f(gx + 175), f(y), 12.0, 15.0, 0xffff_ffff);
         }
         {
-            let (x, y) = tab_rect(cur);
+            let (x, y, ..) = tab_rect(cur, (gx, gy));
             tab_sprite(gui, cur.row == 0, true, usize::from(cur.column), f(x), f(y));
         }
         // Title (§ 6.1).
@@ -921,7 +970,7 @@ impl CreativeScreen {
             if let Some(c) = &self.icons[k]
                 && !c.layers.is_empty()
             {
-                let (x, y) = tab_rect(t);
+                let (x, y, ..) = tab_rect(t, (gx, gy));
                 let dy = if t.row == 0 { 9 } else { 7 };
                 gui.item(c.key, &c.layers, f(x + 5), f(y + dy), 0.0);
             }
@@ -939,8 +988,12 @@ impl CreativeScreen {
             gui.sprite("container/slot_highlight_front", f(gx + x - 4), f(gy + y - 4), 24.0, 24.0, 0xffff_ffff);
         }
         // Carried item.
-        if let (Some((mx, my)), Some(c)) = (mouse, &self.carried_cache) {
-            let (x, y) = (mx.floor() - 8.0, my.floor() - 8.0);
+        if inv.carried.is_none() {
+            self.held = Default::default();
+        }
+        if let Some(c) = &self.carried_cache
+            && let Some((x, y)) = self.held.corner(mouse, std::time::Instant::now())
+        {
             gui.stratum(Blend::Premultiplied);
             if !c.layers.is_empty() {
                 gui.item(c.key, &c.layers, x, y, 0.0);
@@ -951,11 +1004,12 @@ impl CreativeScreen {
         let Some((mx, my)) = mouse else { return };
         // Tooltips: hovered tab, trash (both even with an item carried), item (§ 5, § 6.4).
         let m = (mx.floor() as i32, my.floor() as i32);
-        if let Some(k) = self.tab_hover(gui, data, (mx, my)) {
-            return self.draw_text_tooltip(gui, queue, tabs, Some(k), m);
+        if let Some(k) = self.tab_at(gui, data, (mx, my)) {
+            let name = self.screen_texts(gui, tabs).tab_titles[k].chars.clone();
+            return crate::widgets::draw_tooltip(gui, queue, &[name], tab_rect(&tabs[k], (gx, gy)), mouse);
         }
         if hover == Some(Hit::Trash) {
-            return self.draw_text_tooltip(gui, queue, tabs, None, m);
+            return self.draw_trash_tooltip(gui, queue, tabs, m);
         }
         if let Some(h) = hover {
             self.draw_item_tooltip(gui, queue, inv, it, enchantments, h, m);
@@ -984,24 +1038,21 @@ impl CreativeScreen {
         gui.text(queue, &title.chars, x, y, COLOR, false, 0);
     }
 
-    /// Tooltip of tab `tab`, or of the trash (`None`).
-    fn draw_text_tooltip(
+    fn draw_trash_tooltip(
         &mut self,
         gui: &mut Gui,
         queue: &wgpu::Queue,
         tabs: &[rc_data::CreativeTab],
-        tab: Option<usize>,
         (mx, my): (i32, i32),
     ) {
         if !self.opts.draw_without_copies {
-            let key = tab.map_or_else(|| "inventory.binSlot".to_owned(), |k| tabs[k].title.clone());
-            let t = rc_text::styled_chars(&rc_text::flatten(&Component::translate(key, vec![]), &gui.lang));
+            let key = Component::translate("inventory.binSlot", vec![]);
+            let t = rc_text::styled_chars(&rc_text::flatten(&key, &gui.lang));
             let w = rc_text::width(gui, &t);
-            return draw_tooltip(gui, queue, &[t], w, mx, my);
+            return draw_text_tooltip(gui, queue, &[t], w, mx, my);
         }
-        let texts = self.screen_texts(gui, tabs);
-        let line = tab.map_or(&texts.trash, |k| &texts.tab_titles[k]);
-        draw_tooltip(gui, queue, std::slice::from_ref(&line.chars), line.width, mx, my);
+        let line = &self.screen_texts(gui, tabs).trash;
+        draw_text_tooltip(gui, queue, std::slice::from_ref(&line.chars), line.width, mx, my);
     }
 
     /// Item renders of the displayed slots, the tab icons and the carried stack, made again where
@@ -1111,18 +1162,18 @@ impl CreativeScreen {
             None => kept_contents(&mut hovered_contents, st, &ctx),
         };
         if inv.carried.is_none() || contents.is_some() {
-            let item_tooltip = shared_cache::item_tooltip(st, it, enchantments, gui, crate::screens::advanced(), true);
+            let advanced = crate::screens::advanced();
+            let item_tooltip = shared_cache::item_tooltip(st, it, enchantments, gui, advanced, true, true);
             let tooltip = ExtendedTooltip::refresh(&mut kept, item_tooltip, self.own_tooltip_inputs(h), gui, |lines| {
                 self.add_tab_and_tag_lines(lines, st, h, it.data, &gui.lang);
             });
-            let (lines, style) = (&tooltip.lines, tooltip.style.as_deref());
             match contents {
                 // Container (bundle): grid of the items under the name, chosen item marked.
-                Some(items) if !lines.is_empty() => {
+                Some(items) if !tooltip.lines.is_empty() => {
                     let sel = crate::bundle::selected(self.stack_key(h));
-                    crate::bundle::draw_tooltip(gui, queue, it, &ctx, lines, items, sel, m, style);
+                    crate::bundle::draw_tooltip(gui, queue, it, &ctx, tooltip, items, sel, m);
                 }
-                _ => crate::screens::draw_tooltip_ex(gui, queue, lines, tooltip.width, m, true, style),
+                _ => crate::screens::draw_item_tooltip(gui, queue, tooltip, m),
             }
         }
         (self.tooltip, self.hovered_contents) = (kept, hovered_contents);

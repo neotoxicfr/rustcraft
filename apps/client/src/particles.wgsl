@@ -102,7 +102,7 @@ fn vs(
     o.uv = vec2<f32>(select(uvr.x, uvr.z, cx > 0.0), select(uvr.y, uvr.w, cy < 0.0));
     o.rect = vec4<f32>(min(uvr.xy, uvr.zw), max(uvr.xy, uvr.zw));
     o.tex = select(tex & 0x1fffffffu, 0u, mode >= 4u);
-    let luv = clamp(vec2<f32>(f32(light & 0xffu), f32((light >> 8u) & 0xffu)) / 256.0 + 1.0 / 32.0, vec2<f32>(1.0 / 32.0), vec2<f32>(31.0 / 32.0));
+    let luv = clamp(vec2<f32>(f32(light & 0xffu), f32((light >> 8u) & 0xffu)) / 255.0 + 1.0 / 32.0, vec2<f32>(1.0 / 32.0), vec2<f32>(31.0 / 32.0));
     o.color = vec4<f32>(color.rgb * textureSampleLevel(lightmap, lightmap_sampler, luv, 0.0).rgb, color.a);
     let d = pos - cam.eye.xyz;
     o.fogd = vec2<f32>(length(d), max(length(d.xz), abs(d.y)));

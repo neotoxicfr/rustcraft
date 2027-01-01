@@ -43,7 +43,7 @@ fn invulnerable(e: &Entity) -> i32 {
 }
 
 fn powered(e: &Entity) -> bool {
-    matches!(e.meta.get(&9), Some(rc_proto_v777::entity::Meta::Float(h)) if *h <= HEALTH_MAX / 2.0)
+    matches!(e.meta.get(&9), Some(rc_packets::entity::Meta::Float(h)) if *h <= HEALTH_MAX / 2.0)
 }
 
 pub(super) fn skin(_r: &EntityRenderer, e: &Entity) -> Option<u32> {
@@ -181,7 +181,7 @@ mod tests {
     fn track_aims_every_wither_each_tick() {
         let mut all = Entities { type_names: vec![format!("minecraft:{KIND}")], ..Default::default() };
         for id in [7, 8] {
-            let add = rc_proto_v777::entity::AddEntity {
+            let add = rc_packets::entity::AddEntity {
                 id,
                 uuid: 1000 + id as u128,
                 kind: 0,

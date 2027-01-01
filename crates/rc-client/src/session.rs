@@ -1,102 +1,17 @@
-//! Connection to an online server (`docs/specs/authentication.md` § 2, § 5): encryption
-//! request, "Minecraft-style" digest, `join` with the session services, RSA-encrypted
-//! reply. Service addresses read from the discovery document, like the game.
+//! Connection to an online server (`docs/specs/authentication.md` § 2, § 5): answer to its keys
+//! (`login_keys.rs`), `join` with the session services. Service addresses read from the discovery
+//! document, like the game.
 //!
 //! Rules: the token only goes to the services (verified HTTPS, Mojang/Microsoft hosts
-//! only); no token, no shared secret, no request body in the logs.
+//! only); no token, no key, no request body in the logs.
 
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use rc_proto::Reader;
-use rc_proto::varint::write_varint;
 use rc_text::{Arg, Component};
 
 use crate::auth::{AccessToken, authlog};
-
-/// Encryption request (server `hello` of the login phase).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EncryptionRequest {
-    /// Empty in vanilla since 1.7.
-    pub server_id: String,
-    /// Server RSA public key, DER `SubjectPublicKeyInfo`.
-    pub public_key: Vec<u8>,
-    /// Challenge (4 bytes in vanilla).
-    pub challenge: Vec<u8>,
-    /// The server verifies the session (`join` required).
-    pub authenticate: bool,
-}
-
-pub fn read_encryption_request(r: &mut Reader<'_>) -> rc_proto::Result<EncryptionRequest> {
-    use rc_proto::Decode;
-    let server_id = rc_proto::read_str(r, 20)?.to_owned();
-    let n = rc_proto::read_count(r, 1)?;
-    let public_key = r.take(n)?.to_vec();
-    let n = rc_proto::read_count(r, 1)?;
-    let challenge = r.take(n)?.to_vec();
-    let authenticate = bool::decode(r)?;
-    Ok(EncryptionRequest { server_id, public_key, challenge, authenticate })
-}
-
-/// Encryption response (`key`): secret then challenge, encrypted.
-pub fn write_key(w: &mut Vec<u8>, secret: &[u8], challenge: &[u8]) {
-    for b in [secret, challenge] {
-        write_varint(w, b.len() as i32);
-        w.extend_from_slice(b);
-    }
-}
-
-/// Digest sent to `join`: SHA-1(identifier ‖ secret ‖ key), read as a signed integer.
-pub fn server_hash(server_id: &str, secret: &[u8], public_key: &[u8]) -> String {
-    let mut ctx = ring::digest::Context::new(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY);
-    // Identifier in ISO-8859-1 (ASCII in practice; beyond, one byte per character ≤ U+00FF).
-    let latin1: Vec<u8> = server_id.chars().map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?')).collect();
-    ctx.update(&latin1);
-    ctx.update(secret);
-    ctx.update(public_key);
-    signed_hex(ctx.finish().as_ref())
-}
-
-/// Big-endian bytes read as two's complement, written in lowercase hexadecimal without leading
-/// zeros, `-` in front if negative.
-pub fn signed_hex(bytes: &[u8]) -> String {
-    let negative = bytes.first().is_some_and(|b| b & 0x80 != 0);
-    let mut v = bytes.to_vec();
-    if negative {
-        // Absolute value: inversion then +1.
-        let mut carry = true;
-        for b in v.iter_mut().rev() {
-            *b = !*b;
-            if carry {
-                let (s, c) = b.overflowing_add(1);
-                *b = s;
-                carry = c;
-            }
-        }
-    }
-    let hex: String = v.iter().map(|b| format!("{b:02x}")).collect();
-    let digits = hex.trim_start_matches('0');
-    let digits = if digits.is_empty() { "0" } else { digits };
-    if negative { format!("-{digits}") } else { digits.to_owned() }
-}
-
-/// Shared secret: 16 bytes from the system's cryptographic generator.
-pub fn new_secret() -> Result<[u8; 16], String> {
-    let mut s = [0u8; 16];
-    getrandom::fill(&mut s).map_err(|e| format!("random generator: {e}"))?;
-    Ok(s)
-}
-
-/// RSA PKCS#1 v1.5 encryption with the server's public key (DER `SubjectPublicKeyInfo`).
-pub fn rsa_encrypt(public_key: &[u8], data: &[u8]) -> Result<Vec<u8>, String> {
-    use rsa::pkcs8::DecodePublicKey;
-    use rsa::traits::RandomizedEncryptor;
-    let key = rsa::PublicKey::from_public_key_der(public_key).map_err(|e| format!("server key: {e}"))?;
-    let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
-    rsa::pkcs1v15::EncryptingKey::new(key)
-        .encrypt_with_rng(&mut rng, data)
-        .map_err(|e| format!("RSA encryption: {e}"))
-}
+use crate::login_keys::{LoginKeys, Opening};
 
 const DISCOVERY: &str = "https://discovery.minecraftservices.com/minecraft/client";
 
@@ -493,7 +408,7 @@ pub fn transport_kind(e: &ureq::Error) -> &'static str {
 pub struct ProfileResult {
     pub id: u128,
     pub name: String,
-    pub properties: Vec<rc_proto_v777::players::Property>,
+    pub properties: Vec<rc_packets::players::Property>,
     /// Username to change (username ban).
     pub forced_name_change: bool,
     /// Skin rejected by moderation.
@@ -509,7 +424,7 @@ pub fn parse_profile(v: &serde_json::Value) -> Option<ProfileResult> {
         .into_iter()
         .flatten()
         .filter_map(|p| {
-            Some(rc_proto_v777::players::Property {
+            Some(rc_packets::players::Property {
                 name: p["name"].as_str()?.to_owned(),
                 value: p["value"].as_str()?.to_owned(),
                 signature: p["signature"].as_str().map(str::to_owned),
@@ -848,6 +763,11 @@ pub fn chat_disabled_by_profile() -> bool {
     !user_properties().flag(flag::CHAT_ALLOWED)
 }
 
+/// The account only reads the messages of its friends. Never waits: `false` until the account is read.
+pub fn chat_friends_only() -> bool {
+    account_read() && user_properties().flag(flag::CHAT_FRIENDS_ONLY)
+}
+
 /// Player messages allowed on a multiplayer server: neither `--disableChat`, nor chat refused
 /// by the account ("disabled by the launcher / by the profile" restrictions of the game).
 pub fn player_chat_allowed() -> bool {
@@ -1003,28 +923,25 @@ fn in_last_known_blocklist(uuid: u128) -> bool {
     request_missing(b).list.as_ref().is_some_and(|l| l.contains(&uuid))
 }
 
-/// Reply to the encryption request: `join` if the server requires it (and we have a token),
-/// then secret and challenge encrypted. Returns the `key` packet to send and the secret to enable.
-/// `lan`: world of the local network, joined even when the account cannot be verified (no internet).
+/// Answer to a server that opens the encryption: `join` if it verifies the account. Our public key
+/// and the keys agreed on. `lan`: world of the local network, joined even when the account cannot be
+/// verified (no internet).
 pub fn answer(
-    req: &EncryptionRequest,
+    opening: &Opening,
+    name: &str,
     token: Option<&AccessToken>,
     profile: u128,
     lan: bool,
-) -> Result<(Vec<u8>, [u8; 16]), Box<Component>> {
-    let protocol_error = |e: String| {
+) -> Result<(Vec<u8>, LoginKeys), Box<Component>> {
+    authlog(format!(
+        "encryption asked for by the server, authentication {}",
+        if opening.authenticate { "required" } else { "not required" }
+    ));
+    let (public_key, keys) = crate::login_keys::as_client(opening, name).map_err(|e| {
         authlog(format!("encryption: {e}"));
         Box::new(Component::translate("disconnect.loginFailedInfo", vec![Arg::Component(Component::text(e))]))
-    };
-    authlog(format!(
-        "encryption request: key {} bytes, challenge {} bytes, authentication {}",
-        req.public_key.len(),
-        req.challenge.len(),
-        if req.authenticate { "required" } else { "not required" }
-    ));
-    let secret = new_secret().map_err(protocol_error)?;
-    if req.authenticate {
-        let hash = server_hash(&req.server_id, &secret, &req.public_key);
+    })?;
+    if opening.authenticate {
         let joined = match token {
             // No token (offline username, or launcher filler value): the game
             // would try `join` and be refused; we send nothing and give the same reason.
@@ -1032,7 +949,7 @@ pub fn answer(
                 authlog("join: no access token (launch from a connected launcher)");
                 Err(JoinError::InvalidSession)
             }
-            Some(t) => join(t, profile, &hash),
+            Some(t) => join(t, profile, &keys.digest),
         };
         match joined {
             Ok(()) => authlog("join: accepted"),
@@ -1041,86 +958,12 @@ pub fn answer(
             Err(e) => return Err(Box::new(e.component())),
         }
     }
-    let secret_enc = rsa_encrypt(&req.public_key, &secret).map_err(protocol_error)?;
-    let challenge_enc = rsa_encrypt(&req.public_key, &req.challenge).map_err(protocol_error)?;
-    let mut body = Vec::with_capacity(secret_enc.len() + challenge_enc.len() + 6);
-    write_key(&mut body, &secret_enc, &challenge_enc);
-    authlog("encryption reply ready, AES-128 CFB8 enabled after sending");
-    Ok((body, secret))
+    Ok((public_key, keys))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn sha1_hex(s: &str) -> String {
-        signed_hex(ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, s.as_bytes()).as_ref())
-    }
-
-    #[test]
-    fn minecraft_digest_public_vectors() {
-        assert_eq!(sha1_hex("Notch"), "4ed1f46bbe04bc756bcb17c0c7ce3e4632f06a48");
-        assert_eq!(sha1_hex("jeb_"), "-7c9d5b0044c130109a5d7b5fb5c317c02b4e28c1");
-        assert_eq!(sha1_hex("simon"), "88e16a1019277b15d58faf0541e11910eb756f6");
-        // Concatenation identifier ‖ secret ‖ key.
-        assert_eq!(server_hash("No", b"tc", b"h"), sha1_hex("Notch"));
-    }
-
-    #[test]
-    fn signed_hex_edges() {
-        assert_eq!(signed_hex(&[0, 0, 1]), "1");
-        assert_eq!(signed_hex(&[0, 0, 0]), "0");
-        assert_eq!(signed_hex(&[0xff, 0xff]), "-1");
-        assert_eq!(signed_hex(&[0x80, 0x00]), "-8000");
-    }
-
-    #[test]
-    fn encryption_packets_round_trip() {
-        let mut w = Vec::new();
-        rc_proto::write_str(&mut w, "");
-        write_varint(&mut w, 3);
-        w.extend_from_slice(&[1, 2, 3]);
-        write_varint(&mut w, 4);
-        w.extend_from_slice(&[9, 8, 7, 6]);
-        w.push(1);
-        let req = read_encryption_request(&mut Reader::new(&w)).expect("reading");
-        assert_eq!(
-            req,
-            EncryptionRequest {
-                server_id: String::new(),
-                public_key: vec![1, 2, 3],
-                challenge: vec![9, 8, 7, 6],
-                authenticate: true
-            }
-        );
-        let mut k = Vec::new();
-        write_key(&mut k, &[0xaa; 128], &[0xbb; 128]);
-        assert_eq!(k.len(), 2 + 128 + 2 + 128);
-        assert_eq!(&k[..2], &[0x80, 0x01]);
-    }
-
-    #[test]
-    fn rsa_pkcs1_and_cfb8_round_trip() {
-        use rsa::pkcs8::EncodePublicKey;
-        use rsa::traits::Decryptor;
-        let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
-        let private = rsa::PrivateKey::new(&mut rng, 1024).expect("test key");
-        let der = private.to_public_key().to_public_key_der().expect("DER").as_bytes().to_vec();
-        let secret = new_secret().expect("secret");
-        let enc = rsa_encrypt(&der, &secret).expect("encryption");
-        assert_eq!(enc.len(), 128);
-        let dec = rsa::pkcs1v15::DecryptingKey::new(private).decrypt(&enc).expect("decryption");
-        assert_eq!(dec, secret);
-        // AES-128 CFB8: key = IV = secret, continuous state in both directions.
-        let (mut a, mut b) = (rc_net::Cfb8::new(&secret), rc_net::Cfb8::new(&secret));
-        let plain = b"test packet long enough for several AES blocks".to_vec();
-        let mut data = plain.clone();
-        a.encrypt(&mut data[..10]);
-        a.encrypt(&mut data[10..]);
-        assert_ne!(data, plain);
-        b.decrypt(&mut data);
-        assert_eq!(data, plain);
-    }
 
     #[test]
     fn only_mojang_services_get_the_token() {
@@ -1443,8 +1286,15 @@ mod tests {
 
     #[test]
     fn no_token_means_invalid_session_without_network() {
-        let req =
-            EncryptionRequest { server_id: String::new(), public_key: vec![], challenge: vec![], authenticate: true };
-        assert_eq!(*answer(&req, None, 1, false).unwrap_err(), JoinError::InvalidSession.component());
+        let server = crate::login_keys::KeyPair::generate().unwrap();
+        let opening = Opening {
+            salt: 0,
+            server_name: crate::login_keys::SERVER_NAME.into(),
+            public_key: server.public,
+            authenticate: true,
+        };
+        let refused = answer(&opening, "Steve", None, 1, false).unwrap_err();
+        assert_eq!(*refused, JoinError::InvalidSession.component());
+        assert!(answer(&opening, "Steve", None, 1, true).is_ok(), "a local network world is joined all the same");
     }
 }

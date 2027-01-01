@@ -300,6 +300,11 @@ impl Meshes {
         mask.is_all() || !self.busy.contains_key(&key)
     }
 
+    /// A mesh of the column is being made.
+    pub fn in_progress(&self, key: (i32, i32)) -> bool {
+        self.busy.contains_key(&key)
+    }
+
     /// Dirty columns that cannot start yet ([`Self::may_start`]): at most one per mesh in progress.
     pub fn dirty_in_progress(&self, dirty: &HashMap<(i32, i32), Sections>) -> usize {
         self.busy.keys().filter(|&&key| dirty.get(&key).is_some_and(|&marks| !self.may_start(key, marks))).count()
@@ -589,14 +594,12 @@ impl crate::App {
         let (gpu, reached) = r.mesh_check();
         let (grid, tables, palette, min_y) = (&self.world.grid, &*self.tables, &*self.palette, self.world.min_y);
         let (shade, has_sky, opts, plains) = (self.shade, self.env.has_sky, self.video.mesh, self.env.plains());
-        let seed = crate::environ::biome_zoom_seed();
         let jobs: Vec<rc_mesh::wire::MeshJob> = grid
             .iter()
             .map(|c| {
                 let center = grid.get_arc(c.x, c.z).expect("column present");
                 let mut job = rc_mesh::wire::MeshJob::gather(center, 0, |x, z| grid.get_arc(x, z));
                 (job.shade, job.has_sky, job.opts, job.plains_biome) = (shade, has_sky, opts, plains);
-                (job.biome_zoom_seed, job.min_y) = (seed, min_y);
                 job
             })
             .collect();

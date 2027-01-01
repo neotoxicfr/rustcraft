@@ -3,7 +3,7 @@
 //! (`RUSTCRAFT_SOLO_WORLD`) absent: test ignored.
 
 use rc_client::{EntityEvent, Event};
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use crate::blocks::probe::Probe;
 use crate::tests::{fresh_copy, test_world};

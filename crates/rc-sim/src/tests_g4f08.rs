@@ -5,7 +5,7 @@
 //! world (no test world required; 26.3 version data mandatory).
 
 use rc_client::{EntityEvent, Event};
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use crate::blocks::entities::EntKind;
 use crate::blocks::probe::Probe;
@@ -184,7 +184,7 @@ fn stack(id: &str, count: i32) -> Option<crate::player::Stack> {
 }
 
 fn sounds(p: &Probe, evs: &[Event], name: &str) -> usize {
-    use rc_proto_v777::play::SoundRef;
+    use rc_packets::play::SoundRef;
     let id = p.s.sound_id(name).expect("known sound");
     evs.iter().filter(|e| matches!(e, Event::Sound(s) if s.sound == SoundRef::Id(id))).count()
 }

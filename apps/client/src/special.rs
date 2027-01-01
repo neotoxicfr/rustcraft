@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::sync::{LazyLock, Mutex};
 
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 use rc_text::StyledChar;
 use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::KeyCode;
@@ -43,6 +43,9 @@ pub enum ModelReq {
     /// Smithing mannequin (§ 3.6): equipment (entity indices: 1 left hand, 2 feet,
     /// 3 legs, 4 chest, 5 head).
     Stand { rect: [f32; 4], equipment: Vec<(usize, ItemStack)> },
+    /// Player shown by the options of a player, whether or not it is in sight: only its skin is
+    /// known. `ticks`: time of its idle motion.
+    Portrait { uuid: u128, rect: [f32; 4], mouse: (f32, f32), ticks: u32 },
 }
 
 #[derive(Default)]
@@ -74,7 +77,10 @@ fn give_storage_back(queue: &Mutex<Vec<ModelReq>>, mut handled: Vec<ModelReq>) {
 
 /// Request for a 3D model at this place of the interface (above what precedes).
 pub fn request_model(gui: &mut Gui, req: ModelReq) {
-    let (ModelReq::Entity { rect, .. } | ModelReq::Book { rect, .. } | ModelReq::Stand { rect, .. }) = &req;
+    let (ModelReq::Entity { rect, .. }
+    | ModelReq::Book { rect, .. }
+    | ModelReq::Stand { rect, .. }
+    | ModelReq::Portrait { rect, .. }) = &req;
     gui.models_in(*rect);
     let mut m = MODELS.lock().unwrap_or_else(|p| p.into_inner());
     // Without an entity renderer, the requests are never consumed: bound.
@@ -138,7 +144,7 @@ fn mannequin<'a>(
     let armor_stand = |name: &String| name.strip_prefix("minecraft:").unwrap_or(name) == "armor_stand";
     let kept_kind = kept.as_ref().and_then(|e| all.type_names.get(usize::try_from(e.kind_id).ok()?));
     if !kept_kind.is_some_and(armor_stand) {
-        let add = rc_proto_v777::entity::AddEntity {
+        let add = rc_packets::entity::AddEntity {
             id: STAND_ID,
             uuid: 0,
             kind: all.type_names.iter().position(armor_stand).map_or(-1, |i| i as i32),
@@ -153,7 +159,7 @@ fn mannequin<'a>(
         *kept = all.map.remove(&STAND_ID);
         let e = kept.as_mut()?;
         // Stand flags (index 15): 4 arms, 8 no base.
-        e.meta.insert(15, rc_proto_v777::entity::Meta::Byte(4 | 8));
+        e.meta.insert(15, rc_packets::entity::Meta::Byte(4 | 8));
         (e.body, e.body_o, e.head, e.head_o, e.yaw, e.yaw_o) = (210.0, 210.0, 210.0, 210.0, 210.0, 210.0);
     }
     let e = kept.as_mut()?;
@@ -164,6 +170,60 @@ fn mannequin<'a>(
         }
     }
     Some(e)
+}
+
+/// Id reserved for the portrait of a player (never assigned by the server).
+const PORTRAIT_ID: i32 = i32::MIN + 8;
+
+thread_local! {
+    /// Portrait of the last player asked for.
+    static PORTRAIT: RefCell<Option<Entity>> = const { RefCell::new(None) };
+}
+
+/// The player `uuid` standing with nothing on, every part of its skin shown. Made by the first call,
+/// then again for another player or if the entity types changed.
+fn portrait<'a>(kept: &'a mut Option<Entity>, all: &mut Entities, uuid: u128) -> Option<&'a mut Entity> {
+    let player = |name: &String| name.strip_prefix("minecraft:").unwrap_or(name) == "player";
+    let kept_kind = kept.as_ref().and_then(|e| all.type_names.get(usize::try_from(e.kind_id).ok()?));
+    if !kept_kind.is_some_and(player) || kept.as_ref().is_some_and(|e| e.uuid != uuid) {
+        let add = rc_packets::entity::AddEntity {
+            id: PORTRAIT_ID,
+            uuid: 0,
+            kind: all.type_names.iter().position(player).map_or(-1, |i| i as i32),
+            pos: [0.0; 3],
+            velocity: [0.0; 3],
+            pitch: 0.0,
+            yaw: 0.0,
+            head_yaw: 0.0,
+            data: 0,
+        };
+        all.apply(rc_client::EntityEvent::Add(Box::new(add)));
+        *kept = all.map.remove(&PORTRAIT_ID);
+        let e = kept.as_mut()?;
+        e.uuid = uuid;
+        e.meta.insert(16, rc_packets::entity::Meta::Byte(0x7f));
+    }
+    kept.as_mut()
+}
+
+/// Angles, in degrees, a model of `size` pixels a block turned to the mouse by, sideways and up: from the
+/// middle of `rect` and the height of its eyes. `[h, eye]`: its box and its eyes; `offset`: how far its
+/// middle is raised; `rate`: turn by pixel.
+fn turned(rect: [f32; 4], (size, offset): (f32, f32), [h, eye]: [f32; 2], mouse: (f32, f32), rate: f32) -> [f32; 2] {
+    let eyes = (rect[1] + rect[3]) / 2.0 + (h / 2.0 + offset - eye) * size;
+    [(rect[0] + rect[2]) / 2.0 - mouse.0, eyes - mouse.1].map(|d| (d * rate).atan() * 20.0)
+}
+
+/// Where a portrait of 160 stands and looks: root of its model, then body, head and pitch angles.
+fn portrait_pose(rect: [f32; 4], mouse: (f32, f32)) -> (glam::Mat4, [f32; 3]) {
+    use glam::Mat4;
+    // 45 % of the height for a block; the feet at the middle, moved by half the box of 1.8.
+    let size = 0.45 * (rect[3] - rect[1]);
+    let lift = 1.8 / 2.0 + 0.0625;
+    let (cx, cy) = ((rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0);
+    let [xa, ya] = turned(rect, (size, 0.0625), [1.8, 1.62], mouse, 0.0025);
+    let rot = Mat4::from_rotation_z(std::f32::consts::PI) * Mat4::from_rotation_x(ya.to_radians());
+    (gui_root(cx, cy, size, lift, rot), [180.0 + xa, 180.0 + 2.0 * xa, -ya])
 }
 
 /// Pushes to the entity renderer the models requested by the frame (after the hand).
@@ -183,20 +243,19 @@ pub fn push_models(
                 let e = if id == all.local { all.me.as_mut() } else { all.map.get_mut(&id) };
                 let Some(e) = e else { continue };
                 let (cx, cy) = ((rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0);
-                let xa = ((cx - mouse.0) / 40.0).atan();
-                let ya = ((cy - mouse.1) / 40.0).atan();
+                let [h, eye, _] = e.dims(&er.dims);
+                let [xa, ya] = turned(rect, (size, offset), [h, eye], mouse, 0.025);
                 let saved = (e.body, e.body_o, e.head, e.head_o, e.yaw, e.yaw_o, e.pitch, e.pitch_o);
                 // The body faces the cursor, not the mount.
                 let mount = e.mount.take();
-                let body = 180.0 + xa * 20.0;
-                let head = 180.0 + xa * 40.0;
+                let body = 180.0 + xa;
+                let head = 180.0 + 2.0 * xa;
                 (e.body, e.body_o) = (body, body);
                 (e.head, e.head_o, e.yaw, e.yaw_o) = (head, head, head, head);
-                (e.pitch, e.pitch_o) = (-ya * 20.0, -ya * 20.0);
+                (e.pitch, e.pitch_o) = (-ya, -ya);
                 let scale_e = if e.baby() { 0.5 } else { 1.0 };
                 // Height of the box (not that of the eyes): center of the model in the frame.
-                let h = e.dims(&er.dims)[0];
-                let rot = Mat4::from_rotation_z(std::f32::consts::PI) * Mat4::from_rotation_x((ya * 20.0).to_radians());
+                let rot = Mat4::from_rotation_z(std::f32::consts::PI) * Mat4::from_rotation_x(ya.to_radians());
                 let root = gui_root(cx, cy, size / scale_e, h / 2.0 + offset * scale_e, rot);
                 er.push_gui_entity(e, root, items);
                 (e.body, e.body_o, e.head, e.head_o, e.yaw, e.yaw_o, e.pitch, e.pitch_o) = saved;
@@ -222,6 +281,16 @@ pub fn push_models(
                     if let Some(e) = mannequin(kept, all, equipment) {
                         er.push_gui_entity(e, root, items);
                     }
+                });
+            }
+            ModelReq::Portrait { uuid, rect, mouse, ticks } => {
+                let (root, [body, head, pitch]) = portrait_pose(rect, mouse);
+                PORTRAIT.with_borrow_mut(|kept| {
+                    let Some(e) = portrait(kept, all, uuid) else { return };
+                    (e.body, e.body_o, e.pitch, e.pitch_o) = (body, body, pitch, pitch);
+                    (e.head, e.head_o, e.yaw, e.yaw_o) = (head, head, head, head);
+                    e.age = ticks as _;
+                    er.push_gui_entity(e, root, items);
                 });
             }
         }
@@ -345,7 +414,7 @@ pub fn fake_stack(gui: &mut Gui, queue: &wgpu::Queue, it: &HotbarItems<'_>, st: 
     decorations(gui, queue, it, st, x as f32, y as f32, false);
 }
 
-/// Tooltip of a stack near the mouse.
+/// Tooltip of a stack near the mouse; `fold`: that of an item button, whose long lines are folded.
 pub fn item_tooltip(
     gui: &mut Gui,
     queue: &wgpu::Queue,
@@ -353,11 +422,12 @@ pub fn item_tooltip(
     enchantments: &[String],
     st: &ItemStack,
     m: (f32, f32),
+    fold: bool,
 ) {
     let advanced = crate::screens::advanced();
-    let tooltip = crate::tooltips::shared_cache::item_tooltip(st, it, enchantments, gui, advanced, false);
+    let tooltip = crate::tooltips::shared_cache::item_tooltip(st, it, enchantments, gui, advanced, false, fold);
     let m = (m.0.floor() as i32, m.1.floor() as i32);
-    crate::screens::draw_tooltip_ex(gui, queue, &tooltip.lines, tooltip.width, m, true, tooltip.style.as_deref());
+    crate::screens::draw_item_tooltip(gui, queue, &tooltip, m);
 }
 
 /// Plain-text tooltip near the mouse (lines at a step of 10, no gap under the 1st).
@@ -483,11 +553,6 @@ struct GuiTest {
     release_use: u32,
 }
 
-/// Keys that activate the button that has the focus.
-pub(crate) fn activates_button(k: KeyCode) -> bool {
-    matches!(k, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space)
-}
-
 fn key_code(name: &str) -> Option<KeyCode> {
     Some(match name {
         "Escape" => KeyCode::Escape,
@@ -610,7 +675,10 @@ impl crate::App {
 
     fn special_press(&mut self, s: Sp, m: (f32, f32), b: u8) -> bool {
         match s {
-            Sp::Merchant => self.trade_press(m, b),
+            Sp::Merchant => {
+                let repeats = self.binds.is(crate::keys::REPEAT_RECIPE, crate::keys::Input::Mouse(b));
+                repeats && self.trade_repeat() || self.trade_press(m, b)
+            }
             Sp::Mount(_) => false,
             _ => self.work_press(s, m, b),
         }
@@ -643,8 +711,6 @@ impl crate::App {
     fn special_key(&mut self, s: Sp, k: KeyCode, text: Option<&str>) -> bool {
         match s {
             Sp::Anvil => self.anvil_key(k, text),
-            Sp::Merchant if activates_button(k) => self.trade_button(),
-            Sp::Beacon if activates_button(k) => self.beacon_button(),
             _ => false,
         }
     }
@@ -710,6 +776,7 @@ impl crate::App {
         let actions = match (&mut self.special.overlay, &self.renderer, m) {
             (Some(Overlay::Book(b)), Some(r), Some(m)) => return b.motion(&r.gui, m, mods.shift_key()),
             (Some(Overlay::Book(b)), _, None) => return b.release(),
+            (Some(Overlay::Sign(s)), _, m) => return s.drag(m),
             (Some(Overlay::Op(op)), Some(r), Some(m)) => {
                 op.drag_info(&r.gui, m);
                 op.motion(m, mods)
@@ -733,7 +800,7 @@ impl crate::App {
                 self.book_action(a);
             }
             Overlay::Sign(mut sg) => {
-                let done = sg.press(gui, m, b);
+                let done = sg.press(gui, m, b, self.mods.shift_key());
                 self.special.overlay = Some(Overlay::Sign(sg));
                 if done {
                     self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
@@ -759,8 +826,7 @@ impl crate::App {
             }
             Overlay::Sign(mut sg) => {
                 let gui = self.renderer.as_ref().map(|r| &r.gui);
-                let pressed = sg.key_presses_done(k);
-                let done = sg.key(gui, k, mods, text);
+                let (done, pressed) = sg.key(gui, k, mods, text);
                 let edited = sg.take_edit();
                 let (pos, front, lines) = (sg.pos, sg.front, sg.lines());
                 self.special.overlay = Some(Overlay::Sign(sg));
@@ -1086,6 +1152,43 @@ mod tests {
         assert_eq!((other.kind.as_str(), other.kind_id), ("armor_stand", 0), "types changed");
         assert_ne!(other.meta.stamp(), stamp);
         assert!(all.map.is_empty(), "the mannequin is not an entity of the world");
+    }
+
+    /// The portrait is one player with every part of its skin, made again for another player only, and
+    /// never in the table of the world; it follows the mouse by a fraction of a degree a pixel.
+    #[test]
+    fn portrait_is_a_player_of_its_own() {
+        let mut all = Entities { type_names: vec!["minecraft:pig".into(), "minecraft:player".into()], ..Default::default() };
+        let mut kept = None;
+        let first = portrait(&mut kept, &mut all, 7).expect("portrait");
+        assert_eq!((first.kind.as_str(), first.uuid, first.meta_byte(16)), ("player", 7, 0x7f));
+        let stamp = first.meta.stamp();
+        assert_eq!(portrait(&mut kept, &mut all, 7).expect("portrait").meta.stamp(), stamp);
+        assert_eq!(portrait(&mut kept, &mut all, 8).expect("portrait").uuid, 8);
+        assert!(all.map.is_empty());
+        let rect = [100.0, 20.0, 210.0, 180.0];
+        // Eyes 47.34 above the middle: (0.9625 − 1.62) × 72.
+        let (_, straight) = portrait_pose(rect, (155.0, 100.0 - 47.34));
+        assert!(straight.iter().zip([180.0, 180.0, 0.0]).all(|(a, b)| (a - b).abs() < 1e-3), "{straight:?}");
+        // 40 pixels to the left: atan(0.1) × 20 degrees for the body, twice for the head.
+        let (_, [body, head, _]) = portrait_pose(rect, (115.0, 100.0));
+        assert!((body - 181.993_37).abs() < 1e-3 && (head - 183.986_74).abs() < 1e-3, "{body} {head}");
+    }
+
+    /// The player of the inventory looks straight ahead with the mouse at the height of its eyes (19.725
+    /// above the middle of its frame, 23.275 from the top of the screen), lower when it is below.
+    #[test]
+    fn the_player_of_the_inventory_follows_the_mouse_from_its_eyes() {
+        let rect = [26.0, 8.0, 75.0, 78.0];
+        let turn = |mouse| turned(rect, (30.0, 0.0625), [1.8, 1.62], mouse, 0.025);
+        let straight = turn((50.5, 23.275));
+        assert!(straight.iter().all(|a| a.abs() < 1e-3), "{straight:?}");
+        // Middle of the frame: atan(-19.725 / 40) x 20 degrees.
+        let [side, up] = turn((50.5, 43.0));
+        assert!(side == 0.0 && (up + 9.163).abs() < 1e-2, "{side} {up}");
+        // Sneaking: a box of 1.5, eyes at 1.27.
+        let [_, up] = turned(rect, (30.0, 0.0625), [1.5, 1.27], (50.5, 43.0 - 13.725), 0.025);
+        assert!(up.abs() < 1e-3, "{up}");
     }
 
     /// Every quantity reads as before; those a stack can hold are not written again.

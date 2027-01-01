@@ -122,7 +122,7 @@ class Table(unittest.TestCase):
                       os.path.join("generated", "reports", "biome_parameters", "minecraft", "overworld.json")):
                 open(os.path.join(src, f), "w").close()
             scenes.seed_cache(dest, src)
-            d = os.path.join(dest, "26.3")
+            d = os.path.join(dest, scenes.VERSION)
             self.assertTrue(os.path.isfile(os.path.join(d, "generated", "reports", "biome_parameters", "minecraft", "overworld.json")))
             self.assertTrue(os.path.isfile(os.path.join(d, "data.bin")))
             self.assertFalse(os.path.exists(os.path.join(d, "assets-0123.bin")))
@@ -441,7 +441,7 @@ class TimedAnalysis(unittest.TestCase):
                  "biomes 2.00, terrain {terrain}, bookkeeping 0.10, decoration 6.00, post-processing {post}, "
                  "light and conversion 3.00, relight 0.50, sending 0.01, proto-chunks 0.00, eviction 0.40; "
                  "single-threaded {post} ms; decoration ms/regions: 0.25/4; light CPU ms: post-processing 0.00 "
-                 "(0 chunks) with 0 mushroom chunks, new 20.00 (24 chunks), relit 0.00 (0 chunks)")
+                 "(0 chunks), new 20.00 (24 chunks), relit 0.00 (0 chunks)")
         lines = [batch.format(n=1, c=24, t=40.0, terrain=20.0, post=4.0),
                  batch.format(n=2, c=8, t=20.0, terrain=4.0, post=1.0),
                  "singleplayer: generator minecraft:overworld setup ms: game data 80.5, dimension generator 30.0, "

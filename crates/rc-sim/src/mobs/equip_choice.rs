@@ -58,6 +58,7 @@ fn preferred_weapon_tag(m: &Mob) -> Option<&'static str> {
     match m.kind {
         Kind::Piglin if !m.is_baby() => Some("minecraft:piglin_preferred_weapons"),
         Kind::Drowned => Some("minecraft:drowned_preferred_weapons"),
+        Kind::Frostbite => Some("minecraft:frostbite_preferred_weapons"),
         Kind::Pillager => Some("minecraft:pillager_preferred_weapons"),
         Kind::WitherSkeleton => None,
         k if k.skeleton_like() => Some("minecraft:skeleton_preferred_weapons"),

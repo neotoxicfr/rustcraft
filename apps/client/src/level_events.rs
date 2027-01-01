@@ -22,9 +22,7 @@ fn local(kind: i32, data: i32) -> Option<(&'static str, Category, f32, Pitch, bo
     Some(match kind {
         1000 => ("minecraft:block.dispenser.dispense", Block, 1.0, Fixed(1.0), false),
         1001 => ("minecraft:block.dispenser.fail", Block, 1.0, Fixed(1.2), false),
-        1002 => ("minecraft:block.dispenser.launch", Block, 1.0, Fixed(1.2), false),
-        1004 => ("minecraft:entity.firework_rocket.shoot", Neutral, 1.0, Fixed(1.2), false),
-        1009 if data == 0 => ("minecraft:block.fire.extinguish", Block, 0.5, H3, false),
+        1009 => ("minecraft:block.fire.extinguish", Block, 0.5, H3, false),
         1015 => ("minecraft:entity.ghast.warn", Hostile, 10.0, H1, false),
         1016 => ("minecraft:entity.ghast.shoot", Hostile, 10.0, H1, false),
         1017 => ("minecraft:entity.ender_dragon.shoot", Hostile, 10.0, H1, false),
@@ -56,7 +54,11 @@ fn local(kind: i32, data: i32) -> Option<(&'static str, Category, f32, Pitch, bo
         1049 => ("minecraft:block.crafter.craft", Block, 1.0, Fixed(1.0), false),
         1050 => ("minecraft:block.crafter.fail", Block, 1.0, Fixed(1.0), false),
         1052 => ("minecraft:block.sulfur_spike.land", Block, 2.0, H2, false),
+        1055 => ("minecraft:block.icicle.land", Block, 2.0, H2, false),
         1053 | 1054 => ("minecraft:entity.splash_potion.break", Neutral, 1.0, H2, false),
+        1056 => ("minecraft:entity.zombie.converted_to_frostbite", Hostile, 2.0, H2, false),
+        1057 => ("minecraft:entity.frostbite.converted_to_zombie", Hostile, 2.0, H2, false),
+        1058 => ("minecraft:entity.drowned.converted_to_zombie", Hostile, 2.0, H1, false),
         1500 if data > 0 => ("minecraft:block.composter.fill_success", Block, 1.0, Fixed(1.0), false),
         1500 => ("minecraft:block.composter.fill", Block, 1.0, Fixed(1.0), false),
         1501 => ("minecraft:block.lava.extinguish", Block, 0.5, H3, false),
@@ -127,17 +129,6 @@ pub fn play(
         audio.play(name, Category::Hostile, Some(p), volume, 1.0, None);
         return;
     }
-    // Extinguishing an item (data 1): its own pitch formula.
-    if kind == 1009 && data == 1 {
-        let pitch = 1.6 + (rnd.f() - rnd.f()) * 0.4;
-        audio.play("minecraft:entity.generic.extinguish_fire", Category::Block, Some(center), 0.7, pitch, None);
-        return;
-    }
-    if kind == 1051 {
-        let pitch = 0.4 / (0.8 + rnd.f() * 0.4);
-        audio.play("minecraft:entity.wind_charge.throw", Category::Block, Some(center), 0.5, pitch, None);
-        return;
-    }
     let Some((name, category, volume, pitch, delayed)) = local(kind, data) else { return };
     let pitch = match pitch {
         Pitch::Fixed(p) => p,
@@ -159,4 +150,17 @@ pub fn play(
         }
     }
     audio.play_request(req);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An icicle that lands is heard like the other speleothems, with its own sound.
+    #[test]
+    fn an_icicle_that_lands_is_heard() {
+        let (name, category, volume, _, delayed) = local(1055, 0).expect("known event");
+        assert_eq!((name, volume, delayed), ("minecraft:block.icicle.land", 2.0, false));
+        assert!(matches!(category, Category::Block));
+    }
 }

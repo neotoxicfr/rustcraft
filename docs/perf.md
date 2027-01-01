@@ -4863,7 +4863,7 @@ executable, clean build time) and `scenes.py` title, 3 passes (startup, adapter
 enumeration; expected neutral or better: the instance no longer loads the OpenGL backend).
 
 - criterion: declared once in `[workspace.dependencies]`, `criterion.workspace = true` in the 6
-  crates with benches (rc-data, rc-light, rc-mesh, rc-net, rc-proto-v777, rc-world). Same version
+  crates with benches (rc-data, rc-light, rc-mesh, rc-net, rc-packets, rc-world). Same version
   and features as the 6 old lines, so cargo already built it once: maintenance gain only (one
   line to bump), no build time.
 - Duplicate crates (`cargo tree -d`, Windows): bit-set 0.8/0.10 and bit-vec 0.8/0.9
@@ -7877,8 +7877,8 @@ path for every restart, and called the breeding statistic a second time after bo
   (`mobs/ground_items.rs`); position before tag, only the chosen stack copied, searches stop at their
   first item (`first_of`).
 - `RUSTCRAFT_OPT_NAUTILUSNOCLONE`: partner test on three copied fields (`Suitor`), visible list walked
-  by position with its verdicts filled in place, path moved into the restart (the restart keeps an
-  equal path), the dead second statistic call skipped.
+  by position with its verdicts filled in place, the dead second statistic call skipped (the path was also
+  moved into the restart: since 26.4.1 it goes there straight from its search, switch or not).
 
 Proof: `animal_scan_tests` (fresh flat world, a pool, 104 mobs, 200 items, two thirds placed in a
 picker's reach) compares every new path with the old one in the same process: same item, mob or
@@ -9118,7 +9118,7 @@ to spread over threads or the GPU.
   order becomes observable. No bench gain expected (the collision index is read only with team
   rules). `clippy.toml` now rejects `std::collections::HashMap`, `HashSet`, `std::hash::RandomState`
   and `DefaultHasher` (the type, so `::new()` too), each with its replacement in the reason. Test
-  sites were moved to hashbrown (or a `BTreeSet` in rc-proto-v777, which has no hashbrown);
+  sites were moved to hashbrown (or a `BTreeSet` in rc-packets, which has no hashbrown);
   explicit allows remain for the three test fingerprints that compare runs with one fixed SipHash
   (`generation_tests`, `tests_solo_relight_cut`, `generator_sharing_tests`), the old-path SipHash of
   `cache_key`, and the capture tool (`tools/rc-capture`). Sabotage: a standard `HashMap` put back
@@ -10829,6 +10829,7 @@ every landing also compares the shared support with the walk (`body.rs`, off in 
   when the mob is in snow or frozen; `RUSTCRAFT_OPT_FREEZESHARE`: the cell 0.2 under the feet of
   this tick's movement reused for the same position and support. The removal of the modifier
   stays (it has to run before the new one).
+  Both removed since: 26.4.1 slows whoever is frozen, whatever is under its feet.
 - Dimension flags (`RUSTCRAFT_OPT_DIMFLAGS`, removed since): the day cycle of the dimension (time
   standing still, day timeline, weather) read from its type once, at first use (sky darkening; for
   C6-M08: goals and brains). It is now read with the other flags of the type (`DimKind`,
@@ -12918,7 +12919,7 @@ Component ids, three leads, micro-bench `bench_component_id_lookup` (42 names, r
 - `RUSTCRAFT_OPT_COMPONENT_ID_INDEX` (on; `=0`: the walk). `of` looks up `minecraft:` + path
   through rc-data's name index (`NameIndex::position_with`, made public), over the registry's
   shared name list (`Registry::shared`): `ComponentIds` no longer copies the names, and the stack
-  decoder of rc-proto-v777 no longer keeps a copy either (its `component_id`, only called when the
+  decoder of rc-packets no longer keeps a copy either (its `component_id`, only called when the
   ids were built, is gone). The walk ignored the namespace on both sides; the lookup by full name
   answers the same only when every registry name starts with `minecraft:` (always, for the game's
   registry), so the ids check it once and fall back to the walk otherwise. The recipe book's
@@ -14967,7 +14968,7 @@ machine loaded by the other agents, 7 alternated passes, median:
   mob given a range by `/attribute`, refused before; `/waypoint list` sees host, guest and mob;
   icons saved in the mob's data and the player's file;
   a guest's view taken in an earlier tick never used), and the writer of the packet
-  (`rc-proto-v777` round trip). Each fails on the code before and on its own sabotage (listed in
+  (`rc-packets` round trip). Each fails on the code before and on its own sabotage (listed in
   the tests).
 - Review follow-up (12/11, loaded machine). The pair-once lead was not exact: a pair left broken by
   its first refresh (a direction told while the transmitter's chunk is in view, a chunk updated
@@ -17865,3 +17866,15 @@ A cost, not a gain.
   When the simulation distance is shorter than the view, the ring beyond the view is read as well, which
   nothing else asks for. Switch: `RUSTCRAFT_OPT_LOADED_SQUARE=0` (it also takes away the loaded square). To
   be measured: longest tick as a guest arrives in a saved world, view 12, simulation 12 then 5.
+
+## Generation of 26.4.1: what the single walk per column removed
+
+The caves are opened by the walk of the surface, the biome of a block is written once per chunk, and an
+ore vein is a list of spans per column. The switches that chose between two ways of doing work that is
+gone went with it: `ZOOM_MEMO`, `ORE_COL`, `CAVE_TOP_COLUMN_MEMO`, `CAVE_TOP_FROM_CHUNK_BIOMES` and the
+paths of the caves' top material. The measures above that name them are history. No allocation per
+block was added; the new code was not measured on a quiet machine yet.
+
+The light of the marked mushrooms (`generation_mushroom_light.rs`, `MUSHROOM_LIGHT_DECISION`,
+`MUSHROOM_LIGHT_NEARBY_SEARCH`) is gone too: since 26.4.1 the game no longer reads it, so the
+post-processing of a chunk lights nothing. `rc_light::raw_light_at_least`, without a caller left, went with it.

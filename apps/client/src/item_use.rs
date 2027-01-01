@@ -9,7 +9,7 @@ use rc_data::{BlockSet, Consumable, ItemInfo, Tool, ToolRule, VersionData};
 use rc_proto::Reader;
 use rc_proto::nbt::Nbt;
 use rc_proto::varint::read_varint;
-use rc_proto_v777::item::{ItemCodec, ItemStack};
+use rc_packets::item::{ItemCodec, ItemStack};
 
 /// Network ids of the components read for the interactions.
 #[derive(Default, Clone)]
@@ -199,15 +199,18 @@ fn decode_consumable(b: &[u8], sounds: &[String]) -> Option<Consumable> {
     let r = &mut Reader::new(b);
     let seconds = f32_be(r)?;
     let animation = read_varint(r).ok()? as u8;
-    let sound = match read_varint(r).ok()? {
-        0 => {
+    // Without a sound (optional since 26.4.1), nothing is heard.
+    let sound = match boolean(r)?.then(|| read_varint(r).ok()) {
+        None => String::new(),
+        Some(None) => return None,
+        Some(Some(0)) => {
             let s = rc_proto::read_str(r, 32767).ok()?.to_owned();
             if boolean(r)? {
                 f32_be(r)?;
             }
             s
         }
-        i => sounds.get(i as usize - 1).cloned().unwrap_or_default(),
+        Some(Some(i)) => sounds.get(i as usize - 1).cloned().unwrap_or_default(),
     };
     Some(Consumable { seconds, animation, sound, particles: boolean(r)? })
 }
@@ -693,19 +696,25 @@ mod tests {
         let ids = UseIds::new(&data);
         let sounds = &data.registry("minecraft:sound_event").expect("sound registry").entries;
         let eat = sounds.iter().position(|s| s == "minecraft:entity.generic.eat").expect("eating sound");
-        // 1.6 s, animation 1, sound id + 1 (registry reference), particles.
+        // 1.6 s, animation 1, a sound, its id + 1 (registry reference), particles.
         let mut value = 1.6f32.to_be_bytes().to_vec();
-        value.push(1);
+        value.extend([1, 1]);
         rc_proto::varint::write_varint(&mut value, eat as i32 + 1);
         value.push(1);
-        let stack = ItemStack {
-            item: 0,
-            count: 1,
-            added: vec![(ids.consumable.expect("consumable component"), value.into_boxed_slice())],
-            removed: Vec::new(),
+        let read = |value: Vec<u8>| {
+            let stack = ItemStack {
+                item: 0,
+                count: 1,
+                added: vec![(ids.consumable.expect("consumable component"), value.into_boxed_slice())],
+                removed: Vec::new(),
+            };
+            ItemView::new(&stack, &data, &ids).consumable().expect("patched consumable").into_owned()
         };
-        let c = ItemView::new(&stack, &data, &ids).consumable().expect("patched consumable");
+        let c = read(value);
         assert_eq!(c.sound, "minecraft:entity.generic.eat");
         assert_eq!((c.seconds, c.animation, c.particles), (1.6, 1, true));
+        // Drunk in one second, without a sound nor particles.
+        let c = read([&1.0f32.to_be_bytes()[..], &[2, 0, 0]].concat());
+        assert_eq!((c.seconds, c.animation, c.sound.as_str(), c.particles), (1.0, 2, "", false));
     }
 }

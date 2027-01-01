@@ -31,7 +31,7 @@ fn frame_list_is_read_back_into_markers_and_saved_again() {
 }
 
 fn open(tag: &str) -> (Probe, std::path::PathBuf) {
-    let data = Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-frame-maps-{tag}-{}", std::process::id())));
     let mut w = crate::newworld::NewWorld::new("frame-maps");
     w.preset = crate::newworld::Preset::Flat;

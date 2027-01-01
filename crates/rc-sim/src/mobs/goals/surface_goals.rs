@@ -724,7 +724,7 @@ impl Server {
         }
         if ticks % 2 == 0 {
             m.vel[1] = -0.3;
-            if ticks % 6 == 0 {
+            if ticks % 6 == 0 && !m.x.silent {
                 let pitch = 0.9 + m.rng.next_float() * 0.2;
                 let c = [f64::from(goal_pos[0]) + 0.5, f64::from(goal_pos[1]) + 0.5, f64::from(goal_pos[2]) + 0.5];
                 self.world_sound("minecraft:entity.zombie.destroy_egg", 5, c, 0.5, pitch);
@@ -738,9 +738,11 @@ impl Server {
                 let d = [0; 3].map(|_| (m.rng.next_gaussian() * 0.02) as f32);
                 self.particles("minecraft:poof", c, d, 0.15, 1);
             }
-            let pitch = 0.9 + self.mobs.rng.next_float() * 0.2;
-            let c = [f64::from(ep[0]) + 0.5, f64::from(ep[1]) + 0.5, f64::from(ep[2]) + 0.5];
-            self.world_sound("minecraft:entity.turtle.egg_break", 4, c, 0.7, pitch);
+            if !m.x.silent {
+                let pitch = 0.9 + self.mobs.rng.next_float() * 0.2;
+                let c = [f64::from(ep[0]) + 0.5, f64::from(ep[1]) + 0.5, f64::from(ep[2]) + 0.5];
+                self.world_sound("minecraft:entity.turtle.egg_break", 4, c, 0.7, pitch);
+            }
         }
         ticks + 1
     }

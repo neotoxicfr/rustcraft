@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 
+use crate::biome::SectionBiomes;
 use crate::palette::{AIR, BlockId, BlockTable};
 
 /// Height map: "first free y" per column (index `x + 16·z`).
@@ -21,9 +22,12 @@ pub struct ProtoTerrain {
     pub section_counts: Vec<u16>,
     pub world_surface_wg: Heightmap,
     pub ocean_floor_wg: Heightmap,
-    /// Post-processing marks: `(section index << 16) | (x | y << 4 | z << 8)`, in
-    /// placement order (duplicates possible, like the game).
+    /// Post-processing marks: `(section index << 16) | (x | y << 4 | z << 8)`, once the terrain is
+    /// done in the order of the game: section by section from the bottom, column by column in each
+    /// (x major, z minor), from the top.
     pub post_processing: Vec<u32>,
+    /// Biome of every block of the chunk, over its whole height, as the surface rules read it.
+    pub block_biomes: Vec<SectionBiomes>,
 }
 
 #[inline]
@@ -160,6 +164,12 @@ impl ProtoTerrain {
         self.post_processing.push((sec << 16) | packed);
     }
 
+    /// Puts the marks in the order of the game, which builds each column in one go.
+    pub fn sort_post_processing(&mut self) {
+        // Section, x, z, then y from the top.
+        self.post_processing.sort_by_key(|m| (m >> 16, m & 15, m >> 8 & 15, 15 - (m >> 4 & 15)));
+    }
+
     /// Index of the highest non-empty section (`None` if everything is empty).
     pub fn highest_filled_section(&self) -> Option<usize> {
         self.section_counts.iter().rposition(|c| *c != 0)
@@ -215,6 +225,7 @@ impl ProtoTerrain {
             world_surface_wg: [min_y; 256],
             ocean_floor_wg: [min_y; 256],
             post_processing: Vec::new(),
+            block_biomes: Vec::new(),
         }
     }
 }

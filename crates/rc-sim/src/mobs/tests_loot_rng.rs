@@ -92,7 +92,7 @@ fn dropped_from(s: &rc_client::Session, data: &rc_data::VersionData, secs: u64, 
             Event::Entity(EntityEvent::Add(a)) if a.kind == item => out.push((a.id, a.pos, a.velocity, None)),
             Event::Entity(EntityEvent::Data { id, values }) => {
                 for (k, v) in values {
-                    if let (8, rc_proto_v777::entity::Meta::Item(Some(st))) = (k, v)
+                    if let (8, rc_packets::entity::Meta::Item(Some(st))) = (k, v)
                         && let Some(o) = out.iter_mut().find(|o| o.0 == *id)
                     {
                         o.3 = Some(st.item);

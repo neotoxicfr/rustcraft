@@ -792,7 +792,7 @@ impl Server {
         if self.other(i).is_some_and(|o| !crate::decoration::client_visible(o)) {
             return;
         }
-        let _ = self.send(Event::Entity(EntityEvent::Teleport(rc_proto_v777::entity::TeleportEntity {
+        let _ = self.send(Event::Entity(EntityEvent::Teleport(rc_packets::entity::TeleportEntity {
             id: i,
             pos,
             velocity: [0.0; 3],
@@ -836,7 +836,7 @@ impl Server {
     /// navigation stopped. `rot`: rotation resolved against the source, `None` = unchanged.
     pub fn command_teleport(&mut self, e: E, pos: [f64; 3], rel: [bool; 3], rot: Option<[f32; 2]>, rot_rel: [bool; 2]) {
         use crate::mobs::mth::wrap;
-        use rc_proto_v777::play::relative as r;
+        use rc_packets::play::relative as r;
         if let E::OtherPlayer(_) = e {
             let _ = self.on_player(e, |sv| sv.command_teleport(E::Player, pos, rel, rot, rot_rel));
             return;
@@ -879,7 +879,7 @@ impl Server {
             self.yaw = fy;
             self.pitch = fp;
             self.begin_teleport(abs, flags);
-            let _ = self.send(Event::Teleport(rc_proto_v777::play::PlayerPosition {
+            let _ = self.send(Event::Teleport(rc_packets::play::PlayerPosition {
                 id: self.teleport_id,
                 pos: sent,
                 delta: [0.0; 3],
@@ -930,6 +930,8 @@ impl Server {
         m.head_yaw = yaw;
         m.pitch = pitch;
         m.pitch_o = pitch;
+        // Its look control does not turn it back this tick.
+        m.look_forced = true;
         if look {
             m.head_yaw_o = yaw;
             m.body_yaw = yaw;

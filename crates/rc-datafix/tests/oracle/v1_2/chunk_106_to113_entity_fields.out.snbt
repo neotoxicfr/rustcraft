@@ -25,15 +25,13 @@
             {
                 Type: 0,
                 SaddleItem: {Damage: 0s, Count: 1b, id: "minecraft:saddle"},
-                id: "EntityHorse",
-                Saddle: 1b
+                id: "EntityHorse"
             },
             {Type: 0, SaddleItem: {}, id: "EntityHorse", Saddle: 300},
             {
                 Type: 0,
                 SaddleItem: {Damage: 0s, Count: 1b, id: "minecraft:saddle"},
-                id: "EntityHorse",
-                Saddle: 1b
+                id: "EntityHorse"
             },
             {Type: 0, id: "EntityHorse", Saddle: 0b},
             {id: "Pig", Saddle: 1b},

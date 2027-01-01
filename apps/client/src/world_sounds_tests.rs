@@ -221,3 +221,35 @@ fn landing_and_slide_sounds_of_the_local_player() {
     assert_eq!(honey_slide_sounds(5, || draws.next().unwrap()), 2);
     assert_eq!(honey_slide_sounds(0, || panic!("drawn without a slide")), 0);
 }
+
+fn nbt(v: &serde_json::Value) -> rc_proto::nbt::Nbt {
+    use rc_proto::nbt::Nbt;
+    match v {
+        serde_json::Value::String(s) => Nbt::String(s.clone()),
+        serde_json::Value::Object(o) => Nbt::Compound(o.iter().map(|(k, v)| (k.clone(), nbt(v))).collect()),
+        v => Nbt::Float(v.as_f64().expect("number") as f32),
+    }
+}
+
+/// One pack in the resource packs and in the data packs of the world: the set it replaces is still
+/// looked for in the game's jar, not in the pack. Sets sent as the game has them change nothing.
+#[test]
+fn a_pack_of_both_kinds_replaces_a_block_sound_set() {
+    let Some(data) = rc_testdata::version_data() else { return };
+    let jar = rc_data::locate(&data.version).expect("installation").client_jar;
+    const FILE: &str = "data/minecraft/block_sound_set/stone.json";
+    let placed = r#"{"volume":0.5,"step_sound":"minecraft:block.wool.step"}"#;
+    let pack = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/test-audio-client/pack-of-both");
+    std::fs::create_dir_all(pack.join(FILE).parent().unwrap()).unwrap();
+    std::fs::write(pack.join(FILE), placed).unwrap();
+    std::fs::write(pack.join("pack.mcmeta"), r#"{"pack":{"description":"","min_format":1,"max_format":999}}"#).unwrap();
+    let stacked = Assets::for_install(&jar, &[pack], None).expect("resources");
+    assert_eq!(stacked.read(FILE).as_deref(), Some(placed.as_bytes()), "the pack hides the game's file");
+    let sent = |file: &[u8]| vec![("minecraft:stone".to_owned(), Some(nbt(&serde_json::from_slice(file).expect("JSON"))))];
+    let sounds = with_block_sounds(&data, &sent(placed.as_bytes())).expect("replaced");
+    let stone = data.default_state_of("minecraft:stone").expect("stone");
+    let set = sound_type(&sounds, stone).expect("set");
+    assert_eq!((set.volume, set.step.as_str(), set.hit.as_str()), (0.5, "minecraft:block.wool.step", ""));
+    let own = Assets::for_install(&jar, &[], None).expect("resources").read(FILE).expect("the game's file");
+    assert!(with_block_sounds(&data, &sent(&own)).is_none(), "the game's own set");
+}

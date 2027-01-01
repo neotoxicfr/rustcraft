@@ -46,10 +46,10 @@ fn registries_match_capture() {
         let mut rd = Reader::new(r.packet);
         let id = read_varint(&mut rd).unwrap();
         if id == reg_id {
-            let d = rc_proto_v777::config::read_registry_data(&mut rd).unwrap();
+            let d = rc_packets::config::read_registry_data(&mut rd).unwrap();
             theirs.push((d.registry, d.entries.into_iter().map(|e| e.0).collect::<Vec<_>>()));
         } else if id == tags_id {
-            their_tags = Some(rc_proto_v777::play::read_update_tags(&mut rd).unwrap());
+            their_tags = Some(rc_packets::play::read_update_tags(&mut rd).unwrap());
         }
     }
     let names = |v: &[(String, Vec<String>)]| v.iter().map(|x| x.0.clone()).collect::<Vec<_>>();
@@ -140,7 +140,7 @@ fn solo_join_and_ticks() {
         world: dir.clone(),
         name: "AgentSolo".into(),
         uuid: rc_client::offline_uuid("AgentSolo"),
-        info: rc_proto_v777::play::ClientInformation { view_distance: 4, ..Default::default() },
+        info: rc_packets::play::ClientInformation { view_distance: 4, ..Default::default() },
         sim_distance: 12,
         packs: Default::default(),
     };
@@ -322,7 +322,7 @@ pub(crate) fn solo_slot() {
 pub(crate) fn start_test(
     dir: &std::path::Path,
     data: std::sync::Arc<rc_data::VersionData>,
-) -> (rc_client::Session, crate::Handle, rc_proto_v777::play::PlayerPosition) {
+) -> (rc_client::Session, crate::Handle, rc_packets::play::PlayerPosition) {
     start_test_as("AgentSolo", dir, data)
 }
 
@@ -331,13 +331,13 @@ pub(crate) fn start_test_as(
     name: &str,
     dir: &std::path::Path,
     data: std::sync::Arc<rc_data::VersionData>,
-) -> (rc_client::Session, crate::Handle, rc_proto_v777::play::PlayerPosition) {
+) -> (rc_client::Session, crate::Handle, rc_packets::play::PlayerPosition) {
     solo_slot();
     let opts = crate::Options {
         world: dir.to_owned(),
         name: name.into(),
         uuid: rc_client::offline_uuid(name),
-        info: rc_proto_v777::play::ClientInformation { view_distance: 3, ..Default::default() },
+        info: rc_packets::play::ClientInformation { view_distance: 3, ..Default::default() },
         sim_distance: 12,
         packs: Default::default(),
     };
@@ -388,7 +388,7 @@ fn solo_play() {
     // Placing a glowstone on the neighbouring grass (item put in the hotbar in creative).
     let items = &data.registry("minecraft:item").unwrap().entries;
     let glow = items.iter().position(|e| e == "minecraft:glowstone").unwrap() as i32;
-    let stack = rc_proto_v777::item::ItemStack { item: glow, count: 1, added: Vec::new(), removed: Vec::new() };
+    let stack = rc_packets::item::ItemStack { item: glow, count: 1, added: Vec::new(), removed: Vec::new() };
     link.send_carried_item(0).unwrap();
     link.send_set_creative_slot(36, Some(&stack)).unwrap();
     let base = [ground[0] + 1, ground[1], ground[2]];
@@ -516,7 +516,7 @@ fn save_round_trip_modified() {
     link.send_player_action(0, ground, 1, 1).unwrap();
     let items = &data.registry("minecraft:item").unwrap().entries;
     let glow = items.iter().position(|e| e == "minecraft:glowstone").unwrap() as i32;
-    let stack = rc_proto_v777::item::ItemStack { item: glow, count: 1, added: Vec::new(), removed: Vec::new() };
+    let stack = rc_packets::item::ItemStack { item: glow, count: 1, added: Vec::new(), removed: Vec::new() };
     link.send_set_creative_slot(36, Some(&stack)).unwrap();
     let base = [ground[0] + 1, ground[1], ground[2]];
     link.send_use_item_on(base, 1, [0.5, 1.0, 0.5], false, 2).unwrap();

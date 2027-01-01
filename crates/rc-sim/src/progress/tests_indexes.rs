@@ -74,7 +74,7 @@ const PACK_TAGS: [(&str, &str); 2] = [
 
 /// The 26.3 tree with the odd pack.
 fn tree_with_pack(p: &Probe) -> std::sync::Arc<super::Tree> {
-    let jar = crate::registries::client_jar(&p.s.data).expect("26.3 client jar");
+    let jar = crate::registries::client_jar(&p.s.data).expect("client jar");
     let jar = crate::registries::Jar::read(&jar).expect("jar");
     let mut raw: BTreeMap<String, Value> = super::read_advancement_files(&jar, None);
     raw.extend(odd_pack().into_iter().map(|(k, v)| (k.to_owned(), v)));

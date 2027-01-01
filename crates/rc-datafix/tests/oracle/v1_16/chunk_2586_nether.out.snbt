@@ -1,5 +1,4 @@
 {
-    Status: "minecraft:full",
     zPos: -3,
     block_entities: [
         {
@@ -23,14 +22,12 @@
     structures: {starts: {}, References: {"minecraft:mineshaft": [L; 5]}},
     InhabitedTime: 5L,
     xPos: 2,
-    Heightmaps: {
-        MOTION_BLOCKING: [L; 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 1173227362809315905, 8741225025]
-    },
+    Heightmaps: {},
     sections: [
         {Y: -1b, block_states: {palette: [{id: "minecraft:air"}]}},
         {
             Y: 0b,
-            biomes: {palette: ["minecraft:nether_wastes"]},
+            noise_biomes: {palette: ["minecraft:nether_wastes"]},
             block_states: {
                 data: [L; 2382705542366826770, 1301840601004773649, 1234286542168596753, 1230064413492449809, 1229800530450125089, 2382705542366826770, 1301840601004773649, 1234286542169645329, 1230064413492449809, 1229800530450125089, 2382705542366826770, 1301840601004773649, 1234286542169645329, 1230064413492449809, 1229800530450125089, 2382705542366826770, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
                 palette: [
@@ -48,77 +45,77 @@
         },
         {
             Y: 1b,
-            biomes: {palette: ["minecraft:nether_wastes"]},
+            noise_biomes: {palette: ["minecraft:nether_wastes"]},
             block_states: {palette: [{id: "minecraft:dirt_path"}]}
         },
         {
             Y: 2,
-            biomes: {palette: ["minecraft:nether_wastes"]},
+            noise_biomes: {palette: ["minecraft:nether_wastes"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 3,
-            biomes: {palette: ["minecraft:nether_wastes"]},
+            noise_biomes: {palette: ["minecraft:nether_wastes"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 4,
-            biomes: {palette: ["minecraft:nether_wastes"]},
+            noise_biomes: {palette: ["minecraft:nether_wastes"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 5,
-            biomes: {palette: ["minecraft:nether_wastes"]},
+            noise_biomes: {palette: ["minecraft:nether_wastes"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 6,
-            biomes: {palette: ["minecraft:nether_wastes"]},
+            noise_biomes: {palette: ["minecraft:nether_wastes"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 7,
-            biomes: {palette: ["minecraft:nether_wastes"]},
+            noise_biomes: {palette: ["minecraft:nether_wastes"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 8,
-            biomes: {palette: ["minecraft:soul_sand_valley"]},
+            noise_biomes: {palette: ["minecraft:soul_sand_valley"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 9,
-            biomes: {palette: ["minecraft:soul_sand_valley"]},
+            noise_biomes: {palette: ["minecraft:soul_sand_valley"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 10,
-            biomes: {palette: ["minecraft:soul_sand_valley"]},
+            noise_biomes: {palette: ["minecraft:soul_sand_valley"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 11,
-            biomes: {palette: ["minecraft:soul_sand_valley"]},
+            noise_biomes: {palette: ["minecraft:soul_sand_valley"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 12,
-            biomes: {palette: ["minecraft:soul_sand_valley"]},
+            noise_biomes: {palette: ["minecraft:soul_sand_valley"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 13,
-            biomes: {palette: ["minecraft:soul_sand_valley"]},
+            noise_biomes: {palette: ["minecraft:soul_sand_valley"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 14,
-            biomes: {palette: ["minecraft:soul_sand_valley"]},
+            noise_biomes: {palette: ["minecraft:soul_sand_valley"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 15,
-            biomes: {palette: ["minecraft:soul_sand_valley"]},
+            noise_biomes: {palette: ["minecraft:soul_sand_valley"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         }
     ],
@@ -148,6 +145,7 @@
             UUID: [I; 1, 2, 3, 6]
         }
     ],
+    retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:full"},
     UpgradeData: {neighbor_block_ticks: [{p: 0, x: 31, i: "minecraft:stone", y: 16, z: -41, t: 3}]},
     block_ticks: [
         {p: 0, x: 33, i: "minecraft:dirt_path", y: 16, z: -41, t: 3},
@@ -156,5 +154,6 @@
     PostProcessing: [[], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []],
     DataVersion: 2586,
     CarvingMasks: {},
-    fluid_ticks: [{p: 0, t: 5, x: 33, i: "minecraft:water", y: 17, z: -41}]
+    fluid_ticks: [{p: 0, x: 33, i: "minecraft:water", y: 17, z: -41, t: 5}],
+    status: "minecraft:noise_biomes"
 }

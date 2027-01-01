@@ -5,7 +5,7 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::play::SoundRef;
 
 use super::{DKind, kind_of, set_dbl};
 use crate::blocks::probe::Probe;
@@ -120,8 +120,8 @@ fn a_bounce_out_of_a_cobweb_keeps_a_finite_speed() {
     }
 }
 
-/// Thrown from the dry cell x 2 into the water of cell x 3, it splashes where it arrives: sound and
-/// game event both. A silent one only gives off the event. Before: both where it left from.
+/// Thrown from the dry cell x 2 into the water of cell x 3, it splashes where it arrived, at its next
+/// tick (since 26.4.1 a movement no longer reads the fluids again): sound and game event both. A silent one only gives off the event. Before: both where it left from.
 #[test]
 fn it_splashes_where_it_enters_the_water() {
     for silent in [false, true] {
@@ -132,6 +132,8 @@ fn it_splashes_where_it_enters_the_water() {
         ticks(&mut p, 1);
         let there = vector(&p, only(&p, DKind::Mannequin), "Pos");
         assert_eq!(there, [3.5, -60.0, 2.5], "it entered the water");
+        assert!(p.s.mobs.rec.vib.log.iter().all(|e| e.0 != "minecraft:splash"), "splash within the movement");
+        ticks(&mut p, 1);
         let splash = p.s.sound_id("minecraft:entity.generic.splash").expect("splash sound");
         let sounds: Vec<Option<[f64; 3]>> = p
             .take_events()
@@ -196,7 +198,7 @@ fn a_command_effect_protects_a_mannequin_until_it_ends() {
     run(&mut p, &format!("effect give {HIM} minecraft:resistance 1 3"));
     let level = |p: &mut Probe, amplifier: i32, duration: i32| {
         let effect = format!("{{\"minecraft:resistance\":{{amplifier:{amplifier},duration:{duration}}}}}");
-        let predicate = format!("{{condition:\"minecraft:entity_properties\",entity:\"this\",predicate:{{effects:{effect}}}}}");
+        let predicate = format!("{{type:\"minecraft:entity_properties\",entity:\"this\",predicate:{{effects:{effect}}}}}");
         let saved = format!("{{active_effects:[{{id:\"minecraft:resistance\",amplifier:{amplifier}b,duration:{duration}}}]}}");
         run(p, &format!("execute as {HIM} if predicate {predicate}"));
         run(p, &format!("execute if entity @e[type=minecraft:mannequin,nbt={saved}]"));
@@ -227,7 +229,7 @@ fn a_predicate_reads_the_effects_of_a_mob() {
     run(&mut p, "effect give @e[type=minecraft:pig] minecraft:speed infinite 2");
     let has = |amplifier: i32| {
         format!(
-            "execute as @e[type=minecraft:pig] if predicate {{condition:\"minecraft:entity_properties\",entity:\"this\",\
+            "execute as @e[type=minecraft:pig] if predicate {{type:\"minecraft:entity_properties\",entity:\"this\",\
              predicate:{{effects:{{\"minecraft:speed\":{{amplifier:{amplifier}}}}}}}}}"
         )
     };
@@ -253,7 +255,7 @@ fn a_fire_longer_than_its_saved_short_burns_on() {
     assert_eq!(p.s.deco_fire_at(i), 160 * 256 - 1, "one tick burnt");
     let saved = (160 * 256 - 1) as u16 as i16;
     assert_eq!(compound(&p, i).get("Fire"), Some(&Nbt::Short(saved)), "the game's saved form");
-    let burning = "execute as @e[type=minecraft:mannequin] if predicate {condition:\"minecraft:entity_properties\",\
+    let burning = "execute as @e[type=minecraft:mannequin] if predicate {type:\"minecraft:entity_properties\",\
                    entity:\"this\",predicate:{flags:{is_on_fire:true}}}";
     run(&mut p, burning);
     // Announced to a client that comes back in view: burning.
@@ -265,7 +267,7 @@ fn a_fire_longer_than_its_saved_short_burns_on() {
         }
         _ => None,
     });
-    assert_eq!(flags, Some(rc_proto_v777::entity::Meta::Byte(1)), "announced burning");
+    assert_eq!(flags, Some(rc_packets::entity::Meta::Byte(1)), "announced burning");
     // Lava: 15 s times 256, past what an unsigned short holds.
     p.s.deco_ignite_at(i, 300);
     ticks(&mut p, 2);

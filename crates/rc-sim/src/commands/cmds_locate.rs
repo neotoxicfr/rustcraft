@@ -278,9 +278,6 @@ impl Server {
         };
         let printable = if is_tag { format!("#{id}") } else { id.clone() };
         let wanted: Vec<String> = if is_tag { self.cmd.locate.members(&id, 0) } else { vec![id.clone()] };
-        if wanted.is_empty() {
-            return Err(Fail(tr!("commands.locate.structure.invalid", printable)));
-        }
         let Some((p, sid)) = self.structure_search(&wanted, origin, 100) else {
             return Err(Fail(tr!("commands.locate.structure.not_found", printable)));
         };
@@ -530,7 +527,7 @@ impl Server {
         {
             return true;
         }
-        let status = disk.as_ref().and_then(|r| r.get("Status")).and_then(Nbt::as_str).map(str::to_owned);
+        let status = disk.as_ref().and_then(|r| r.get("status")).and_then(Nbt::as_str).map(str::to_owned);
         let root = match disk {
             Some(mut r) if saved_references(&r, id).is_some() => {
                 set_references(&mut r, id, n);
@@ -539,14 +536,14 @@ impl Server {
             // Absent, or empty proto-chunk: structure starts placed with the reference.
             None => Some(self.structure_starts_proto(g, cx, cz)),
             // Empty chunk from disk (old converted chunk included): its sections and
-            // `below_zero_retrogen` stay, only the missing starts are added.
+            // `retrogen` stay, only the missing starts are added.
             Some(mut r) if matches!(status.as_deref(), Some("minecraft:empty" | "empty")) => {
-                let retro = r.get("below_zero_retrogen").is_some();
+                let retro = crate::generation_nbt::is_below_zero(&r);
                 let fresh = if retro { g.structures_nbt_retro(cx, cz) } else { g.structures_nbt(cx, cz) };
                 merge_structures(&mut r, fresh);
                 let bare = !matches!(r.get("sections"), Some(Nbt::List(l)) if !l.is_empty());
                 if bare && !retro {
-                    crate::nbtio::set(&mut r, "Status", Nbt::String("minecraft:structure_starts".into()));
+                    crate::nbtio::set(&mut r, "status", Nbt::String("minecraft:structure_starts".into()));
                 }
                 Some(r)
             }
@@ -768,7 +765,7 @@ mod tests {
             ("DataVersion".into(), Nbt::Int(crate::chunk::DATA_VERSION)),
             ("xPos".into(), Nbt::Int(cx)),
             ("zPos".into(), Nbt::Int(cz)),
-            ("Status".into(), Nbt::String("minecraft:full".into())),
+            ("status".into(), Nbt::String("minecraft:full".into())),
             ("structures".into(), structures),
         ]);
         let dir = s.dim.region_dir();
@@ -787,7 +784,7 @@ mod tests {
     /// the corner `(-r, -r)`).
     #[test]
     fn search_trusts_the_starts_chunks_recorded() {
-        let (mut s, _dir) = crate::portal_tests::open_new_world("recorded-starts", 20_261_018).expect("26.3 data cache missing");
+        let (mut s, _dir) = crate::portal_tests::open_new_world("recorded-starts", 20_261_018).expect("game data cache missing");
         let wanted = vec!["minecraft:buried_treasure".to_owned()];
         let chunk_of = |p: [i32; 3]| (p[0] >> 4, p[2] >> 4);
         let seeded = chunk_of(s.structure_search(&wanted, [0, 64, 0], 100).expect("a treasure by the seed").0);

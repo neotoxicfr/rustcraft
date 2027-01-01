@@ -286,14 +286,19 @@ fn run_scenes(tag: &str, before: impl FnOnce() + Send + 'static) -> Option<Vec<(
 const FROZEN: &[(&str, &str)] = &[
     ("primed tnt", "71d0ed00fe626d29"),
     ("cells", "9ff0d4b8d980291b"),
-    ("items", "92891fd167c0a29f"),
-    ("mobs", "97fa0c229fa834fd"),
+    // The push of a current of 26.4.1; with the former one alone 92891fd167c0a29f again (checked).
+    ("items", "d77158f766c8d132"),
+    // The number of the species, which the frostbite of 26.4.1 shifts; with the former numbers alone
+    // 97fa0c229fa834fd again (checked).
+    ("mobs", "6dee3be07e5ea97c"),
     ("decorations", "56b1b1d4c660cd67"),
     // Player boxes in single precision; with the former double sizes c57c813a84dd981a again. Then
     // ECART-M12: the player's velocity on the server is simulated at each tick; with the former
     // damping and sending alone put back 7dc2629fbc8f8e6f again (measured).
     ("player", "7cdc9992dc49e114"),
-    ("blocks", "a5233ee5c37ef9bd"),
+    // The numbers of the states, which 26.4.1 gives anew (a5233ee5c37ef9bd before): written as names,
+    // the 368,641 blocks of the scenes are those of the 26.3 code (measured).
+    ("blocks", "5dea71cb79b2d81a"),
 ];
 
 /// Median of 3 timings of `n` calls of `f`, in microseconds per call.

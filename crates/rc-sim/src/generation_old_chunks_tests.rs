@@ -48,14 +48,14 @@ fn written(outs: &[Out]) -> Vec<(i32, i32)> {
 /// wrote the proto-chunk over the player's.
 #[test]
 fn chunks_too_old_to_convert_are_never_generated_over() {
-    let (data, template, biomes) = template(41).expect("26.3 data missing (rc-data cache and client jar)");
+    let (data, template, biomes) = template(41).expect("game data missing (rc-data cache and client jar)");
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gen-old-chunks-{}", std::process::id())));
     let (mut w, rx) = worker_in(&data, &template, &biomes, &dir);
     let old_full = Nbt::Compound(vec![
         ("DataVersion".into(), Nbt::Int(crate::nbtio::UNCONVERTED)),
         ("xPos".into(), Nbt::Int(1)),
         ("zPos".into(), Nbt::Int(0)),
-        ("Status".into(), Nbt::String("minecraft:full".into())),
+        ("status".into(), Nbt::String("minecraft:full".into())),
         ("sections".into(), Nbt::List(Vec::new())),
     ]);
     let old_proto = Nbt::Compound(vec![
@@ -65,7 +65,7 @@ fn chunks_too_old_to_convert_are_never_generated_over() {
             Nbt::Compound(vec![
                 ("xPos".into(), Nbt::Int(2)),
                 ("zPos".into(), Nbt::Int(0)),
-                ("Status".into(), Nbt::String("features".into())),
+                ("status".into(), Nbt::String("features".into())),
             ]),
         ),
     ]);
@@ -90,7 +90,7 @@ fn chunks_too_old_to_convert_are_never_generated_over() {
 /// terrain there and wrote it as a proto-chunk over the player's.
 #[test]
 fn convertible_old_chunk_is_kept_not_generated_again() {
-    let (data, template, biomes) = template(42).expect("26.3 data missing (rc-data cache and client jar)");
+    let (data, template, biomes) = template(42).expect("game data missing (rc-data cache and client jar)");
     // A real finished chunk, made by the generation itself, then written back as 26.2 would.
     let source = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gen-old-source-{}", std::process::id())));
     let (mut w, rx) = worker_in(&data, &template, &biomes, &source);
@@ -106,6 +106,8 @@ fn convertible_old_chunk_is_kept_not_generated_again() {
     // The conversion is told the type of the world's generator: without it, this one would fail.
     crate::nbtio::set(&mut root, crate::nbtio::CONVERTS_FOR, Nbt::String("minecraft:noise".into()));
     // The player's own blocks: every solid block turned to gold, which a regenerated chunk lacks.
+    crate::old_world_tests::age_biomes(&mut root);
+    crate::old_world_tests::rename_key(&mut root, "status", "Status");
     let swapped = age_palette(&mut root, "minecraft:gold_block");
     assert!(swapped > 0, "no block to swap in the chunk");
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gen-old-kept-{}", std::process::id())));

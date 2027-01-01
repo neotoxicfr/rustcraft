@@ -25,7 +25,7 @@ pub(super) fn within_render_distance_of(e: &Entity, d2: f64, view_scale: f64, fu
         "leash_knot" => d2 < 1024.0,
         "block_display" | "item_display" | "text_display" => {
             let range = match e.meta.get(&17) {
-                Some(rc_proto_v777::entity::Meta::Float(v)) => f64::from(*v),
+                Some(rc_packets::entity::Meta::Float(v)) => f64::from(*v),
                 _ => 1.0,
             };
             within(range * 64.0 * view_scale)
@@ -34,14 +34,14 @@ pub(super) fn within_render_distance_of(e: &Entity, d2: f64, view_scale: f64, fu
         "firework_rocket" | "fishing_bobber" => d2 < 4096.0,
         "shulker_bullet" => d2 < 16384.0,
         "fireball" | "small_fireball" | "wind_charge" | "breeze_wind_charge" if young => false,
-        "snowball" | "egg" | "ender_pearl" | "splash_potion" | "lingering_potion" | "experience_bottle"
+        "snowball" | "ice_ball" | "egg" | "ender_pearl" | "splash_potion" | "lingering_potion" | "experience_bottle"
         | "eye_of_ender"
             if young =>
         {
             false
         }
         "fireball" | "small_fireball" | "dragon_fireball" | "wither_skull" | "wind_charge" | "breeze_wind_charge"
-        | "snowball" | "egg" | "ender_pearl" | "splash_potion" | "lingering_potion" | "experience_bottle"
+        | "snowball" | "ice_ball" | "egg" | "ender_pearl" | "splash_potion" | "lingering_potion" | "experience_bottle"
         | "eye_of_ender" => within(size() * 4.0 * 64.0),
         "end_crystal" => objects::beam_target(e).is_some() || within(size() * 64.0 * view_scale),
         _ => within(size() * 64.0 * view_scale),

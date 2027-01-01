@@ -210,7 +210,8 @@ impl PlayerData {
                 Outcome::Failed(failure) => return Err(Error::PlayerNotConverted { path, failure: Box::new(failure) }),
                 Outcome::TooOld(version) => {
                     return Err(Error::Refused(format!(
-                        "player with data version {version}: enter the world first with the official game 26.3"
+                        "player with data version {version}: enter the world first with the official game {}",
+                        rc_data::game::VERSION
                     )));
                 }
             }

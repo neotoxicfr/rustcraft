@@ -47,7 +47,7 @@
         {id: "minecraft:dirt_path", Count: 1b},
         {id: 5, Count: 1b},
         {Count: 1b},
-        {id: "Grass Path", Count: 1b},
+        {id: "minecraft:Grass Path", Count: 1b},
         {id: "somemod:grass_path", Count: 1b},
         {
             id: "minecraft:diamond_pickaxe",

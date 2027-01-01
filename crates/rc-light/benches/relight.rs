@@ -241,7 +241,7 @@ fn print_queues(name: &str, relights: usize, q: &rc_light::stats::Queues) {
 }
 
 fn bench(c: &mut Criterion) {
-    let Some(d) = need(rc_testdata::version_data(), "26.3 data cache") else { return };
+    let Some(d) = need(rc_testdata::version_data(), "game data cache") else { return };
     let t = LightTables::new(&d);
     let mut list = Vec::new();
     if let Some(cap) = need(capture(&d), "reference capture") {

@@ -13,9 +13,9 @@ All heights and constants are 32-bit floats unless stated otherwise.
 
 ### 0.1 Fluid state of a block state
 - Block `minecraft:water` / `minecraft:lava`, property `level` (0..15):
-  - `level` = 0 → source fluid, amount 8, not falling.
-  - `level` = 1..7 → flowing fluid, amount = 8 − `level`, not falling.
-  - `level` ≥ 8 → flowing fluid, amount 8, **falling** (all values 8..15 give the same state).
+  - `level` = 0 → source fluid, amount 8.
+  - `level` = 1..7 → flowing fluid, amount = 8 − `level`.
+  - `level` ≥ 8 → flowing fluid, amount 8: it **falls** (all values 8..15 give the same state).
 - Block with `waterlogged=true` → source water (amount 8). `waterlogged=false` → no fluid.
 - Always-submerged blocks: `minecraft:kelp`, `minecraft:kelp_plant`, `minecraft:seagrass`,
   `minecraft:tall_seagrass`, `minecraft:bubble_column` → source water.
@@ -24,7 +24,8 @@ All heights and constants are 32-bit floats unless stated otherwise.
 Hard-coded on the client side (block state → fluid state table); derivable from block names and properties.
 
 ### 0.2 "Same fluid"
-Source water and flowing water are the same fluid; likewise source lava / flowing lava. Water and lava are different.
+The registry holds `empty`, `water` and `lava`; a state has `source` (true or false) and `level` 1..8. A flowing
+fluid of level 8 is a falling one. Water and lava are different.
 
 ### 0.3 Own height
 Own height = amount / 9.0 (float). Source or falling: 8/9 = 0.8888889.
@@ -155,8 +156,8 @@ All vertices: normal (0, 1, 0), no damage overlay texture.
 3. If f.x == 0 and f.z == 0 (zero flow): **still** texture, UVs:
    NW = (u0, v0), SW = (u0, v1), SE = (u1, v1), NE = (u1, v0).
 4. Otherwise: **flowing** texture, angle a = atan2(f.z, f.x) − π/2 (angle converted to float),
-   s = sin(a) × 0.25, c = cos(a) × 0.25 (sine/cosine from a 65536-entry table, index = (long)(a × 10430.378350470453) & 65535,
-   cos = same table with +16384 before the mask), then:
+   s = sin(a) × 0.25, c = cos(a) × 0.25 (sine/cosine from the 65536-entry table of
+   `movement.md`), then:
    - NW: sprite(0.5 + (−c − s), 0.5 + (−c + s))
    - SW: sprite(0.5 + (−c + s), 0.5 + (c + s))
    - SE: sprite(0.5 + (c + s),  0.5 + (c − s))

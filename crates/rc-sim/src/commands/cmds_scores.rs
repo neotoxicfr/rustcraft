@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use rc_client::Event;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::scores::ScoreEvent;
+use rc_packets::scores::ScoreEvent;
 use rc_text::{Component, HoverEvent};
 
 use super::cmds_basic::Track;

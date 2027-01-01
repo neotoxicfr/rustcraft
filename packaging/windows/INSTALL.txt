@@ -1,9 +1,9 @@
-Rustcraft: Minecraft: Java Edition 26.3 client written in Rust (independent project, not affiliated with Mojang).
+Rustcraft: Minecraft: Java Edition 26.4.1 client written in Rust (independent project, not affiliated with Mojang).
 
 Installation (you must own Minecraft: Java Edition):
-1. In the official launcher, start version 26.3 once, then close it.
+1. In the official launcher, start version 26.4.1 once, then close it.
 2. Put rustcraft.exe in a stable folder (e.g. %LOCALAPPDATA%\rustcraft\bin\).
-3. Launcher > Installations > New installation: version release 26.3; More options >
+3. Launcher > Installations > New installation: version release 26.4.1; More options >
    Java executable > Browse > rustcraft.exe; Create.
 4. Play. The first start prepares the version's data (once).
 

@@ -127,7 +127,6 @@ fn start(sg: &StructureGen, b: &Blocks, (cx, cz): (i32, i32), name: &str, saved:
         sg.defs.iter().position(|d| d.id == id)
     };
     let structure = known(name)?;
-    known(saved.text("id")?)?;
     let born = (saved.int("ChunkX"), saved.int("ChunkZ"));
     let (mut pieces, mut unread) = (Vec::new(), Vec::new());
     for (i, piece) in saved.list("Children").iter().enumerate() {
@@ -231,7 +230,9 @@ fn read_piece(sg: &StructureGen, b: &Blocks, born: (i32, i32), p: Saved) -> Opti
 
 fn fortress_kind(id: &str, p: Saved) -> Option<FKind> {
     Some(match id {
+        // Saved as any other crossing; the only piece at no depth.
         "nestart" => FKind::Start,
+        "nebcr" if p.int("GD") == 0 => FKind::Start,
         "nebcr" => FKind::BridgeCrossing,
         "nebs" => FKind::BridgeStraight,
         "nerc" => FKind::RoomCrossing,
@@ -337,8 +338,8 @@ fn template_piece(sg: &StructureGen, b: &Blocks, id: &str, p: Saved) -> Option<P
         }
         "iglu" => {
             let location = full_id(name);
-            let (pivot, offset) = crate::structure_scattered::known_igloo_part(&location)?;
-            let kind = TKind::Igloo { top: location == crate::structure_scattered::IGLOO_TOP, offset };
+            let (pivot, _) = crate::structure_scattered::known_igloo_part(&location)?;
+            let kind = TKind::Igloo { top: location == crate::structure_scattered::IGLOO_TOP, rise: Default::default() };
             ("igloo", piece(location, Mirror::None, p.rotation("Rot")?, pivot, vec![ignore(b, false)], kind))
         }
         "nefos" => {
@@ -351,7 +352,8 @@ fn template_piece(sg: &StructureGen, b: &Blocks, id: &str, p: Saved) -> Option<P
         "ecp" => {
             let procs = vec![ignore(b, !p.flag("OW"))];
             let location = format!("minecraft:end_city/{name}");
-            ("end_city", piece(location, Mirror::None, p.rotation("Rot")?, [0; 3], procs, TKind::EndCity))
+            let kind = TKind::EndCity { depth: p.int("GD") };
+            ("end_city", piece(location, Mirror::None, p.rotation("Rot")?, [0; 3], procs, kind))
         }
         "wmp" => {
             let procs = vec![ignore(b, false)];

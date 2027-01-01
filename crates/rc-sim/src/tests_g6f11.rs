@@ -11,7 +11,7 @@ use std::sync::Arc;
 use rc_client::{EntityEvent, Event};
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::play::SoundRef;
 
 use crate::blocks::probe::Probe;
 use crate::mobs::species::Kind;
@@ -19,8 +19,8 @@ use crate::newworld::{NewWorld, Preset, create_world};
 use crate::player::Stack;
 
 fn open(tag: &str) -> (Probe, PathBuf) {
-    let data = Arc::new(rc_testdata::version_data().expect("26.3 version data missing"));
-    assert!(crate::registries::client_jar(&data).is_some(), "26.3 client jar missing");
+    let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
+    assert!(crate::registries::client_jar(&data).is_some(), "client jar missing");
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-g6f11-{tag}-{}", std::process::id())));
     let mut w = NewWorld::new(tag);
     w.seed = 1;
@@ -67,7 +67,7 @@ fn sounds(p: &Probe, evs: &[Event]) -> Vec<String> {
         .filter_map(|e| match e {
             Event::Sound(s) => Some(match &s.sound {
                 SoundRef::Id(i) => reg.entries.get(*i as usize).cloned().unwrap_or_default(),
-                SoundRef::Named(n) => n.clone(),
+                SoundRef::Named(n, _) => n.clone(),
             }),
             _ => None,
         })

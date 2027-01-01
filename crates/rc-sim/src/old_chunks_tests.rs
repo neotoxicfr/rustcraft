@@ -24,7 +24,7 @@ struct World {
 
 impl World {
     fn new(tag: usize) -> World {
-        let (data, template, biomes) = template(tag).expect("26.3 data missing (rc-data cache and client jar)");
+        let (data, template, biomes) = template(tag).expect("game data missing (rc-data cache and client jar)");
         let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-am3-old-{tag}-{}", std::process::id())));
         World { data, template, biomes, dir, first: true }
     }
@@ -141,6 +141,33 @@ fn new_terrain_meets_the_old_one() {
     assert_eq!(heights.iter().filter(|&&h| h == 180.0).count(), 8, "{heights:?}");
 }
 
+/// A world of 26.3 is bordered by chunks which only have their biomes: the terrain made there now is
+/// theirs, not that of the biomes this version draws, and the next chunks see them.
+#[test]
+fn a_chunk_with_only_its_biomes_keeps_them() {
+    let world = World::new(87);
+    let (mut w, _rx) = world.worker();
+    let cherry = compound(&[("palette", Nbt::List(vec![text("minecraft:cherry_grove")]))]);
+    let sections = (-4..20).map(|y| compound(&[("Y", Nbt::Byte(y)), ("biomes", cherry.clone())])).collect();
+    let fields = [
+        ("DataVersion", Nbt::Int(5023)),
+        ("status", Nbt::String(String::new())),
+        ("Status", text("minecraft:biomes")),
+        ("sections", Nbt::List(sections)),
+    ];
+    write_plateau(&w, &world.dir, (0, 0), (-60, 60), &fields);
+    w.process(&[(0, 0)]);
+    let cherry = w.dg.biome_names.iter().position(|n| n == "minecraft:cherry_grove").expect("biome") as u16;
+    let of = |p| &w.chunk(p).expect("chunk held").biomes;
+    assert!(of((0, 0)).iter().all(|&b| b == cherry), "biomes drawn again");
+    assert!(!of((1, 0)).contains(&cherry), "the next chunk has its own");
+    // Those of its blocks close to the border come from both.
+    let next = &w.chunk((1, 0)).expect("chunk held").block_biomes;
+    let seen = next.iter().flatten().filter(|s| (0..4096).any(|i| s.get(i) == cherry)).count();
+    assert!(seen > 12, "{seen} sections of the next chunk with a block of cherry grove");
+    assert!(relief(&w, (0, 0)).iter().any(|&h| h != 61), "terrain made");
+}
+
 /// The relief around old chunks does not depend on what was asked first, nor in how many batches.
 #[test]
 fn batches_do_not_change_the_blending() {
@@ -165,8 +192,8 @@ fn batches_do_not_change_the_blending() {
 /// A chunk of before 1.18 left at the step `target` of its generation, `plateau` being its terrain.
 fn write_before_1_18(w: &Worker, dir: &Path, at: (i32, i32), target: &str, more: &[(&str, Nbt)]) -> DecoChunk {
     let mut fields = vec![
-        ("Status", text("minecraft:empty")),
-        ("below_zero_retrogen", compound(&[("target_status", text(target))])),
+        ("status", text("minecraft:empty")),
+        ("retrogen", crate::old_world_tests::below_zero_retrogen(target)),
         ("InhabitedTime", Nbt::Long(1234)),
         ("UpgradeData", compound(&[("Sides", Nbt::Byte(-1))])),
     ];
@@ -190,7 +217,7 @@ fn old_chunks_are_completed_from_the_step_they_had_reached() {
     write_before_1_18(&w, dir, bare, "minecraft:terrain", &[area()]);
     // Its blocks were erased by the conversion, not its biomes.
     let cherry = compound(&[("palette", Nbt::List(vec![text("minecraft:cherry_grove")]))]);
-    let sections = (0..16).map(|y| compound(&[("Y", Nbt::Byte(y)), ("biomes", cherry.clone())])).collect();
+    let sections = (0..16).map(|y| compound(&[("Y", Nbt::Byte(y)), ("noise_biomes", cherry.clone())])).collect();
     write_before_1_18(&w, dir, biomes_only, "minecraft:biomes", &[("sections", Nbt::List(sections))]);
     let all = [finished, decorated, bare, biomes_only];
     // Around them, finished ones: nothing new grows over the border.
@@ -208,7 +235,7 @@ fn old_chunks_are_completed_from_the_step_they_had_reached() {
     for p in all {
         let c = full(&outs, p);
         assert_eq!(c.inhabited_time, 1234, "{p:?}");
-        assert!(c.root.get("UpgradeData").is_some() && c.root.get("below_zero_retrogen").is_none(), "{p:?}");
+        assert!(c.root.get("UpgradeData").is_some() && c.root.get("retrogen").is_none(), "{p:?}");
         assert_eq!(c.root.get("blending_data").is_some(), p != biomes_only, "{p:?}");
     }
     // Blocks above the old bedrock that are not those of the plateau.
@@ -383,7 +410,7 @@ fn a_damaged_chunk_loses_its_recorded_structures() {
         let Some(Nbt::Compound(starts)) = nbtio::get_mut(&mut record, "starts") else { panic!("no starts") };
         starts.push(("other:castle".into(), compound(&[("id", text("other:castle"))])));
         let recorded = || ("structures", record.clone());
-        let status = |s: &str| ("Status", text(s));
+        let status = |s: &str| ("status", text(s));
         let runs = [
             ("sound", vec![recorded()], 0),
             ("sound-bare", vec![], 0),
@@ -426,15 +453,15 @@ fn chunk_sets_hold_squares() {
 fn old_chunks_are_told_from_their_bytes() {
     let of = |fields: &[(&str, Nbt)]| crate::chunk::may_be_old(&nbtio::encode_root(&compound(fields)));
     let current = ("DataVersion", Nbt::Int(crate::chunk::DATA_VERSION));
-    assert!(!of(&[("Status", text("minecraft:full")), current.clone()]));
-    assert!(of(&[("Status", text("minecraft:full"))]), "no version");
-    assert!(of(&[("DataVersion", Nbt::Int(4996))]) && !of(&[("DataVersion", Nbt::Int(4997))]));
+    assert!(!of(&[("status", text("minecraft:full")), current.clone()]));
+    assert!(of(&[("status", text("minecraft:full"))]), "no version");
+    assert!(of(&[("DataVersion", Nbt::Int(5121))]) && !of(&[("DataVersion", Nbt::Int(5122))]));
     assert!(of(&[current.clone(), old_terrain(0, 16)]));
-    assert!(of(&[("below_zero_retrogen", compound(&[])), current.clone()]));
+    assert!(of(&[("retrogen", compound(&[])), current.clone()]));
     // Of this version: read for the structure starts it holds.
     let holds_starts = |starts: &[(&str, Nbt)]| {
         let structures = compound(&[("starts", compound(starts))]);
-        let fields = compound(&[("Status", text("minecraft:full")), current.clone(), ("structures", structures)]);
+        let fields = compound(&[("status", text("minecraft:full")), current.clone(), ("structures", structures)]);
         crate::chunk::holds_starts(&nbtio::encode_root(&fields))
     };
     let start =

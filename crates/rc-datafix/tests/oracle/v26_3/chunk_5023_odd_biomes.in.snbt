@@ -1,0 +1,3 @@
+{DataVersion: 5023, __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"}, Status: "minecraft:full", sections: [
+    {Y: 0b, biomes: 5}, {Y: 1b, biomes: {palette: 5}}, {Y: 2b, biomes: {palette: ["minecraft:plains", 5]}}, {Y: 3b, noise_biomes: {palette: ["desert"]}},
+    {Y: 4b, noise_biomes: {palette: ["desert"]}, biomes: {palette: ["plains"]}}, {Y: 5b, noise_biomes: 7, biomes: {palette: ["plains"]}}, {Y: 6b, noise_biomes: 7, biomes: 8}, {Y: 7b, noise_biomes: {palette: ["desert"]}, biomes: 8}]}

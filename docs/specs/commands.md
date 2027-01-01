@@ -1,4 +1,4 @@
-# Chat commands: tree, parsing, suggestions, display (26.3)
+# Chat commands: tree, parsing, suggestions, display (26.4.1)
 
 Clean-room spec, written from a reading of the decompiled 26.3 client and server (kept outside the repository) and from the known behaviour of the command-parsing library embedded in the client (free library, version 1.3.11, also decompiled outside the repository to verify § 2.2, 2.3, 3.1 and 4.4). Conventions for network types, Components and GUI coordinates: those of `chat.md` (header). Input, history, sending of `chat_command` / `chat_command_signed`, last seen: `chat.md` § 2.2, § 2.4 and § 4; here we only refer to them.
 
@@ -9,7 +9,7 @@ Vocabulary:
 
 ---
 
-## 1. `commands` packet (received, play phase)
+## 1. `commands` packet (received, configuration and play phases)
 
 ### 1.1 Encoding
 
@@ -28,7 +28,7 @@ Node:
 | name | String(32767) | literal and argument |
 | argument type | VarInt = index in the `command_argument_type` registry (§ 1.3) | argument |
 | type properties | depending on the type (§ 1.3) | argument |
-| suggestions identifier | Identifier (String) | argument with flag `0x10` |
+| suggestions | VarInt = index in the `command_suggestion_type` registry, then its properties (§ 1.4) | argument with flag `0x10` |
 
 Flags:
 
@@ -37,7 +37,7 @@ Flags:
 | `0x03` | kind: 0 root, 1 literal, 2 argument (3: treated as root) |
 | `0x04` | executable |
 | `0x08` | redirect present |
-| `0x10` | custom suggestions (identifier present) |
+| `0x10` | custom suggestions (present) |
 | `0x20` | **restricted**: the node requires a permission that a player with no rights at all does not have (§ 4.5) |
 
 Node order on the server side (informative): breadth-first traversal from the root (children, then redirect target), a node already numbered is not taken again. The client does not depend on it.
@@ -46,90 +46,93 @@ Node order on the server side (informative): breadth-first traversal from the ro
 
 - Validation: all nodes must be buildable, resolving redirects first (a node whose target is not yet built waits); if a full pass makes no more progress → "impossible" tree, decoding error (disconnect). A second pass of the same kind then requires every node to be resolvable after all its children: a node that is its own descendant through children alone (a child loop) makes the tree impossible too. Both passes together refuse a loop of redirects alone or of children alone; a loop that goes through a redirect and children (`execute … run` back to the root) is allowed.
 - Recursive resolution from the root with memoisation (cycles through redirects are allowed). A child that resolves to the **root** is not added as a child.
-- Argument type with an unknown index: the node becomes a root… but its properties are not read, so the rest of the packet is misaligned (in practice: decoding error). A client must know all 62 types.
+- Argument type with an unknown index: the node becomes a root… but its properties are not read, so the rest of the packet is misaligned (in practice: decoding error). A client must know all 63 types.
 - Each reception **replaces** the whole tree. The server sends it on entering the game, on every operator level change (§ 4.5), after `/reload` and a few other permission changes.
 - The server only sends the nodes the player **can use** (recursive filtering by permission): a non-operator player receives a reduced tree (`help`, `list`, `me`, `msg`, `teammsg`, `tell`, `tm`, `trigger`, `w`, `random`… depending on the server).
 
-### 1.3 `command_argument_type` registry (26.3, 62 entries)
+### 1.3 `command_argument_type` registry (26.4.1, 63 entries)
 
-Indices are fixed (built-in registry, registration order). Properties encoded after the index:
+Indices are fixed (built-in registry, in the order of the names). Properties encoded after the index (`flags` is a `u8`):
 
 | # | Identifier | Properties |
 |---|---|---|
-| 0 | `brigadier:bool` | — |
-| 1 | `brigadier:float` | `u8` flags (`0x01` min, `0x02` max), then `f32` min if `0x01`, `f32` max if `0x02` (defaults ∓ largest finite 32-bit real) |
-| 2 | `brigadier:double` | same as `f64` (defaults ∓ largest finite `f64`) |
-| 3 | `brigadier:integer` | same as `i32` (defaults `i32::MIN` / `i32::MAX`) |
-| 4 | `brigadier:long` | same as `i64` (defaults `i64::MIN` / `i64::MAX`) |
-| 5 | `brigadier:string` | VarInt: 0 = one word, 1 = phrase (word or quoted string), 2 = greedy (the whole rest) |
-| 6 | `entity` | `u8`: `0x01` single entity only, `0x02` players only |
-| 7 | `game_profile` | — |
-| 8 | `block_pos` | — |
-| 9 | `column_pos` | — |
-| 10 | `vec3` | — |
-| 11 | `vec2` | — |
-| 12 | `block_state` | — |
-| 13 | `block_predicate` | — |
-| 14 | `item_stack` | — |
-| 15 | `item_predicate` | — |
-| 16 | `team_color` | — |
-| 17 | `hex_color` | — |
-| 18 | `component` | — |
-| 19 | `style` | — |
-| 20 | `message` | — |
-| 21 | `nbt_compound_tag` | — |
-| 22 | `nbt_tag` | — |
-| 23 | `nbt_path` | — |
-| 24 | `objective` | — |
-| 25 | `objective_criteria` | — |
-| 26 | `operation` | — |
-| 27 | `particle` | — |
-| 28 | `angle` | — |
-| 29 | `rotation` | — |
-| 30 | `scoreboard_slot` | — |
-| 31 | `score_holder` | `u8`: `0x01` multiple allowed |
-| 32 | `swizzle` | — |
-| 33 | `team` | — |
-| 34 | `item_slot` | — |
-| 35 | `item_slots` | — |
-| 36 | `resource_location` | — |
-| 37 | `function` | — |
-| 38 | `entity_anchor` | — |
-| 39 | `int_range` | — |
-| 40 | `float_range` | — |
-| 41 | `dimension` | — |
-| 42 | `gamemode` | — |
-| 43 | `time` | `i32` minimum (in ticks) |
-| 44 | `resource_or_tag` | Identifier of the target registry |
-| 45 | `resource_or_tag_key` | Identifier of the target registry |
-| 46 | `resource` | Identifier of the target registry |
-| 47 | `resource_key` | Identifier of the target registry |
-| 48 | `resource_selector` | Identifier of the target registry |
-| 49 | `template_mirror` | — |
-| 50 | `template_rotation` | — |
-| 51 | `heightmap` | — |
-| 52 | `loot_table` | — |
-| 53 | `loot_predicate` | — |
-| 54 | `loot_modifier` | — |
-| 55 | `context_float_provider` | — |
-| 56 | `context_int_provider` | — |
-| 57 | `slot_source` | — |
-| 58 | `dialog` | — |
-| 59 | `feature` | — |
-| 60 | `swing_animation` | — |
-| 61 | `uuid` | — |
+| 0 | `angle` | — |
+| 1 | `block_pos` | — |
+| 2 | `block_predicate` | — |
+| 3 | `block_state` | — |
+| 4 | `bool` | — |
+| 5 | `column_pos` | — |
+| 6 | `component` | — |
+| 7 | `context_float_provider` | VarInt = index in the `context_key_set` registry |
+| 8 | `context_int_provider` | VarInt = index in the `context_key_set` registry |
+| 9 | `dialog` | — |
+| 10 | `dimension` | — |
+| 11 | `double` | flags, then min if `0x01`, max if `0x02`, as `f64` (defaults ∓ largest finite) |
+| 12 | `entity` | `u8`: `0x01` single entity only, `0x02` players only |
+| 13 | `entity_anchor` | — |
+| 14 | `feature` | — |
+| 15 | `float` | flags, then min if `0x01`, max if `0x02`, as `f32` (defaults ∓ largest finite) |
+| 16 | `float_range` | — |
+| 17 | `function` | — |
+| 18 | `game_profile` | — |
+| 19 | `gamemode` | — |
+| 20 | `greedy_string` | the whole rest |
+| 21 | `heightmap` | — |
+| 22 | `hex_color` | — |
+| 23 | `int_range` | — |
+| 24 | `integer` | flags, then min if `0x01`, max if `0x02`, as `i32` (defaults `i32::MIN` / `i32::MAX`) |
+| 25 | `item_predicate` | — |
+| 26 | `item_slot` | — |
+| 27 | `item_slots` | — |
+| 28 | `item_stack` | — |
+| 29 | `long` | flags, then min if `0x01`, max if `0x02`, as `i64` (defaults `i64::MIN` / `i64::MAX`) |
+| 30 | `loot_modifier` | VarInt = index in the `context_key_set` registry |
+| 31 | `loot_predicate` | VarInt = index in the `context_key_set` registry |
+| 32 | `loot_table` | VarInt = index in the `context_key_set` registry |
+| 33 | `message` | — |
+| 34 | `nbt_compound_tag` | — |
+| 35 | `nbt_path` | — |
+| 36 | `nbt_tag` | — |
+| 37 | `objective` | — |
+| 38 | `objective_criteria` | — |
+| 39 | `operation` | — |
+| 40 | `particle` | — |
+| 41 | `pattern` | String: regular expression the text must match from the cursor on; bool, then the refusal text (component) if true |
+| 42 | `quoted_string` | phrase: word or quoted string |
+| 43 | `resource` | Identifier of the target registry |
+| 44 | `resource_location` | — |
+| 45 | `resource_or_tag` | Identifier of the target registry |
+| 46 | `resource_selector` | Identifier of the target registry |
+| 47 | `rotation` | — |
+| 48 | `score_holder` | bool: multiple allowed |
+| 49 | `scoreboard_slot` | — |
+| 50 | `slot_source` | VarInt = index in the `context_key_set` registry |
+| 51 | `style` | — |
+| 52 | `swing_animation` | — |
+| 53 | `swizzle` | — |
+| 54 | `team` | — |
+| 55 | `team_color` | — |
+| 56 | `template_mirror` | — |
+| 57 | `template_rotation` | — |
+| 58 | `time` | flags, then min if `0x01`, max if `0x02`, as `i32`, in ticks |
+| 59 | `uuid` | — |
+| 60 | `vec2` | bool: whole numbers are centred on the block |
+| 61 | `vec3` | bool: whole numbers are centred on the block |
+| 62 | `word` | one word |
 
 Registry identifier = String `namespace:path` (e.g. `minecraft:enchantment`, `minecraft:worldgen/structure`).
 
-### 1.4 Suggestion identifiers
+### 1.4 Suggestion types
 
-| Identifier | Computation on the client |
-|---|---|
-| `minecraft:ask_server` | request to the server (§ 3.2) |
-| `minecraft:available_sounds` | identifiers of the sound events known to the client (`sounds.json` loaded), "resource" filtering (§ 3.4) |
-| `minecraft:summonable_entities` | entity types of the registry that are enabled and summonable, with tooltip = translated name of the type |
-| `minecraft:post_effects` | post-processing effects known to the client |
-| any other identifier | treated as `ask_server` |
+| # | Identifier | Computation on the client |
+|---|---|---|
+| 0 | `ask_server` | request to the server (§ 3.2) |
+| 1 | `available_sounds` | identifiers of the sound events known to the client (`sounds.json` loaded), "resource" filtering (§ 3.4) |
+| 2 | `summonable_entities` | entity types of the registry that are enabled and summonable, with tooltip = translated name of the type |
+| 3 | `post_effects` | post-processing effects known to the client |
+| 4 | `literal` | the words that follow: VarInt n, then n × String |
+
+An unknown index is a decoding error.
 
 In practice, a vanilla server puts `ask_server` on every argument whose suggestions depend on server state (functions, objectives, score holders, attributes, bossbars, data sets…).
 
@@ -432,6 +435,7 @@ Rules and rendering: `chat.md` § 1.5 (compacted signature; removal from the def
 ### 6.4 Commands added by S9 (`cmds_s9a.rs` … `cmds_s9d.rs`, `lan/mod.rs`)
 - `advancement grant|revoke <targets> only|from|until|through|everything` (+ criterion for `only`): same "one / several" messages as the game (`commands.advancement.<action>.<mode>.to.<one|many>.<success|failure>`); `from` = the advancement and its descendants, `until` = its ancestors and itself, `through` = both.
 - `stopwatch create|query|restart|remove`: real milliseconds; file `data/minecraft/stopwatches.dat`. `dialog show|clear`, `waypoint list|modify` (colour, style), `ride mount|dismount`, `spectate`, `spreadplayers` (random attempts like the game, teams together), `fillbiome` (chunks resent), `datapack list|enable|disable|create` (pack format 121), `reload`.
+- Slots of `item` and of `execute if|unless items|slots`: a name of the slot table, or a slot source (of a pack, or written in place). A source is walked from the slots it starts from (`slot_range`: the entity or the container named; `source: this`, the entity that runs the command); each slot meets the innermost filter or limit first, with what it holds at that moment. A limit counts the slots that reach it, over all the terms of a `group`. `contents` goes into the stack: its slots are written in place, then stacks are added at the end while some are left (container: 256 slots; bundle: its weight, identical stacks put together afterwards; charged projectiles: 1024). No slot chosen: `commands.item.<target|source>.no_such_slot`, or `….unnamed` for a source written in place; `item override` takes an empty source. `item modify` also goes over the empty slots (26.4.1).
 - `item replace|modify` (item modifiers from the jar and the world), `loot` all sources (`loot`, `kill`, `mine`, `fish`) and targets (`give`, `spawn`, `insert`, `replace block|entity`), `attribute … base get|set|reset` and `modifier add|remove|value get`.
 - `place feature` (decoration placed over a region of 3×3 chunks, `rc-worldgen`; a feature written inline is checked by the server when it reads the command, functions included), `place template` (templates from the jar and the world, rotation, mirror, integrity; the chunks of the template's box as stored must be loaded, those the turned or mirrored template reaches are loaded, as the game loads the chunks it writes into; `commands.place.template.failed`: empty template, or a reached chunk can be neither read nor generated, nothing written then).
 - `place structure <structure> [<pos>]`: start generated at the position's chunk (placement rules and biome ignored), every chunk of its box loaded (`argument.pos.unloaded` otherwise), then placed chunk by chunk, success `commands.place.structure.success`. `commands.place.structure.invalid`: unknown structure; `commands.place.structure.failed`: no valid start there, or a chunk its pieces reach can be neither read nor generated (nothing is written then).

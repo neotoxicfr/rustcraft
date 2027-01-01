@@ -11,7 +11,7 @@ use crossbeam_channel::Receiver;
 use hashbrown::{HashMap, HashSet};
 use rc_data::Bound;
 use rc_net::FrameEncoder;
-use rc_proto_v777::play::relative;
+use rc_packets::play::relative;
 
 use super::*;
 use crate::link::Sink;
@@ -145,10 +145,6 @@ impl Player {
             let phase = self.wired.phase();
             let line = self.names.line(phase, Bound::ToClient, &packet);
             lines.push_str(&line);
-            if phase == rc_data::Phase::Login && packet_id(&packet) == Some(self.wired.conn.link.ids.login_compression)
-            {
-                self.enc.set_compression(read_varint(&mut Reader::new(&packet[1..])).map_err(|e| e.to_string())?);
-            }
             let short = |line: &str| line.chars().take(200).collect::<String>();
             self.gone = self.wired.read(&packet).map_err(|e| format!("{e}: {}", short(&line)))? != Flow::Next;
             for e in self.wired.events.try_iter().collect::<Vec<_>>() {
@@ -201,6 +197,10 @@ impl Player {
             ];
             if let Some(t) = turns.iter().find(|t| t.0 == self.sending && packet_id(&p) == Some(t.1)) {
                 self.sending = t.2;
+                // In force right after the packet that acknowledges the end of the login.
+                if t.0 == rc_data::Phase::Login && self.wired.conn.compressed {
+                    self.enc.set_compression(self.wired.conn.compression);
+                }
             }
         }
         Ok((lines, wire))

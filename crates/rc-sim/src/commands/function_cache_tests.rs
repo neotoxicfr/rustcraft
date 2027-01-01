@@ -12,7 +12,7 @@ use std::path::Path;
 use super::paths::CommandPaths;
 use crate::blocks::probe::Probe;
 
-const MCMETA: &str = r#"{"pack":{"description":"fc","pack_format":121,"min_format":121,"max_format":121}}"#;
+const MCMETA: &str = r#"{"pack":{"description":"fc","pack_format":129,"min_format":129,"max_format":129}}"#;
 
 const FUNCTIONS: &[(&str, &str)] = &[
     (

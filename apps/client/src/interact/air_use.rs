@@ -2,7 +2,7 @@
 //! stack itself, without waiting for the server (which sends the thrown entity and its sound).
 
 use rc_physics::ray::Fluids;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 use super::UseRes;
 use crate::inventory::PlayerInventory;
@@ -28,7 +28,7 @@ impl AtOnce {
     /// stack teaches recipes.
     pub(super) fn of(item: &str, gliding: bool, portal_frame: bool, recipes: bool) -> Option<AtOnce> {
         Some(match item.strip_prefix("minecraft:").unwrap_or(item) {
-            "snowball" | "egg" | "blue_egg" | "brown_egg" | "ender_pearl" | "splash_potion" | "lingering_potion"
+            "snowball" | "ice_ball" | "egg" | "blue_egg" | "brown_egg" | "ender_pearl" | "splash_potion" | "lingering_potion"
             | "experience_bottle" | "wind_charge" => AtOnce::Thrown,
             "knowledge_book" if recipes => AtOnce::Thrown,
             "knowledge_book" => AtOnce::Spent,
@@ -143,7 +143,7 @@ mod tests {
         const HELD: usize = 36;
         let left_of_ten = |infinite: bool| {
             let mut inv = PlayerInventory::default();
-            let coal = rc_proto_v777::item::ItemStack { item: 1, count: 10, added: Vec::new(), removed: Vec::new() };
+            let coal = rc_packets::item::ItemStack { item: 1, count: 10, added: Vec::new(), removed: Vec::new() };
             inv.menu[HELD] = Some(coal);
             let mut fuel = 0;
             for _ in 0..10 {

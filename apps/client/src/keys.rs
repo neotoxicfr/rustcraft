@@ -69,6 +69,7 @@ pub const CHAT: usize = 11;
 pub const PLAYERLIST: usize = 12;
 pub const PICK: usize = 13;
 pub const COMMAND: usize = 14;
+pub const FRIENDS: usize = 15;
 pub const SOCIAL: usize = 16;
 pub const TOGGLE_GUI: usize = 17;
 pub const SPECTATOR_SHADER: usize = 18;
@@ -79,18 +80,21 @@ pub const FULLSCREEN: usize = 22;
 pub const SPECTATOR_OUTLINES: usize = 23;
 pub const SPECTATOR_HOTBAR: usize = 24;
 pub const SWAP: usize = 25;
-pub const SAVE_TOOLBAR: usize = 26;
-pub const LOAD_TOOLBAR: usize = 27;
-pub const ADVANCEMENTS: usize = 28;
-pub const QUICK_ACTIONS: usize = 29;
-pub const HOTBAR: usize = 32;
+/// Repeats the last recipe or trade in the screens that have one.
+pub const REPEAT_RECIPE: usize = 26;
+pub const SAVE_TOOLBAR: usize = 27;
+pub const LOAD_TOOLBAR: usize = 28;
+pub const ADVANCEMENTS: usize = 29;
+pub const QUICK_ACTIONS: usize = 30;
+pub const HOTBAR: usize = 33;
 /// Game assignments tracked here (the F3 debug keys stay in `debug_keys.rs`).
-const N: usize = 41;
+const N: usize = 42;
 /// Screen, or menu of the spectator, that an action asks for in the game.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Opens {
     Advancements,
     Social,
+    Friends,
     SpectatorMenu,
 }
 
@@ -99,13 +103,14 @@ pub(crate) fn opens(i: usize) -> Option<Opens> {
     match i {
         ADVANCEMENTS => Some(Opens::Advancements),
         SOCIAL => Some(Opens::Social),
+        FRIENDS => Some(Opens::Friends),
         SPECTATOR_HOTBAR => Some(Opens::SpectatorMenu),
         _ => None,
     }
 }
 
-const DEBUG_OVERLAY: usize = 30;
-const DEBUG_MODIFIER: usize = 31;
+const DEBUG_OVERLAY: usize = 31;
+const DEBUG_MODIFIER: usize = 32;
 
 /// Named key (`key.keyboard.w`, `key.mouse.left`, `key.mouse.4`…); `None` if free.
 pub fn parse(name: &str) -> Option<Input> {
@@ -267,13 +272,13 @@ impl Binds {
         self.bound[i] == Some(inp)
     }
 
-    /// Hotbar slots an input swaps the hovered one with in a container screen: 40 (the offhand) alone,
-    /// else those of every hotbar key it is bound to.
+    /// Hotbar slot an input swaps the hovered one with in a container screen: 40 (the offhand), else
+    /// that of the first hotbar key it is bound to.
     pub fn screen_swaps(&self, inp: Input) -> Vec<i8> {
         if self.is(SWAP, inp) {
             return vec![40];
         }
-        (0..9i8).filter(|&i| self.is(HOTBAR + i as usize, inp)).collect()
+        (0..9i8).find(|&i| self.is(HOTBAR + i as usize, inp)).into_iter().collect()
     }
 
     /// Slot swapped by a key typed in the search field of the creative inventory: a digit, of the main
@@ -459,7 +464,8 @@ impl App {
         false
     }
 
-    /// Global keys (all screens, except F3 held): fullscreen and screenshot.
+    /// Global keys (all screens, except F3 held): fullscreen, screenshot, and the friends list over the
+    /// title screen and the pause menu.
     fn global_input(&mut self, inp: Input) -> bool {
         if self.debug.modifier_down {
             return false;
@@ -475,7 +481,7 @@ impl App {
             self.take_screenshot();
             return true;
         }
-        false
+        self.binds.is(FRIENDS, inp) && self.friends_key_in_menus()
     }
 
     /// Window closing: refused if Alt+F4 is held and `quitShortcuts` disabled.
@@ -607,6 +613,7 @@ impl App {
                     self.debug.modifier_down = false;
                 }
                 Some(Opens::Social) => self.social_key(),
+                Some(Opens::Friends) => self.friends_key(),
                 Some(Opens::SpectatorMenu) => self.act.spectator_press(),
                 None => {}
             },
@@ -778,7 +785,8 @@ mod tests {
             (PLAYERLIST, "key.playerlist"),
             (PICK, "key.pickItem"),
             (COMMAND, "key.command"),
-            (SOCIAL, "key.socialInteractions"),
+            (FRIENDS, "key.friends"),
+            (SOCIAL, "key.otherPlayers"),
             (TOGGLE_GUI, "key.toggleGui"),
             (SPECTATOR_SHADER, "key.toggleSpectatorShaderEffects"),
             (SCREENSHOT, "key.screenshot"),
@@ -788,6 +796,7 @@ mod tests {
             (SPECTATOR_OUTLINES, "key.spectatorOutlines"),
             (SPECTATOR_HOTBAR, "key.spectatorHotbar"),
             (SWAP, "key.swapOffhand"),
+            (REPEAT_RECIPE, "key.repeatRecipeOrTrade"),
             (SAVE_TOOLBAR, "key.saveToolbarActivator"),
             (LOAD_TOOLBAR, "key.loadToolbarActivator"),
             (ADVANCEMENTS, "key.advancements"),

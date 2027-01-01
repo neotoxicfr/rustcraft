@@ -1,8 +1,8 @@
 {
     block_entities: [
-        {CustomName: ["184467440737095516160"], id: "minecraft:banner"},
+        {CustomName: [], id: "minecraft:banner"},
         {
-            CustomName: {text: "a", n: ["184467440737095516160", 1.8446744e+19f, "1844674407370955161600"]},
+            CustomName: {text: "a", n: [1.8446744e+20f, 1.8446744e+19f, 1.8446744e+21f]},
             id: "minecraft:banner"
         },
         {CustomName: "null x", id: "minecraft:banner"},

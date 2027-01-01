@@ -10,7 +10,7 @@ use crate::mobs::recent::vibration::Src;
 use crate::player::Stack;
 use crate::server::Server;
 
-/// The vehicle kind of a boat or raft item.
+/// The vehicle kind of a boat or raft, item or entity type (both have the same names).
 pub(crate) fn boat_kind_of_item(id: &str) -> Option<CKind> {
     super::BoatType::from_name(id).map(CKind::Boat)
 }

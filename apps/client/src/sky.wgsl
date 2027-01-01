@@ -5,7 +5,8 @@
 struct Sky {
     mvp: mat4x4<f32>,
     color: vec4<f32>,
-    // Celestial bodies: texture layer in x. Clouds: mesh origin (xyz), end of the fog (w).
+    // Celestial bodies: texture layer in x. Clouds: mesh origin (xyz), end of the fog (w). What hides the
+    // bottom of the sky: angles where it starts and ends (`mvp`: from the screen to the view).
     extra: vec4<f32>,
 };
 
@@ -82,6 +83,29 @@ fn vs_star(@location(0) p: vec3<f32>) -> V {
 @fragment
 fn fs_star(i: V) -> @location(0) vec4<f32> {
     return i.color;
+}
+
+// What hides the bottom of the sky, by the angle over the horizon, in degrees.
+struct Occluder {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) towards: vec3<f32>,
+};
+
+@vertex
+fn vs_occluder(@builtin(vertex_index) v: u32) -> Occluder {
+    let at = vec2<f32>(f32((v << 1u) & 2u), f32(v & 2u)) * 2.0 - 1.0;
+    // Between two depths: the bobbing of the view moves the eye.
+    let near = u.mvp * vec4<f32>(at, 1.0, 1.0);
+    let far = u.mvp * vec4<f32>(at, 0.0, 1.0);
+    return Occluder(vec4<f32>(at, 0.0, 1.0), far.xyz / far.w - near.xyz / near.w);
+}
+
+@fragment
+fn fs_occluder(i: Occluder) -> @location(0) vec4<f32> {
+    let angle = degrees(asin(clamp(normalize(i.towards).y, -1.0, 1.0)));
+    // `smoothstep` by hand: it starts higher than it ends.
+    let t = clamp((angle - u.extra.x) / (u.extra.y - u.extra.x), 0.0, 1.0);
+    return vec4<f32>(u.color.rgb, t * t * (3.0 - 2.0 * t));
 }
 
 // Clouds: face factor × color, alpha faded by the spherical distance (no shift

@@ -1,7 +1,7 @@
 {
     ShoulderEntityLeft: {Variant: 1, id: "minecraft:parrot"},
     recipeBook: {
-        recipes: ["minecraft:stick", "minecraft:torch", "Bad Name", "minecraft:"],
+        recipes: ["minecraft:stick", "minecraft:torch", "minecraft:Bad Name", "minecraft:"],
         toBeDisplayed: ["stick", 5]
     },
     RootVehicle: {Entity: {id: "minecraft:boat"}, Attach: [L; 1, 2]},

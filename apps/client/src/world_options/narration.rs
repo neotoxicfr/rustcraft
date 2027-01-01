@@ -18,7 +18,6 @@ pub(crate) fn narrate(id: Id, gui: &Gui, w: &World, panel: &mut Panel, title: &s
             &t(gui, "editGamerule.inGame.discardChanges.message"),
         ]),
         Id::Confirm(Confirm::Link) => out.title(&[&t(gui, "chat.link.confirmTrusted"), &w.url]),
-        Id::Social => out.title(&[title, &w.server_label(gui)]),
         _ => out.title(&[title]),
     }
     if id == Id::WorldOptions {
@@ -81,26 +80,21 @@ pub(super) fn name_rule(control: &mut Widget, gui: &Gui, name_key: &str, value: 
     });
 }
 
-/// Before the buttons of a player: the name, then the state if there is one.
-pub(super) fn player_row(gui: &Gui, w: &World, player: u128, is_hidden: bool) -> String {
-    let online = w.players.iter().any(|x| x.uuid == player);
-    let status = social_status(rc_client::session::is_blocked_last_known(player), is_hidden, online);
-    let status = status.map_or_else(String::new, |k| format!("{}, ", t(gui, k)));
-    format!("{}, {status}", w.name_of(player))
-}
-
 /// Said when a page of players shown has none: nobody found (unless the text is being typed), or
-/// nobody hidden or blocked. Hidden counts whoever was hidden since the start, gone or not: the page then
+/// nobody muted or blocked. Muted counts whoever was muted since the start, gone or not: the page then
 /// shows its text without a word; blocked only counts the players online.
 pub(super) fn empty_page(gui: &Gui, w: &World, search: &str, typing: bool) -> Option<String> {
     let hidden = rc_client::chat::hidden_players();
     let all = w.social_players(w.social_page, &hidden);
-    let needle = search.to_lowercase();
+    let needle = search.trim().to_lowercase();
     let found = all.iter().any(|p| p.name.to_lowercase().contains(&needle));
     let key = match w.social_page {
-        _ if !needle.is_empty() && !found && !typing => "gui.socialInteractions.search_empty",
-        1 if hidden.is_empty() => "gui.socialInteractions.empty_hidden",
-        2 if all.is_empty() => "gui.socialInteractions.empty_blocked",
+        _ if !search.is_empty() && !found && !typing => "gui.player_interactions.search.no_results",
+        1 if hidden.is_empty() => "gui.player_interactions.empty_muted",
+        2 if all.is_empty() => {
+            let link = t(gui, "gui.player_interactions.empty_blocked.link");
+            return Some(tr(&gui.lang, "gui.player_interactions.empty_blocked", &[link]));
+        }
         _ => return None,
     };
     Some(t(gui, key))

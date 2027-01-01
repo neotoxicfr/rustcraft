@@ -324,7 +324,8 @@ fn aquatic_saved_and_reloaded() {
     eprintln!("drowned {dn:?}\nelder {el:?}");
     let dn = dn.expect("drowned saved");
     assert_eq!(crate::nbtio::int(dn, "IsBaby"), Some(1));
-    assert_eq!(crate::nbtio::int(dn, "DrownedConversionTime"), Some(-1));
+    // It drowns no further: since 26.4.1 nothing is written of it.
+    assert_eq!(crate::nbtio::int(dn, "DrownedConversionTime"), None);
     // Shell dropped for sure: chance kept at save.
     assert_eq!(dn.get("drop_chances"), Some(&Nbt::Compound(vec![("offhand".into(), Nbt::Float(2.0))])));
     let mut back = p.s.new_mob(Kind::Drowned, [0.0; 3], 0.0);
@@ -484,7 +485,7 @@ fn announced_glint(p: &Probe) -> bool {
     assert_eq!(created, 1, "one projectile announced");
     events.iter().any(|e| {
         matches!(e, Event::Entity(EntityEvent::Data { values, .. })
-            if values.contains(&(12, rc_proto_v777::entity::Meta::Bool(true))))
+            if values.contains(&(12, rc_packets::entity::Meta::Bool(true))))
     })
 }
 

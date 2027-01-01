@@ -58,7 +58,7 @@ fn bench_command_suggestions() {
 #[test]
 #[ignore = "micro-bench: run alone with --ignored --nocapture"]
 fn bench_level_packet_decoded_against_cloned() {
-    let data = rc_testdata::version_data().expect("26.3 version data missing");
+    let data = rc_testdata::version_data().expect("version data missing");
     let path = rc_data::commands_path(&data.version);
     let decoded = crate::commands::load_levels_with(&path, false, true);
     let bytes_only = crate::commands::load_levels_with(&path, true, true);

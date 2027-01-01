@@ -4,7 +4,7 @@
 
 use rc_proto::nbt::Nbt;
 use rc_proto::varint::write_varint;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 use crate::hud::HotbarItems;
 use crate::inventory::PlayerInventory;
@@ -191,7 +191,7 @@ impl TooltipWorld {
             ),
             (
                 "stack hiding its whole tooltip",
-                self.stack("minecraft:diamond_sword", vec![("tooltip_display", vec![1, 0])]),
+                self.stack("minecraft:diamond_sword", vec![("tooltip_display", vec![1, 1, 0])]),
             ),
         ]
     }
@@ -202,7 +202,7 @@ impl TooltipWorld {
 
     /// `tooltip_display` hiding the named component types (tooltip itself shown).
     fn hidden(&self, components: &[&str]) -> Vec<u8> {
-        let mut bytes = vec![0];
+        let mut bytes = vec![1, 0];
         write_varint(&mut bytes, components.len() as i32);
         for name in components {
             write_varint(&mut bytes, i32::from(self.ids.of(name).expect("component type")));

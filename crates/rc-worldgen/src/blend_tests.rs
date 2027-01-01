@@ -202,7 +202,7 @@ fn edges_are_read_from_the_blocks() {
             *biome = (i / 16) as u16;
         }
         let terrain = OldTerrain { min_section: 0, max_section: 16, heights: None };
-        let old = OldChunk::read(terrain.clone(), &c, N, true, b, &blocks);
+        let old = OldChunk::read(terrain.clone(), &c, N, OldStage::Full, b, &blocks);
         assert_eq!(old.heights[..4], [h as f32; 4]);
         assert_eq!(old.heights[4], NO_HEIGHT);
         assert_eq!(old.heights().expect("computed")[0], h as f32);
@@ -215,6 +215,63 @@ fn edges_are_read_from_the_blocks() {
         assert_eq!((edge.biomes.len(), edge.biomes[0], edge.biomes[63]), (64, 16, 79));
         // Heights already saved are taken as they are.
         let saved = OldTerrain { heights: Some([70.0; 16]), ..terrain };
-        assert_eq!(OldChunk::read(saved, &c, N, true, b, &blocks).heights, [70.0; 16]);
+        assert_eq!(OldChunk::read(saved, &c, N, OldStage::Full, b, &blocks).heights, [70.0; 16]);
+    }
+}
+
+/// Biomes of the sides of an old chunk: from its decoration on it gives those of its blocks, two
+/// further on each axis, and past its side those of the other side; before that those of its cells.
+#[test]
+fn the_sides_of_an_old_chunk_give_their_biomes() {
+    let Some(w) = world_data() else { return };
+    let b = &*w.blocks;
+    let blocks = EdgeBlocks::new(b);
+    let mut c = DecoChunk::new(0, 0, 0, 16);
+    for (i, biome) in c.biomes.iter_mut().enumerate() {
+        *biome = 100 + (i % 4) as u16;
+    }
+    // The biome of a block is its x, plus 20 per layer.
+    let each = (0..4096).map(|i| (i & 15) as u16 + 20 * (i >> 8) as u16).collect();
+    c.block_biomes = vec![Some(crate::biome::SectionBiomes::Each(each))];
+    let terrain = OldTerrain { min_section: 0, max_section: 1, heights: Some([4.0; 16]) };
+    let of_blocks = ([42, 122, 202, 282], [41, 121, 201, 281]);
+    for (stage, (near, far)) in [
+        (OldStage::Full, of_blocks),
+        (OldStage::Decorated, of_blocks),
+        (OldStage::Undecorated, ([100; 4], [103; 4])),
+    ] {
+        let old = OldChunk::read(terrain.clone(), &c, W, stage, b, &blocks);
+        assert_eq!(*old.edges[4].as_ref().expect("west side").biomes, near, "west, {stage:?}");
+        let old = OldChunk::read(terrain.clone(), &c, E, stage, b, &blocks);
+        assert_eq!(*old.edges[12].as_ref().expect("east side").biomes, far, "east, {stage:?}");
+    }
+}
+
+/// The surface of an old chunk is looked for from its generation height map as long as it has one:
+/// what was put above since does not count. A full chunk has none, nor one whose file lacks it.
+#[test]
+fn the_height_of_an_old_chunk_starts_from_its_generation_map() {
+    let Some(w) = world_data() else { return };
+    let b = &*w.blocks;
+    let blocks = EdgeBlocks::new(b);
+    let stone = b.default_state(b.block_id("stone").expect("stone"));
+    let mut c = DecoChunk::new(0, 0, 0, 32);
+    c.blocks.fill(b.default_state(b.k.air));
+    for y in (0..11).chain([20]) {
+        let i = c.index(0, y, 4);
+        c.blocks[i] = stone;
+    }
+    c.heights[Hm::WorldSurfaceWg as usize] = [11; 256];
+    let terrain = OldTerrain { min_section: 0, max_section: 2, heights: None };
+    for (without, stage, height) in [
+        (false, OldStage::Undecorated, 10.0),
+        (false, OldStage::Decorated, 10.0),
+        (false, OldStage::Full, 20.0),
+        (true, OldStage::Decorated, 20.0),
+        (true, OldStage::Undecorated, 20.0),
+    ] {
+        c.without_generation_surface = without;
+        let old = OldChunk::read(terrain.clone(), &c, W, stage, b, &blocks);
+        assert_eq!(old.heights[4], height, "{stage:?}, without its map {without}");
     }
 }

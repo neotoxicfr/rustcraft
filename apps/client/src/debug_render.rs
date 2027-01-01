@@ -67,7 +67,7 @@ pub enum Layer {
 }
 
 /// Segment lists: opaque depth, translucent depth, opaque front, translucent
-/// front, crosshair, then fishing lines and opaque points, both of the depth.
+/// front, crosshair, then fishing lines and opaque points, both of the depth: the points read it and do not write it.
 const OPAQUE: usize = 0;
 const TRANSLUCENT: usize = 1;
 const FRONT_OPAQUE: usize = 2;
@@ -496,7 +496,7 @@ impl DebugLines {
         }
         by_packs(Family::WorldText, Place::Last, pass);
         if !by_packs(Family::Debug, Place::Traces, pass) {
-            self.draw_segments(pass, POINTS, 0);
+            self.draw_segments(pass, POINTS, 1);
         }
         if !(lines && self.packs_may_draw_cubes()) {
             self.show_air.draw(pass, &self.bind);
@@ -939,7 +939,7 @@ impl DebugLines {
             texts(pass);
         }
         if !by_packs(Family::Debug, Place::Traces, pass) {
-            self.draw_segments(pass, POINTS, 0);
+            self.draw_segments(pass, POINTS, 1);
         }
         if !self.opaque_faces {
             faces(pass);
@@ -1264,7 +1264,7 @@ pub fn fill(r: &mut crate::render::Renderer, s: &Scene<'_>, in_view: &FrameVisib
 /// The frame carries a map (the box then covers the whole block).
 pub(crate) fn framed_map(e: &Entity, ids: &crate::stack::ComponentIds) -> bool {
     matches!(e.kind.as_str(), "item_frame" | "glow_item_frame")
-        && matches!(e.meta.get(&9), Some(rc_proto_v777::entity::Meta::Item(Some(st)))
+        && matches!(e.meta.get(&9), Some(rc_packets::entity::Meta::Item(Some(st)))
             if st.count > 0 && crate::maps::map_id(ids, st).is_some())
 }
 
@@ -2152,7 +2152,7 @@ pub(crate) mod tests {
     /// Test entity of a given kind (type id 0), spawned at the origin.
     pub(crate) fn test_entity(kind: &str) -> Entity {
         let mut all = crate::entities::Entities { type_names: vec![format!("minecraft:{kind}")], ..Default::default() };
-        let add = rc_proto_v777::entity::AddEntity {
+        let add = rc_packets::entity::AddEntity {
             id: 1,
             uuid: 1,
             kind: 0,

@@ -230,6 +230,54 @@ fn silent_mobs_make_no_world_events() {
     finish(p, dir);
 }
 
+/// What an entity changes in a tick reaches the clients in that tick. Before 26.4: at the next one.
+#[test]
+fn a_change_is_sent_in_the_tick_that_made_it() {
+    let (mut p, dir) = open("m15-same-tick");
+    p.s.sent.insert((0, 0));
+    cmd(&mut p, "summon minecraft:tnt 4.5 -60 8.5 {fuse:40}");
+    game_ticks(&mut p, 3);
+    let _ = p.take_events();
+    game_ticks(&mut p, 1);
+    let fuses: Vec<_> = p.take_events().into_iter().filter_map(|e| match e {
+        Event::Entity(EntityEvent::Data { values, .. }) => values.into_iter().find(|v| v.0 == 8).map(|v| v.1),
+        _ => None,
+    }).collect();
+    assert_eq!(fuses, [rc_packets::entity::Meta::Int(36)]);
+    cmd(&mut p, "kill @e[type=minecraft:tnt]");
+
+    cmd(&mut p, "summon minecraft:item 4.5 -50 8.5 {Item:{id:\"minecraft:stone\"}}");
+    let _ = p.take_events();
+    game_ticks(&mut p, 1);
+    let item = &p.s.life.drops[0];
+    let (id, vel) = (item.id, item.vel);
+    assert!(vel[1] < 0.0, "the item does not fall");
+    let told: Vec<_> = p.take_events().into_iter().filter_map(|e| match e {
+        Event::Entity(EntityEvent::Motion { id: of, velocity }) if of == id => Some(velocity[1]),
+        _ => None,
+    }).collect();
+    assert_eq!(told.len(), 1, "{told:?}");
+    close(told[0], vel[1], "velocity sent");
+    finish(p, dir);
+}
+
+/// The explosion of a silent creeper or primed TNT comes without its sound.
+#[test]
+fn a_silent_explosion_has_no_sound() {
+    let (mut p, dir) = open("m15-explosion");
+    cmd(&mut p, "gamerule minecraft:mob_griefing false");
+    for entity in ["creeper", "tnt"] {
+        for (tag, sounds) in [("", [true]), (",Silent:1b", [false])] {
+            let _ = p.take_events();
+            cmd(&mut p, &format!("summon minecraft:{entity} 8.5 -60 8.5 {{fuse:1s,Fuse:1s,ignited:1b{tag}}}"));
+            game_ticks(&mut p, 40);
+            let heard = |e: &Event| if let Event::Explode(x) = e { Some(x.sound.is_some()) } else { None };
+            assert_eq!(p.take_events().iter().filter_map(heard).collect::<Vec<_>>(), sounds, "{entity}{tag}");
+        }
+    }
+    finish(p, dir);
+}
+
 /// Same rule for a conversion (the silence is handed over to the mob it becomes), a cure and a fed
 /// strider. Before: always heard.
 #[test]
@@ -287,6 +335,20 @@ fn warden_keeps_the_anger_of_an_unloaded_suspect() {
     p.s.wardens_remember(uuid);
     let anger = &the(&p, Kind::Warden).rec.anger;
     assert!(anger.suspects.is_empty() && anger.by_uuid.iter().any(|s| s.0 == uuid), "left with a guest: {anger:?}");
+    finish(p, dir);
+}
+
+/// Who breaks a decoration near a warden is heard, even with a shot; an armor stand that dies is a
+/// living thing no warden targets. 26.3 only heard the projectile.
+#[test]
+fn a_warden_hears_who_broke_a_frame_not_the_end_of_a_stand() {
+    use crate::mobs::recent::{vibration::Src, warden};
+    let (mut p, dir) = open("m15-broken");
+    let w = p.s.new_mob(Kind::Warden, [4.5, -60.0, 0.5], 0.0);
+    let broken = |stand| Src::Broken { by: Some(Ent::Player), stand };
+    assert!(warden::can_receive_vibration(&p.s, &w, Some(broken(false))), "frame");
+    assert!(!warden::can_receive_vibration(&p.s, &w, Some(broken(true))), "stand");
+    assert_eq!(broken(false).responsible(), Some(Ent::Player), "who is blamed");
     finish(p, dir);
 }
 

@@ -201,7 +201,7 @@ mod tests {
     fn report_follows_the_game_layout() {
         let at = ["src/main.rs:10:5".to_owned()];
         let c = Crash { title: "Unexpected error", error: "panic: boom\n\tat src/main.rs:10:5", thread: "main", at: &at };
-        let sys = [("Minecraft Version".to_owned(), "26.3".to_owned()), ("CPUs".to_owned(), "8".to_owned())];
+        let sys = [("Minecraft Version".to_owned(), rc_data::game::VERSION.to_owned()), ("CPUs".to_owned(), "8".to_owned())];
         let text = format(&c, &sys, "2026-10-24 12:00:00", 3);
         let want = format!(
             "---- Minecraft Crash Report ----\n// A panic, but a polite one.\n\n\
@@ -209,8 +209,9 @@ mod tests {
              panic: boom\n\tat src/main.rs:10:5\n\n\n\
              A detailed walkthrough of the error, its code path and all known details is as follows:\n{}\n\n\
              -- Head --\nThread: main\nStacktrace:\n\tat src/main.rs:10:5\n\n\
-             -- System Details --\nDetails:\n\tMinecraft Version: 26.3\n\tCPUs: 8",
-            "-".repeat(87)
+             -- System Details --\nDetails:\n\tMinecraft Version: {}\n\tCPUs: 8",
+            "-".repeat(87),
+            rc_data::game::VERSION
         );
         assert_eq!(text, want);
         assert_eq!(format(&c, &sys, "t", COMMENTS.len() as u128 + 3), text.replace("2026-10-24 12:00:00", "t"));

@@ -66,10 +66,12 @@ pub fn is_shrieker(name: &str) -> bool {
 }
 
 /// Profile of the player behind a source: player, steering rider, shooter of a
-/// projectile, thrower of an item.
+/// projectile, thrower of an item, breaker of a decoration.
 pub(super) fn player_of(s: &Server, src: Option<Src>) -> Option<u128> {
     match src? {
-        Src::Living(Ent::Player) | Src::Projectile(Some(Ent::Player)) => Some(s.uuid),
+        Src::Living(Ent::Player) | Src::Projectile(Some(Ent::Player)) | Src::Broken { by: Some(Ent::Player), .. } => {
+            Some(s.uuid)
+        }
         Src::Item { player, .. } => player,
         Src::Living(Ent::Mob(id)) => {
             let mount = s.mob_ref(id).filter(|m| Server::player_controls(m))?;
@@ -304,7 +306,7 @@ impl Server {
 mod removal_tests {
     use rc_client::Event;
     use rc_proto::nbt::Nbt;
-    use rc_proto_v777::play::SoundRef;
+    use rc_packets::play::SoundRef;
 
     use crate::other_dimension_send_tests::{new_world, run};
 

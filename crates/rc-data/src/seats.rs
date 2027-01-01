@@ -19,7 +19,7 @@ fn adult_point(kind: &str) -> Option<[f64; 3]> {
         "chicken" => Some([0.0, 0.7, -0.1]),
         "cow" | "mooshroom" => up(1.36875),
         "donkey" | "goat" => up(1.1125),
-        "drowned" | "zombie" | "piglin" | "piglin_brute" => up(2.0125),
+        "drowned" | "frostbite" | "zombie" | "piglin" | "piglin_brute" => up(2.0125),
         "elder_guardian" => up(2.350_625),
         "enderman" => up(2.80625),
         "endermite" | "silverfish" => up(0.2375),
@@ -77,7 +77,7 @@ fn baby_point(kind: &str) -> Option<[f64; 3]> {
         "strider" => up(0.65625),
         "turtle" => scaled(0.4, -0.25, 0.3),
         "wolf" => up(0.4375),
-        "zombie" | "husk" | "drowned" | "zombie_villager" | "piglin" | "zombified_piglin" => None,
+        "zombie" | "husk" | "drowned" | "frostbite" | "zombie_villager" | "piglin" | "zombified_piglin" => None,
         k => adult_point(k).map(|p| p.map(|c| c * 0.5)),
     }
 }
@@ -87,11 +87,11 @@ fn baby_point(kind: &str) -> Option<[f64; 3]> {
 pub fn vehicle_attach(kind: &str, baby: bool) -> f64 {
     let adult: f32 = match kind {
         "player" | "mannequin" => return 0.6,
-        "zombie" | "husk" | "drowned" | "piglin" | "zombified_piglin" if baby => return 0.1875,
+        "zombie" | "husk" | "drowned" | "frostbite" | "piglin" | "zombified_piglin" if baby => return 0.1875,
         "zombie_villager" if baby => return 0.125,
         "happy_ghast" if baby => return -0.5 * f64::from(0.2375f32),
         "allay" | "vex" => -0.04,
-        "bogged" | "drowned" | "husk" | "parched" | "piglin" | "piglin_brute" | "skeleton" | "stray" | "zombie"
+        "bogged" | "drowned" | "frostbite" | "husk" | "parched" | "piglin" | "piglin_brute" | "skeleton" | "stray" | "zombie"
         | "zombie_villager" | "zombified_piglin" => 0.7,
         "evoker" | "illusioner" | "pillager" | "vindicator" => 0.6,
         "ghast" | "happy_ghast" => -0.5,

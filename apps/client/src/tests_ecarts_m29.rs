@@ -3,12 +3,12 @@
 //! textures dumped, command recreating an entity from the client's data.
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::{AddEntity, Meta};
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::{AddEntity, Meta};
+use rc_packets::item::ItemStack;
 
 use crate::debug_options::{Toggle, toggle};
 use crate::debug_screen::{
-    DebugScreen, ENTRIES, Status, client_chunks_line, post_line, server_chunks_line, writes_lines,
+    DebugScreen, ENTRIES, Status, client_chunk_facts, effect_ids, groups, server_chunk_facts, writes_lines,
 };
 use crate::entities::{Entities, Entity};
 use crate::front::Front;
@@ -56,8 +56,6 @@ fn f3_without_a_world_keeps_the_lines_of_the_client() {
         "fps",
         "game_version",
         "gpu_utilization",
-        "looking_at_entity",
-        "looking_at_entity_tags",
         "memory",
         "particle_render_stats",
         "post_effects",
@@ -188,40 +186,49 @@ fn profile_file_edge_cases() {
     let effects =
         |version: i32| format!(r#"{{"DataVersion":{version},"custom":{{"minecraft:post_effect":"alwaysOn"}}}}"#);
     assert_eq!(status(&effects(4950), "post_effects"), Status::AlwaysOn);
-    assert_eq!(status(&effects(5023), "post_effects"), Status::Never, "today the old name is unknown");
-    let kept = read(&effects(5023)).expect("accepted").to_json();
+    assert_eq!(status(&effects(rc_data::game::DATA_VERSION), "post_effects"), Status::Never, "today the old name is unknown");
+    let kept = read(&effects(rc_data::game::DATA_VERSION)).expect("accepted").to_json();
     assert!(kept.contains(r#""minecraft:post_effect":"alwaysOn""#), "{kept}");
     assert_eq!(status(r#"{"custom":{"fps":"alwaysOn"}}"#, "fps"), Status::AlwaysOn, "default namespace");
 }
 
-/// "Post" line: the effects of the last frame by their ids, nothing without one.
+/// "Post Effects": the effects of the last frame by their ids, nothing without one.
 #[test]
-fn post_line_names_the_effects_applied() {
+fn post_effects_are_named() {
     for effect in [Effect::Invert, Effect::Creeper, Effect::Spider, Effect::Blur] {
         assert_eq!(Effect::from_id(effect.id(None)), Some(effect));
     }
-    assert_eq!(post_line(&[], None), None);
-    let line = post_line(&[Effect::Creeper, Effect::Blur], None);
-    assert_eq!(line.as_deref(), Some("Post: minecraft:creeper, minecraft:blur"));
+    assert_eq!(effect_ids(&[], None), None);
+    let ids = effect_ids(&[Effect::Creeper, Effect::Blur], None);
+    assert_eq!(ids.as_deref(), Some("minecraft:creeper, minecraft:blur"));
 }
 
-/// Line of the client's chunks: the local player counts in the entities and in their sections, and
+/// Facts of the client's chunks: the local player counts in the entities and in their sections, and
 /// the last number is that of the chunks loaded, entities there or not.
 #[test]
-fn client_chunks_line_as_in_the_game() {
+fn client_chunk_facts_as_in_the_game() {
+    let shown = |facts: [(&'static str, String); 2]| facts.map(|(name, value)| (name, groups::unmarked(&value)));
+    let expected = |chunks: &str, entities: &str| [("Client Chunks", chunks.into()), ("Client Entities", entities.into())];
     let alone = [[8.5, 64.0, -0.5]];
-    assert_eq!(client_chunks_line(16, 1057, alone.into_iter()), "Chunks[C] W: 1521, 1057 E: 1,1,1057");
+    assert_eq!(
+        shown(client_chunk_facts(16, 1057, alone.into_iter())),
+        expected("1057 loaded (1521 max)", "1 in 1 sections (1057 ticking chunks)")
+    );
     let three = [[8.5, 64.0, -0.5], [15.9, 79.9, -15.9], [16.0, 64.0, -0.5]];
-    assert_eq!(client_chunks_line(1, 9, three.into_iter()), "Chunks[C] W: 121, 9 E: 3,2,9");
+    assert_eq!(
+        shown(client_chunk_facts(1, 9, three.into_iter())),
+        expected("9 loaded (121 max)", "3 in 2 sections (9 ticking chunks)")
+    );
 }
 
-/// Line of the integrated server's chunks, under the client's.
+/// Facts of the integrated server's chunks, under the client's.
 #[test]
-fn server_chunks_line_as_in_the_game() {
-    assert_eq!(server_chunks_line([1225, 3, 3, 2, 9, 9, 0, 0]), "Chunks[S] W: 1225 E: 3,3,2,9,9,0,0");
+fn server_chunk_facts_as_in_the_game() {
+    let facts = server_chunk_facts([1225, 3, 3, 2, 9, 9, 0, 0]).map(|(name, value)| (name, groups::unmarked(&value)));
+    assert_eq!(facts, [("Server Chunks", "1225 loaded".into()), ("Server Entities", "3,3,2,9,9,0,0".into())]);
 }
 
-/// Map of the server's chunks: one square of 4 pixels per chunk, one pixel apart, in the colour of
+/// Map of the server's chunks: one square of 3 pixels per chunk, two pixels apart, in the colour of
 /// its status, over a red square at the player's chunk.
 #[test]
 fn server_chunk_map_cells_and_colours() {
@@ -236,16 +243,16 @@ fn server_chunk_map_cells_and_colours() {
         let status = status.into_iter().find(|(at, _)| *at == c)?.1;
         Some(ServerChunk { level: 31, status: Some(status), stored: None })
     });
-    crate::debug_render::server_chunks::draw_map(&mut gui, 401.0, 301.0, &map);
+    crate::debug_render::server_chunks::draw_map(&mut gui, 100, 20, &map);
     let square = |argb: u32| {
         let [shapes, _] = tests_opt::corners_of_colour(&gui, argb);
         let bound = |axis: usize, pick: fn(f32, f32) -> f32| shapes.iter().map(|p| p[axis]).reduce(pick);
         [bound(0, f32::min), bound(1, f32::min), bound(0, f32::max), bound(1, f32::max)].map(Option::unwrap_or_default)
     };
-    // 55 chunks × 5 pixels − 1 = 274 across, from the middle (200, 150) of the interface.
-    assert_eq!(square(0xFFFF_FFFF), [63.0, 13.0, 67.0, 17.0], "first chunk: full");
-    assert_eq!(square(0xFF00_0000 | 8_434_258), [333.0, 283.0, 337.0, 287.0], "last chunk: biomes");
-    assert_eq!(square(0xFFFF_0000), [197.0, 147.0, 203.0, 153.0], "player's chunk");
+    // 55 chunks × 5 pixels − 1 = 274 across: its middle is 137 pixels from its corner.
+    assert_eq!(square(0xFFFF_FFFF), [101.0, 21.0, 104.0, 24.0], "first chunk: full");
+    assert_eq!(square(0xFF00_0000 | 2_254_370), [371.0, 291.0, 374.0, 294.0], "last chunk: biomes");
+    assert_eq!(square(0xFFFF_0000), [234.0, 154.0, 240.0, 160.0], "player's chunk");
 }
 
 /// F3+S: the message names the folder, whose click opens it.
@@ -284,27 +291,10 @@ fn spawned(kind: &str) -> Entity {
 fn client_data(e: &Entity, all: &Entities) -> Nbt {
     use crate::tech_blocks::client_entity;
     let items = rc_data::Registry::new("minecraft:item", vec!["minecraft:air".into(), "minecraft:apple".into()]);
-    let none = rc_data::Registry::new("", Vec::new());
+    let data = rc_data::VersionData { registries: vec![items], ..Default::default() };
+    let received = crate::creative::Received::default();
     let names = client_entity::Names {
-        stacks: crate::hotbars::Names {
-            items: &items,
-            components: &none,
-            potions: &none,
-            effects: &none,
-            paintings: &[],
-            instruments: &[],
-            enchantments: &[],
-            banner_patterns: &[],
-            attributes: &none,
-            entities: &none,
-            block_entities: &none,
-            blocks: &none,
-            component_predicates: &none,
-            trim_materials: &[],
-            trim_patterns: &[],
-            songs: &[],
-            indexed: true,
-        },
+        stacks: crate::hotbars::Names::of(&data, &received, true),
         variant: &|registry, id| Some(format!("{registry}/{}", id.unwrap_or(-1))),
         fixed: &|registry, id| (id >= 0).then(|| format!("{registry}/{id}")),
     };

@@ -140,6 +140,30 @@ fn zero_push_still_frees_a_stuck_arrow() {
     finish(p, dir);
 }
 
+/// An anvil a piston pushes down to the ground hurts what it lands on with all it fell, like at the
+/// end of its own fall.
+#[test]
+fn anvil_pushed_to_the_ground_hurts_what_is_under_it() {
+    let (mut p, dir) = open("piston-anvil");
+    // The push stops a hundredth above the ground: the carpet is reached.
+    cmd(&mut p, "setblock 61 -60 0 minecraft:white_carpet");
+    cmd(&mut p, "summon minecraft:pig 61.5 -59.9375 0.5 {NoAI:1b,PersistenceRequired:1b}");
+    cmd(
+        &mut p,
+        "summon minecraft:falling_block 61.5 -59 0.5 {BlockState:{Name:\"minecraft:anvil\"},Time:1,NoGravity:1b,\
+         fall_distance:3.0d,HurtEntities:1b,FallHurtAmount:2.0f,FallHurtMax:40}",
+    );
+    let pig = p.s.mobs.list.iter().find(|m| m.kind == crate::mobs::species::Kind::Pig).expect("pig").id;
+    let health = |p: &Probe| p.s.mobs.get(pig).expect("pig").health;
+    let before = health(&p);
+    cmd(&mut p, "setblock 61 -58 0 minecraft:piston[facing=down]");
+    cmd(&mut p, "setblock 61 -57 0 minecraft:redstone_block");
+    game_ticks(&mut p, 6);
+    // Three blocks fallen, almost one more pushed: 2 for each block after the first.
+    assert_eq!(health(&p), before - 6.0);
+    finish(p, dir);
+}
+
 #[test]
 fn pushed_mob_is_hurt_by_the_berry_bush_it_is_pushed_into() {
     let (mut p, dir) = open("piston-berries");

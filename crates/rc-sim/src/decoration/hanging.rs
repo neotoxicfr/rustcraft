@@ -3,7 +3,7 @@
 
 use rc_physics::Aabb;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::{
     DKind, Use, base_fields, block_pos_of, dbl, dir_2d, dir_3d, flag, floor_pos, frame_box, kind_of, named,
@@ -123,17 +123,29 @@ impl Server {
         self.variant_size(name).unwrap_or((1, 1))
     }
 
-    /// Box of a painting or frame colliding with a block or with the border, which counts only
-    /// close to it and from the inside: one hung well beyond the border stays up.
-    pub(super) fn box_hits_level(&self, b: &Aabb) -> bool {
-        let world = self.world();
+    /// Box of a painting or frame colliding with a block.
+    fn box_hits_blocks(&self, b: &Aabb) -> bool {
         let mut boxes = Vec::new();
-        rc_physics::collide::collect(&world, b, &mut boxes);
-        if let Some(border) = rc_physics::World::border(&world) {
-            let [x, _, z] = center(b);
-            border.collision([x, z], b, &mut boxes);
-        }
+        rc_physics::collide::collect(&self.world(), b, &mut boxes);
         boxes.iter().any(|s| s.intersects(b))
+    }
+
+    /// A painting or a frame may be hung there: where it holds, and not across the border, which
+    /// counts only close to it and from the inside. One already hung no longer minds the border.
+    fn hang_can_be_placed(&self, k: DKind, e: &Nbt) -> bool {
+        let (pos, d) = self.hang_place(k, e);
+        let b = if k == DKind::Painting {
+            let (w, h) = self.painting_size(e);
+            painting_box(pos, d, w, h)
+        } else {
+            frame_box(pos, d, false)
+        };
+        let mut boxes = Vec::new();
+        if let Some(border) = rc_physics::World::border(&self.world()) {
+            let [x, _, z] = center(&b);
+            border.collision([x, z], &b, &mut boxes);
+        }
+        !boxes.iter().any(|s| s.intersects(&b)) && self.hang_survives(-1, k, e)
     }
 
     /// All blocks of the support area are full or diodes.
@@ -190,7 +202,7 @@ impl Server {
         if k == DKind::Painting {
             let (w, h) = self.painting_size(e);
             let b = painting_box(pos, d, w, h);
-            if self.box_hits_level(&b) {
+            if self.box_hits_blocks(&b) {
                 return false;
             }
             // Support area: box moved back half a block into the wall, trimmed by 1e-7.
@@ -202,7 +214,7 @@ impl Server {
             return true;
         }
         let pop = frame_box(pos, d, false);
-        if self.box_hits_level(&pop) {
+        if self.box_hits_blocks(&pop) {
             return false;
         }
         let s = self.get(rel(pos, d.opposite()));
@@ -277,7 +289,7 @@ impl Server {
                 .filter_map(|v| {
                     let n = self.hang_nbt(k, pos, face, Some(&v), 0);
                     let (w, h) = self.variant_size(&v)?;
-                    self.hang_survives(-1, k, &n).then_some((v, w * h))
+                    self.hang_can_be_placed(k, &n).then_some((v, w * h))
                 })
                 .collect();
             let Some(max) = fits.iter().map(|f| f.1).max() else { return Some(Use::Consume) };
@@ -300,7 +312,7 @@ impl Server {
             let b = painting_box(pos, face, w, h);
             nbtio::set(&mut e, "Pos", dbl(center(&b)));
         }
-        if !self.hang_survives(-1, k, &e) {
+        if !self.hang_can_be_placed(k, &e) {
             return Some(Use::Consume);
         }
         let sound = match k {
@@ -379,8 +391,8 @@ impl Server {
         // A killed frame: the map it held forgets it first, whatever the drops.
         self.frame_map_forgotten(id, e);
         self.deco_remove(id);
-        self.game_event_at("minecraft:entity_die", at, by);
-        self.catalyst_hears_decoration_death(at, by, false);
+        let src = crate::mobs::recent::vibration::Src::Broken { by, stand: false };
+        self.game_event_src("minecraft:entity_die", at, Some(src), None);
         self.deco_drop_item(e, by);
         true
     }

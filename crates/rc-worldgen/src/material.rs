@@ -1,19 +1,21 @@
 //! Material rules (spec generation-terrain § 4–5): reading of the `material_rule` and
 //! `material_condition` registries, evaluation at the block (surface, bedrock, deepslate, ore veins),
-//! surface walk of a chunk with the extensions of the eroded badlands and the icebergs, terracotta
-//! bands, and the "top material" replayed by the carved caves.
+//! walk of a chunk which gives every solid cell its block and opens the carved caves, with the
+//! extensions of the eroded badlands and the icebergs, terracotta bands.
 
 use std::cell::RefCell;
 
 use hashbrown::HashMap;
 
-use crate::biome::{BiomeSource, ChunkBiomes, Searcher, zoom_cached};
+use crate::aquifer::Aquifer;
+use crate::biome::{ChunkBiomes, SectionBiomes};
+use crate::carver::CarvingMask;
 use crate::data::{DataPack, full_id};
 use crate::density::Axis;
 use crate::json::Json;
 use crate::noise::Simplex;
 use crate::palette::{AIR, BlockId, BlockTable};
-use crate::proto::ProtoTerrain;
+use crate::proto::{Heightmap, ProtoTerrain};
 use crate::rng::{Positional, Rng};
 use crate::sampler::{Ctx, Program, S, Sid};
 use crate::volume::Volume;
@@ -43,7 +45,7 @@ pub struct MatOpts {
     pub vein_lazyrich: bool,
     /// `VEIN_SHARED`: a single y range for all the veins (with `vein_yrange`).
     pub vein_shared: bool,
-    /// `MAT_REUSE`: state reused per thread, veins of the cave material read on demand.
+    /// `MAT_REUSE`: state reused per thread.
     pub reuse: bool,
     /// `MAT_COLCACHE`: column constants kept, cold temperature discarded by bound.
     pub colcache: bool,
@@ -56,8 +58,6 @@ pub struct MatOpts {
     pub direct_solid_write: bool,
     /// `VEIN_TOP_BOUND`: vein pre-filling stopped at the highest solid of the chunk (with `vein_yrange`).
     pub vein_top_bound: bool,
-    /// `CAVE_TOP_COLUMN_MEMO`: cave top material reuses the column levels of the surface step.
-    pub cave_top_column_memo: bool,
 }
 
 impl MatOpts {
@@ -76,7 +76,6 @@ impl MatOpts {
         row_kernel: false,
         direct_solid_write: false,
         vein_top_bound: false,
-        cave_top_column_memo: false,
     };
     pub const NEW: MatOpts = MatOpts {
         ore_idx: true,
@@ -92,7 +91,6 @@ impl MatOpts {
         row_kernel: true,
         direct_solid_write: true,
         vein_top_bound: true,
-        cave_top_column_memo: true,
     };
 
     pub fn from_env() -> MatOpts {
@@ -111,7 +109,6 @@ impl MatOpts {
             row_kernel: opt::surface_row_kernel(),
             direct_solid_write: opt::direct_solid_write(),
             vein_top_bound: opt::vein_top_bound(),
-            cave_top_column_memo: opt::cave_top_column_memo(),
         }
     }
 }
@@ -269,11 +266,11 @@ fn specialize(
 /// water, depth below a ceiling), so each solid cell only depends on its position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BandKernel {
-    /// The rules surely return nothing: cells left as they are.
+    /// The rules surely return nothing: every solid cell is emptied.
     Nothing,
     /// Every solid cell becomes this block.
     Block(BlockId),
-    /// Vein `i`; the cells where it returns nothing are left as they are.
+    /// Vein `i`; the solid cells where it returns nothing are emptied.
     Vein(u32),
     /// Vein `i`, and this block where the vein returns nothing.
     VeinOrBlock(u32, BlockId),
@@ -394,18 +391,6 @@ struct ColumnLevels {
     depth: i32,
     min_surface: i32,
 }
-
-/// Column levels of the last surface step done on this thread, read back by the cave top
-/// material of the same chunk (`CAVE_TOP_COLUMN_MEMO`).
-struct ChunkLevels {
-    system: u64,
-    cx: i32,
-    cz: i32,
-    columns: [ColumnLevels; 256],
-}
-
-/// Distinguishes the material systems in the per-thread memo of the column levels.
-static NEXT_SYSTEM_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// Vertical generation context (anchors): `min_gen_y`, `gen_depth`, sea.
 #[derive(Debug, Clone, Copy)]
@@ -578,8 +563,7 @@ pub struct MaterialSystem {
     below_surface: Option<BelowSurfaceKernels>,
     /// The rules test the preliminary surface (otherwise the column levels are never computed).
     tests_preliminary_surface: bool,
-    /// Identifier of this system in the per-thread memo of the column levels.
-    id: u64,
+    dirt: BlockId,
 }
 
 /// Class of a y row for the root skip (`MatState::skip`).
@@ -823,53 +807,28 @@ fn generate_bands(r: &mut Rng, t: &mut BlockTable) -> [BlockId; 192] {
     b
 }
 
-/// Source of the biomes seen by the conditions: biomes of the 3 × 3 chunks (zoom blur, y clamped to the
-/// chunk height) or direct biome source without cache (carved caves).
-pub enum BiomeView<'a> {
-    Region { chunks: [&'a ChunkBiomes; 9], cx: i32, cz: i32, zoom_seed: i64, min_qy: i32, max_qy: i32 },
-    Source { src: &'a BiomeSource, zoom_seed: i64, searcher: Searcher },
-    /// What `Source` returns, read from the 3 × 3 chunks already computed by the same source
-    /// (`RUSTCRAFT_OPT_CAVE_TOP_FROM_CHUNK_BIOMES`, carved caves): no climate recomputed. A quart
-    /// outside them in y (never clamped, unlike `Region`) asks the source. Where a climate is tied
-    /// between biomes the two may differ: the last leaf searched decides, which the game keeps per
-    /// thread, so that its own answer depends on what the thread did before (docs/perf.md).
-    ChunkThenSource {
-        chunks: [&'a ChunkBiomes; 9],
-        cx: i32,
-        cz: i32,
-        zoom_seed: i64,
-        min_qy: i32,
-        max_qy: i32,
-        src: &'a BiomeSource,
-        searcher: Searcher,
-    },
+/// Biomes seen by the conditions: those of the blocks of the chunk ([`crate::biome::block_biomes`]),
+/// section by section from the y `min_y`. Beyond the height, the nearest block of the column answers.
+#[derive(Debug, Clone, Copy)]
+pub struct BiomeView<'a> {
+    pub sections: &'a [SectionBiomes],
+    pub min_y: i32,
 }
 
 impl BiomeView<'_> {
-    pub fn get(&mut self, g: &Generator, x: i32, y: i32, z: i32) -> u16 {
-        match self {
-            BiomeView::Region { chunks, cx, cz, zoom_seed, min_qy, max_qy } => {
-                let (qx, qy, qz) = zoom_cached(*zoom_seed, x, y, z);
-                let c = chunks[(((qx >> 2) - *cx + 1) * 3 + (qz >> 2) - *cz + 1) as usize];
-                let qy = qy.clamp(*min_qy, *max_qy);
-                c.get(qx & 3, qy - c.min_qy, qz & 3)
-            }
-            BiomeView::Source { src, zoom_seed, searcher } => {
-                let (qx, qy, qz) = zoom_cached(*zoom_seed, x, y, z);
-                src.biome_at(g, &mut Ctx::uncached(), searcher, qx, qy, qz)
-            }
-            BiomeView::ChunkThenSource { chunks, cx, cz, zoom_seed, min_qy, max_qy, src, searcher } => {
-                let (qx, qy, qz) = zoom_cached(*zoom_seed, x, y, z);
-                let (dx, dz) = ((qx >> 2) - *cx, (qz >> 2) - *cz);
-                if (*min_qy..=*max_qy).contains(&qy) && (-1..=1).contains(&dx) && (-1..=1).contains(&dz) {
-                    let c = chunks[((dx + 1) * 3 + dz + 1) as usize];
-                    c.get(qx & 3, qy - c.min_qy, qz & 3)
-                } else {
-                    src.biome_at(g, &mut Ctx::uncached(), searcher, qx, qy, qz)
-                }
-            }
-        }
+    #[inline]
+    pub fn get(&self, x: i32, y: i32, z: i32) -> u16 {
+        let y = (y - self.min_y).clamp(0, self.sections.len() as i32 * 16 - 1);
+        self.sections[(y >> 4) as usize].get(((((y & 15) << 4) | (z & 15)) << 4 | (x & 15)) as usize)
     }
+}
+
+/// Carved caves the walk opens as it goes down, and what fills them.
+pub struct Caves<'a> {
+    pub mask: &'a CarvingMask,
+    pub aquifer: &'a mut Aquifer,
+    /// Ranges of a column found a word at a time (`CARVING_MASK_READ_BY_RUNS`).
+    pub by_runs: bool,
 }
 
 /// Evaluation state (game rule context): column, block, lazy caches.
@@ -900,8 +859,6 @@ pub struct MatState {
     /// Base of the current column in the vein volume (`ORE_IDX`), and block index.
     ore_col: Option<usize>,
     ore_at: Option<usize>,
-    /// Veins computed on demand (top material of the caves, `MAT_REUSE`).
-    lazy: bool,
     /// Class of each y row of the world from `skip_y0` (`SURF_SKIP`), empty otherwise.
     skip: Vec<u8>,
     skip_y0: i32,
@@ -918,28 +875,9 @@ pub struct MatState {
     vein_rows_end: i32,
 }
 
-/// A recorded cave top material call: world position (x, y, z) and whether it was made under a fluid.
-pub type TopMaterialCall = ([i32; 3], bool);
-
 thread_local! {
     /// Evaluation state reused per thread (`MAT_REUSE`).
     static STATE: RefCell<Option<MatState>> = const { RefCell::new(None) };
-    /// Positions (world x, y, z) of the cave top material calls and whether each was made under a
-    /// fluid, while a test or a bench records them.
-    static TOP_MATERIAL_CALLS: RefCell<Option<Vec<TopMaterialCall>>> = const { RefCell::new(None) };
-    /// Column levels of the last surface step of this thread (`CAVE_TOP_COLUMN_MEMO`): the caves
-    /// step of the same chunk follows it on the same thread.
-    static LAST_CHUNK_LEVELS: RefCell<Option<Box<ChunkLevels>>> = const { RefCell::new(None) };
-}
-
-/// Runs `f` and returns the positions of the cave top material calls it made on this thread, with
-/// their under-fluid flag (equivalence tests and call counts of the benches).
-#[doc(hidden)]
-pub fn record_top_material_calls<R>(f: impl FnOnce() -> R) -> (R, Vec<TopMaterialCall>) {
-    let outer = TOP_MATERIAL_CALLS.with(|c| c.borrow_mut().replace(Vec::new()));
-    let r = f();
-    let calls = TOP_MATERIAL_CALLS.with(|c| std::mem::replace(&mut *c.borrow_mut(), outer)).unwrap_or_default();
-    (r, calls)
 }
 
 impl MatState {
@@ -970,7 +908,6 @@ impl MatState {
             opts,
             ore_col: None,
             ore_at: None,
-            lazy: false,
             skip: Vec::new(),
             skip_y0: 0,
             band_off: None,
@@ -1003,10 +940,10 @@ fn with_state<R>(reuse: bool, opts: MatOpts, f: impl FnOnce(&mut MatState) -> R)
 }
 
 /// Environment of an evaluation.
-pub struct Env<'a, 'b> {
+pub struct Env<'a> {
     pub g: &'a Generator,
     pub ctx: &'a mut Ctx,
-    pub biomes: &'a mut BiomeView<'b>,
+    pub biomes: BiomeView<'a>,
 }
 
 impl MaterialSystem {
@@ -1148,7 +1085,7 @@ impl MaterialSystem {
             band_of,
             below_surface,
             tests_preliminary_surface,
-            id: NEXT_SYSTEM_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            dirt: blocks.intern("minecraft:dirt"),
         })
     }
 
@@ -1234,22 +1171,20 @@ impl MaterialSystem {
 
     /// "Compiled" context for an expected volume: vein pre-filling (game order) and
     /// shortcut of the biome conditions (`possible` = biomes present around, `None` = none). The
-    /// step of `expected` is 1, as in the two walks of the game (a chunk, one block of a cave).
+    /// step of `expected` is 1, as in the walk of the game.
     pub fn compile(&self, env: &mut Env, expected: Volume, possible: Option<&[bool]>) -> MatState {
         let mut st = MatState::empty(self.opts);
-        self.compile_into(env, expected, possible, false, None, &mut st);
+        self.compile_into(env, expected, possible, None, &mut st);
         st
     }
 
-    /// [`MaterialSystem::compile`] into an existing state (buffers taken back); `lazy` = veins
-    /// computed at first need instead of pre-filling; `vein_top` = highest y the rules will be
-    /// evaluated at (`VEIN_TOP_BOUND`, `None`: unknown).
+    /// [`MaterialSystem::compile`] into an existing state (buffers taken back); `vein_top` = highest
+    /// y the rules will be evaluated at (`VEIN_TOP_BOUND`, `None`: unknown).
     fn compile_into(
         &self,
         env: &mut Env,
         expected: Volume,
         possible: Option<&[bool]>,
-        lazy: bool,
         vein_top: Option<i32>,
         st: &mut MatState,
     ) {
@@ -1260,15 +1195,12 @@ impl MaterialSystem {
         st.spare.extend(st.prelim_buf.take());
         st.ore_bufs.resize(self.ores.len(), None);
         st.ore_vol = expected;
-        st.lazy = lazy;
         st.vein_rows_end = match vein_top {
             Some(top) if expected.sty == 1 => (top - expected.y0 + 1).max(0),
             _ => i32::MAX,
         };
-        if !lazy {
-            for &i in &self.prefill {
-                self.fill_ore(i, env, st);
-            }
+        for &i in &self.prefill {
+            self.fill_ore(i, env, st);
         }
         st.biome_static.clear();
         st.biome_static.resize(self.biome_slots as usize, 0);
@@ -1513,7 +1445,7 @@ impl MaterialSystem {
         if let Some(b) = st.biome {
             return b;
         }
-        let b = env.biomes.get(env.g, st.x, st.y, st.z);
+        let b = env.biomes.get(st.x, st.y, st.z);
         st.biome = Some(b);
         b
     }
@@ -1671,9 +1603,6 @@ impl MaterialSystem {
             "vein read above the pre-filled rows at y {}",
             st.y
         );
-        if st.lazy && idx.is_some() && st.ore_bufs[i as usize].is_none() {
-            self.fill_ore(i, env, st);
-        }
         let density = match (idx, &st.ore_bufs[i as usize]) {
             (Some(j), Some(b)) => b.0[j],
             _ => env.g.value(o.density, env.ctx, st.x, st.y, st.z),
@@ -1736,7 +1665,9 @@ impl MaterialSystem {
         }
     }
 
-    /// Surface walk of a chunk (§ 4.2). `full` = volume of the noise filling.
+    /// Walk of a chunk (§ 4.2) from the cells the noise left solid (default block), empty or
+    /// flooded: every solid cell gets the block of the rules, or air where they give none, and the
+    /// carved ones are opened. `full` = volume of the noise filling.
     pub fn build_surface(
         &self,
         chunk: &mut ProtoTerrain,
@@ -1744,6 +1675,7 @@ impl MaterialSystem {
         env: &mut Env,
         full: Volume,
         possible: Option<&[bool]>,
+        mut caves: Option<Caves>,
     ) {
         let min_y = chunk.min_y;
         let top_section = chunk.highest_filled_section().map_or(-1, |s| s as i32);
@@ -1751,15 +1683,11 @@ impl MaterialSystem {
         let narrowed = Volume::new(full.sx, (max_block_y - full.y0 + 1).max(1), full.sz, full.x0, full.y0, full.z0);
         let vein_top = self.vein_top(chunk, blocks, possible);
         with_state(self.opts.reuse, self.opts, |st| {
-            self.compile_into(env, narrowed, possible, false, vein_top, st);
-            // The kernels need every column's preliminary surface first (layer kernel); the caves
-            // read the same levels back.
-            let wanted = st.kernels != KernelSet::Off || self.opts.cave_top_column_memo;
-            let levels = (wanted && self.tests_preliminary_surface).then(|| self.column_levels(chunk, env, st));
-            self.surface_columns(chunk, blocks, env, st, levels.as_ref(), possible);
-            if let Some(columns) = levels.filter(|_| self.opts.cave_top_column_memo) {
-                self.remember_levels(chunk, columns);
-            }
+            self.compile_into(env, narrowed, possible, vein_top, st);
+            // The kernels need every column's preliminary surface first (layer kernel).
+            let wanted = st.kernels != KernelSet::Off && self.tests_preliminary_surface;
+            let levels = wanted.then(|| self.column_levels(chunk, env, st));
+            self.surface_columns(chunk, blocks, env, st, full, levels.as_ref(), possible, caves.as_mut());
         });
     }
 
@@ -1791,14 +1719,17 @@ impl MaterialSystem {
         self.eroded_badlands.is_some_and(|b| possible.is_none_or(|p| p.get(b as usize).copied().unwrap_or(true)))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn surface_columns(
         &self,
         chunk: &mut ProtoTerrain,
         blocks: &BlockTable,
         env: &mut Env,
         st: &mut MatState,
+        full: Volume,
         levels: Option<&[ColumnLevels; 256]>,
         possible: Option<&[bool]>,
+        mut caves: Option<&mut Caves>,
     ) {
         let kernels = match (&self.below_surface, st.kernels) {
             (Some(k), KernelSet::WithBiomes) if chunk.min_y >= self.y_min => Some(&k.with_biomes),
@@ -1817,16 +1748,18 @@ impl MaterialSystem {
             self.rewrite_layer_bands(chunk, blocks, k, layer_bands);
         }
         let (bx0, bz0) = (chunk.min_x(), chunk.min_z());
+        // The slopes are those of the noise, whatever the columns already walked became.
+        let noise_heights = chunk.world_surface_wg;
         for x in 0..16 {
             for z in 0..16 {
                 let (bx, bz) = (bx0 + x, bz0 + z);
                 let start = chunk.surface_height(x, z) + 1;
-                let surface_biome = env.biomes.get(env.g, bx, start, bz);
+                let surface_biome = env.biomes.get(bx, start, bz);
                 if Some(surface_biome) == self.eroded_badlands {
-                    self.eroded_badlands_extension(chunk, blocks, env.g, x, z, start);
+                    self.eroded_badlands_extension(chunk, blocks, env.g, (x, z), (full.y0, full.y0 + full.sy - 1), start);
                 }
-                let height = chunk.surface_height(x, z) + 1;
-                let (gx, gz) = gradients(chunk, x, z);
+                let height = chunk.surface_height(x, z);
+                let (gx, gz) = gradients(&noise_heights, x, z);
                 match levels {
                     Some(l) => {
                         let c = l[(x + 16 * z) as usize];
@@ -1839,23 +1772,33 @@ impl MaterialSystem {
                     (Some(k), Some(min_surface)) => {
                         // Under the preliminary surface the rules read no walk state: the walk stops
                         // there and the kernels decide the cells below.
-                        let split = min_surface.clamp(chunk.min_y, self.y_min + self.depth);
-                        self.walk_column(chunk, blocks, env, st, x, z, height, split);
-                        let top = split.min(height + 1).min(chunk.max_y() + 1);
-                        self.below_surface_column(chunk, blocks, env, st, (x, z), (chunk.min_y, top), k, layer_bands);
+                        let split = min_surface.clamp(full.y0, self.y_min + self.depth);
+                        self.walk_column(chunk, blocks, env, st, (x, z), (split, height), full.y0, caves.as_deref_mut());
+                        let rows = (full.y0, split.min(height + 1));
+                        if let Some(caves) = caves.as_deref_mut() {
+                            self.open_caves_below_surface(chunk, blocks, env, st, (x, z), rows, k, caves);
+                        }
+                        self.below_surface_column(chunk, blocks, env, st, (x, z), rows, k, layer_bands);
                     }
-                    _ => self.walk_column(chunk, blocks, env, st, x, z, height, chunk.min_y),
+                    _ => {
+                        let rows = (full.y0, height);
+                        self.walk_column(chunk, blocks, env, st, (x, z), rows, full.y0, caves.as_deref_mut());
+                    }
                 }
                 if self.frozen_oceans.contains(&Some(surface_biome)) {
                     let ms = self.min_surface(env, st);
-                    self.frozen_ocean_extension(chunk, blocks, env.g, ms, surface_biome, x, z, start);
+                    let mask = caves.as_deref().map(|c| c.mask);
+                    self.frozen_ocean_extension(chunk, blocks, env.g, ms, surface_biome, (x, z), start, mask);
                 }
             }
         }
     }
 
-    /// Column walk (§ 4.2) from `height` down to `end` included: depth under the surface, water
-    /// above and depth above the ceiling below, root rule at each solid cell.
+    /// Column walk (§ 4.2) from `height` down to `end`, both included: depth under the surface, water
+    /// above and depth above the ceiling below, root rule at each solid cell, all of them read in
+    /// the column of the noise, whose lowest cell is at `bottom`. A carved cell is then opened,
+    /// unless the block of the rules resists. Dirt just under an opened surface is no longer
+    /// buried: the rules are asked again as if nothing lay above it.
     #[allow(clippy::too_many_arguments)]
     fn walk_column(
         &self,
@@ -1863,50 +1806,127 @@ impl MaterialSystem {
         blocks: &BlockTable,
         env: &mut Env,
         st: &mut MatState,
-        x: i32,
-        z: i32,
-        height: i32,
-        end: i32,
+        (x, z): (i32, i32),
+        (end, height): (i32, i32),
+        bottom: i32,
+        mut caves: Option<&mut Caves>,
     ) {
-        let (min_y, max_y) = (chunk.min_y, chunk.max_y());
         let mut above = 0;
         let mut water = i32::MIN;
         let mut ceiling = i32::MAX;
-        let mut y = height;
-        while y >= end {
+        let mut surface_opened = false;
+        for y in (end..=height).rev() {
             let old = chunk.get(x, y, z);
+            let carved = caves.as_ref().is_some_and(|c| c.mask.is_carved(x, y, z));
             if blocks.is_air(old) {
                 above = 0;
                 water = i32::MIN;
-            } else if blocks.has_fluid(old) {
+                surface_opened &= carved;
+                continue;
+            }
+            if blocks.has_fluid(old) {
                 if water == i32::MIN {
                     water = y + 1;
                 }
-            } else {
-                if ceiling >= y {
-                    // The ceiling search reads down to the bottom, even under a walk stopped early.
-                    ceiling = crate::aquifer::WAY_BELOW_MIN_Y;
-                    let mut ly = y - 1;
-                    while ly >= min_y - 1 {
-                        let s = chunk.get(x, ly, z);
-                        if blocks.is_air(s) || blocks.has_fluid(s) {
-                            ceiling = ly + 1;
-                            break;
-                        }
-                        ly -= 1;
+                surface_opened &= carved;
+                continue;
+            }
+            if ceiling >= y {
+                // The ceiling search reads down to the bottom, even under a walk stopped early.
+                let open = |s: BlockId| blocks.is_air(s) || blocks.has_fluid(s);
+                ceiling = (bottom..y)
+                    .rev()
+                    .find(|&ly| open(chunk.get(x, ly, z)))
+                    .map_or(crate::aquifer::WAY_BELOW_MIN_Y, |ly| ly + 1);
+            }
+            above += 1;
+            let below = y - ceiling + 1;
+            Self::update_y(st, above, below, water, y);
+            let mut block = self.apply_root(env, st);
+            if carved
+                && !block.is_some_and(|b| blocks.uncarvable(b))
+                && let Some(caves) = caves.as_deref_mut()
+                && Self::open_cave_cell(chunk, blocks, env, caves, x, y, z)
+            {
+                surface_opened |= above == 1;
+                continue;
+            }
+            if surface_opened {
+                if block == Some(self.dirt) {
+                    Self::update_y(st, 1, below, water, y);
+                    block = self.apply_root(env, st);
+                }
+                surface_opened = false;
+            }
+            self.write_solid(chunk, blocks, x, y, z, block.unwrap_or(AIR));
+        }
+    }
+
+    /// Opens a carved cell: air, or the fluid of the aquifers there. `false`: they hold it solid.
+    fn open_cave_cell(
+        chunk: &mut ProtoTerrain,
+        blocks: &BlockTable,
+        env: &mut Env,
+        caves: &mut Caves,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> bool {
+        let (bx, bz) = (chunk.min_x() + x, chunk.min_z() + z);
+        let (filled_with, update) = caves.aquifer.compute(env.g, env.ctx, bx, y, bz, 0.0);
+        let Some(s) = filled_with else { return false };
+        chunk.set(blocks, x, y, z, s);
+        if update && blocks.has_fluid(s) {
+            chunk.mark_post_processing(x, y, z);
+        }
+        true
+    }
+
+    /// Opens the carved cells of the rows `[lo, hi[` of the column, all under its preliminary
+    /// surface, before the kernels: these only write the cells still solid. The rules are asked
+    /// first where they may give a block which resists.
+    #[allow(clippy::too_many_arguments)]
+    fn open_caves_below_surface(
+        &self,
+        chunk: &mut ProtoTerrain,
+        blocks: &BlockTable,
+        env: &mut Env,
+        st: &mut MatState,
+        (x, z): (i32, i32),
+        (lo, hi): (i32, i32),
+        kernels: &[BandKernel],
+        caves: &mut Caves,
+    ) {
+        let (mask, by_runs) = (caves.mask, caves.by_runs);
+        mask.visit_column_with(by_runs, x, z, |bottom, top| {
+            for y in bottom.max(lo)..(top + 1).min(hi) {
+                if !blocks.is_solid(chunk.get(x, y, z)) {
+                    continue;
+                }
+                if self.may_resist(kernels[self.band_of[(y - self.y_min) as usize] as usize], blocks) {
+                    // The walk state is not read under the surface: neutral values.
+                    Self::update_y(st, 1, 1, i32::MIN, y);
+                    if self.apply_root(env, st).is_some_and(|b| blocks.uncarvable(b)) {
+                        continue;
                     }
                 }
-                above += 1;
-                let below = y - ceiling + 1;
-                Self::update_y(st, above, below, water, y);
-                if y >= min_y
-                    && y <= max_y
-                    && let Some(s) = self.apply_root(env, st)
-                {
-                    self.write_solid(chunk, blocks, x, y, z, s);
-                }
+                Self::open_cave_cell(chunk, blocks, env, caves, x, y, z);
             }
-            y -= 1;
+        });
+    }
+
+    /// Can the kernel give a block the caves leave in place?
+    fn may_resist(&self, kernel: BandKernel, blocks: &BlockTable) -> bool {
+        let vein = |i: u32| {
+            let o = &self.ores[i as usize];
+            [o.ore, o.raw, o.filler].iter().any(|&b| blocks.uncarvable(b))
+        };
+        match kernel {
+            BandKernel::Nothing => false,
+            BandKernel::Block(b) => blocks.uncarvable(b),
+            BandKernel::Vein(i) => vein(i),
+            BandKernel::VeinOrBlock(i, b) => blocks.uncarvable(b) || vein(i),
+            BandKernel::Tree(_) => true,
         }
     }
 
@@ -1961,7 +1981,7 @@ impl MaterialSystem {
         (lo, hi): (i32, i32),
     ) {
         match kernel {
-            BandKernel::Nothing => {}
+            BandKernel::Nothing => self.run_kernel(BandKernel::Block(AIR), chunk, blocks, env, st, (x, z), (lo, hi)),
             BandKernel::Block(b) => {
                 for y in (lo..hi).rev() {
                     if blocks.is_solid(chunk.get(x, y, z)) {
@@ -1969,23 +1989,23 @@ impl MaterialSystem {
                     }
                 }
             }
-            BandKernel::Vein(i) => self.vein_cells(i, None, chunk, blocks, env, st, (x, z), (lo, hi)),
+            BandKernel::Vein(i) => self.vein_cells(i, Some(AIR), chunk, blocks, env, st, (x, z), (lo, hi)),
             BandKernel::VeinOrBlock(i, b) => self.vein_cells(i, Some(b), chunk, blocks, env, st, (x, z), (lo, hi)),
             BandKernel::Tree(r) => {
                 for y in (lo..hi).rev() {
                     if blocks.is_solid(chunk.get(x, y, z)) {
                         // The walk state is not read under the surface: neutral values.
                         Self::update_y(st, 1, 1, i32::MIN, y);
-                        if let Some(s) = self.apply(r, env, st) {
-                            self.write_solid(chunk, blocks, x, y, z, s);
-                        }
+                        let s = self.apply(r, env, st).unwrap_or(AIR);
+                        self.write_solid(chunk, blocks, x, y, z, s);
                     }
                 }
             }
         }
     }
 
-    /// Cells of the rows `[lo, hi[` for vein `i`, then `fallback` where the vein returns nothing.
+    /// Cells of the rows `[lo, hi[` for vein `i`, then `fallback` where the vein returns nothing
+    /// (`None`: left as they are).
     /// The column's densities are tested 8 rows at a time: a vein returns nothing without a draw
     /// where its density is ≤ 0, so only the other cells are evaluated.
     #[allow(clippy::too_many_arguments)]
@@ -2060,6 +2080,7 @@ impl MaterialSystem {
                 && blocks.is_plain_solid(b)
                 && end <= lowest
                 && self.y_bands[band].0 >= chunk.min_y
+                && end <= chunk.max_y() + 1
             {
                 mask |= 1 << band;
             }
@@ -2104,8 +2125,8 @@ impl MaterialSystem {
         chunk: &mut ProtoTerrain,
         blocks: &BlockTable,
         g: &Generator,
-        x: i32,
-        z: i32,
+        (x, z): (i32, i32),
+        (bottom, max_y): (i32, i32),
         height: i32,
     ) {
         let (bx, bz) = (f64::from(chunk.min_x() + x), f64::from(chunk.min_z() + z));
@@ -2118,12 +2139,12 @@ impl MaterialSystem {
         }
         let floor = (f64::from(self.noise(g, roof, bx * 0.75, 0.0, bz * 0.75)) * 1.5).abs();
         let top = 64.0 + (buffer * buffer * 2.5).min((floor * 50.0).ceil() + 24.0);
-        let start = top.floor() as i32;
+        let start = (top.floor() as i32).min(max_y);
         if height > start {
             return;
         }
         let mut y = start;
-        while y >= chunk.min_y {
+        while y >= bottom {
             let old = chunk.get(x, y, z);
             if blocks.same_block(old, self.default_block) {
                 break;
@@ -2134,12 +2155,13 @@ impl MaterialSystem {
             y -= 1;
         }
         let mut y = start;
-        while y >= chunk.min_y && blocks.is_air(chunk.get(x, y, z)) {
+        while y >= bottom && blocks.is_air(chunk.get(x, y, z)) {
             set_column(chunk, blocks, x, y, z, self.default_block);
             y -= 1;
         }
     }
 
+    /// Iceberg of a frozen ocean column, over the finished column; never in a carved cell (`mask`).
     #[allow(clippy::too_many_arguments)]
     fn frozen_ocean_extension(
         &self,
@@ -2148,9 +2170,9 @@ impl MaterialSystem {
         g: &Generator,
         min_surface: i32,
         biome: u16,
-        x: i32,
-        z: i32,
+        (x, z): (i32, i32),
         height: i32,
+        mask: Option<&CarvingMask>,
     ) {
         let (ix, iz) = (chunk.min_x() + x, chunk.min_z() + z);
         let (bx, bz) = (f64::from(ix), f64::from(iz));
@@ -2181,105 +2203,25 @@ impl MaterialSystem {
             let place = (blocks.is_air(s) && y < top as i32 && rnd.next_double() > 0.01)
                 || (blocks.is_water(s) && y > bottom as i32 && y < self.sea && rnd.next_double() > 0.15);
             if place {
-                if snow <= max_snow && y > min_snow_y {
-                    set_column(chunk, blocks, x, y, z, self.snow_block);
+                let ice = if snow <= max_snow && y > min_snow_y {
                     snow += 1;
+                    self.snow_block
                 } else {
-                    set_column(chunk, blocks, x, y, z, self.packed_ice);
+                    self.packed_ice
+                };
+                if !mask.is_some_and(|m| m.is_carved(x, y, z)) {
+                    set_column(chunk, blocks, x, y, z, ice);
                 }
             }
             y -= 1;
         }
     }
 
-    /// Top material replayed by the caves (local block x, z; world y): rule recompiled
-    /// for a one-block volume, like the game.
-    pub fn top_material(
-        &self,
-        chunk: &ProtoTerrain,
-        env: &mut Env,
-        x: i32,
-        y: i32,
-        z: i32,
-        under_fluid: bool,
-    ) -> Option<BlockId> {
-        let (bx, bz) = (chunk.min_x() + x, chunk.min_z() + z);
-        TOP_MATERIAL_CALLS.with(|c| {
-            if let Some(v) = c.borrow_mut().as_mut() {
-                v.push(([bx, y, bz], under_fluid));
-            }
-        });
-        let reuse = self.opts.reuse;
-        let levels = self.remembered_levels(chunk, x, z);
-        with_state(reuse, self.opts, |st| {
-            self.compile_into(env, Volume::new(1, 1, 1, bx, y, bz), None, reuse, None, st);
-            let (gx, gz) = gradients(chunk, x, z);
-            match levels {
-                Some(c) => {
-                    self.enter_column(st, bx, bz, gx, gz, c.depth);
-                    st.min_surface = Some(c.min_surface);
-                }
-                None => self.update_xz(env.g, st, bx, bz, gx, gz),
-            }
-            Self::update_y(st, 1, 1, if under_fluid { y + 1 } else { i32::MIN }, y);
-            self.apply_root(env, st)
-        })
-    }
-
-    /// Surface depth and preliminary surface of the local column (x, z) as the cave top material
-    /// computes them without the memo (a one-block volume), and as the last surface step of this
-    /// chunk on this thread kept them (equivalence tests).
-    #[doc(hidden)]
-    pub fn cave_column_levels(
-        &self,
-        env: &mut Env,
-        chunk: &ProtoTerrain,
-        x: i32,
-        z: i32,
-    ) -> ((i32, i32), Option<(i32, i32)>) {
-        let (bx, bz) = (chunk.min_x() + x, chunk.min_z() + z);
-        let mut st = MatState::empty(self.opts);
-        self.compile_into(env, Volume::new(1, 1, 1, bx, 0, bz), None, true, None, &mut st);
-        self.update_xz(env.g, &mut st, bx, bz, 0, 0);
-        let computed = (st.sd, self.min_surface(env, &mut st));
-        let kept = LAST_CHUNK_LEVELS.with(|c| {
-            c.borrow()
-                .as_ref()
-                .filter(|m| m.system == self.id && m.cx == chunk.cx && m.cz == chunk.cz)
-                .map(|m| m.columns[(x + 16 * z) as usize])
-        });
-        (computed, kept.map(|c| (c.depth, c.min_surface)))
-    }
-
-    /// Keeps the column levels of this chunk for its caves step on this thread (`CAVE_TOP_COLUMN_MEMO`).
-    fn remember_levels(&self, chunk: &ProtoTerrain, columns: [ColumnLevels; 256]) {
-        LAST_CHUNK_LEVELS.with(|c| {
-            let mut c = c.borrow_mut();
-            let kept = ChunkLevels { system: self.id, cx: chunk.cx, cz: chunk.cz, columns };
-            match c.as_mut() {
-                Some(b) => **b = kept,
-                None => *c = Some(Box::new(kept)),
-            }
-        });
-    }
-
-    /// Levels of the local column (x, z) kept by the surface step of this chunk on this thread.
-    fn remembered_levels(&self, chunk: &ProtoTerrain, x: i32, z: i32) -> Option<ColumnLevels> {
-        if !self.opts.cave_top_column_memo {
-            return None;
-        }
-        LAST_CHUNK_LEVELS.with(|c| {
-            c.borrow()
-                .as_ref()
-                .filter(|m| m.system == self.id && m.cx == chunk.cx && m.cz == chunk.cz)
-                .map(|m| m.columns[(x + 16 * z) as usize])
-        })
-    }
 }
 
-/// Slopes of the column read on `WORLD_SURFACE_WG` (chunk bounds repeated).
-pub fn gradients(chunk: &ProtoTerrain, x: i32, z: i32) -> (i32, i32) {
-    let h = |x: i32, z: i32| chunk.surface_height(x, z);
+/// Slopes at a column of the height map `heights` (chunk bounds repeated).
+fn gradients(heights: &Heightmap, x: i32, z: i32) -> (i32, i32) {
+    let h = |x: i32, z: i32| heights[(x + 16 * z) as usize];
     (h((x + 1).min(15), z) - h((x - 1).max(0), z), h(x, (z + 1).min(15)) - h(x, (z - 1).max(0)))
 }
 

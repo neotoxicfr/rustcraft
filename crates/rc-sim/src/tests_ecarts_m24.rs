@@ -149,7 +149,7 @@ fn chunks_compressed_with_lz4_are_read() {
         assert_eq!(nbtio::parse_root(&root).expect("compound"), want);
         assert!(matches!(r.read(1, 1, 0), Err(Unreadable::Inflate(_))));
     }
-    let data = rc_testdata::version_data().expect("26.3 version data missing");
+    let data = rc_testdata::version_data().expect("version data missing");
     let mut dim = crate::world::Dimension::new(&dir, crate::dims::OVERWORLD, crate::dimension_height(&data, crate::dims::OVERWORLD));
     dim.dir = dir.clone();
     // Its position, left out, is written in.
@@ -213,7 +213,7 @@ fn data_of(world: &Path) -> Nbt {
 fn write_settings(world: &Path, others: &str) {
     let flat = r#"{type: "minecraft:overworld", generator: {type: "minecraft:flat", settings: {}}}"#;
     let settings = crate::old_world_tests::snbt(&format!(
-        r#"{{data: {{seed: 1L, dimensions: {{"minecraft:overworld": {flat}{}}}}}}}"#,
+        r#"{{DataVersion: {DATA_VERSION}, data: {{seed: 1L, dimensions: {{"minecraft:overworld": {flat}{}}}}}}}"#,
         others.replace("FLAT", flat)
     ));
     let file = world.join("data").join("minecraft").join("world_gen_settings.dat");
@@ -508,7 +508,7 @@ fn a_damaged_chunk_is_generated_again() {
             ("DataVersion", Nbt::Int(version)),
             ("xPos", Nbt::Int(x)),
             ("zPos", Nbt::Int(z)),
-            ("Status", text("minecraft:full")),
+            ("status", text("minecraft:full")),
             ("sections", Nbt::List(vec![section])),
         ];
         nbtio::zlib(&nbtio::encode_root(&compound(&fields)))
@@ -556,7 +556,7 @@ fn chunk_root(at: (i32, i32), damage: impl FnOnce(&mut Vec<(String, Nbt)>)) -> N
         ("DataVersion", Nbt::Int(DATA_VERSION)),
         ("xPos", Nbt::Int(at.0)),
         ("zPos", Nbt::Int(at.1)),
-        ("Status", text("minecraft:full")),
+        ("status", text("minecraft:full")),
         ("sections", Nbt::List(vec![Nbt::Compound(section)])),
     ])
 }
@@ -981,7 +981,7 @@ fn chunks_of_another_world_are_read_again_too() {
 /// stays as it is on the disk. An unfinished chunk holding the structure alone was written over it.
 #[test]
 fn a_map_never_writes_over_a_chunk_that_cannot_be_read() {
-    let (mut s, dir) = crate::portal_tests::open_new_world("m24-map", 20_261_018).expect("26.3 data");
+    let (mut s, dir) = crate::portal_tests::open_new_world("m24-map", 20_261_018).expect("game data");
     let wanted = vec!["minecraft:buried_treasure".to_owned()];
     let search = |s: &mut crate::server::Server, mark| s.structure_search_ref(&wanted, [0, 64, 0], 100, mark).expect("treasure").0;
     let at = search(&mut s, false);

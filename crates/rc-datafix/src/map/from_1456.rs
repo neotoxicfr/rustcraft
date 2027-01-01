@@ -16,7 +16,9 @@ pub(super) fn shape(kind: Kind, schema: Schema) -> Node {
         Kind::Level => LEVEL_BEFORE_4771,
         Kind::Player if since(4312, 0) => PLAYER,
         Kind::Player => PLAYER_FIELDS,
-        Kind::Chunk if since(2842, 0) => CHUNK,
+        Kind::Chunk if since(5123, 0) => CHUNK,
+        Kind::Chunk if since(5116, 0) => CHUNK_BEFORE_5123,
+        Kind::Chunk if since(2842, 0) => CHUNK_BEFORE_5116,
         Kind::Chunk if since(2832, 0) => CHUNK_BEFORE_2842,
         Kind::Chunk if since(1466, 0) => CHUNK_BEFORE_2832,
         Kind::Chunk => CHUNK_BEFORE_1466,
@@ -61,6 +63,7 @@ pub(super) fn shape(kind: Kind, schema: Schema) -> Node {
         | Kind::ItemName
         | Kind::EntityName
         | Kind::GameEventName
+        | Kind::FluidName
         | Kind::Biome
         | Kind::Recipe
         | Kind::MultiNoiseParameterList => Node::Namespaced,
@@ -88,21 +91,45 @@ const CHUNK: Node = Node::Fields(&[
     ("entities", ENTITY_TREES),
     ("block_entities", CHUNK_BLOCK_ENTITIES),
     ("block_ticks", BLOCK_TICKS),
+    ("fluid_ticks", FLUID_TICKS),
+    ("UpgradeData", Node::Fields(&[("neighbor_block_ticks", BLOCK_TICKS), ("neighbor_fluid_ticks", FLUID_TICKS)])),
     ("sections", SECTIONS),
+    ("structures", Node::Fields(&[("starts", STARTS)])),
+]);
+const CHUNK_BEFORE_5123: Node = Node::Fields(&[
+    ("entities", ENTITY_TREES),
+    ("block_entities", CHUNK_BLOCK_ENTITIES),
+    ("block_ticks", BLOCK_TICKS),
+    ("sections", SECTIONS),
+    ("structures", Node::Fields(&[("starts", STARTS)])),
+]);
+const CHUNK_BEFORE_5116: Node = Node::Fields(&[
+    ("entities", ENTITY_TREES),
+    ("block_entities", CHUNK_BLOCK_ENTITIES),
+    ("block_ticks", BLOCK_TICKS),
+    ("sections", SECTIONS_BEFORE_5116),
     ("structures", Node::Fields(&[("starts", STARTS)])),
 ]);
 /// A block entity the game does not know is kept as it is.
 const CHUNK_BLOCK_ENTITIES: Node = Node::List(&Node::Either(&[BLOCK_ENTITY, Node::Plain]));
 const BLOCK_TICKS: Node = Node::List(&Node::Required(&[("i", BLOCK_NAME)]));
+const FLUID_TICKS: Node = Node::List(&Node::Required(&[("i", FLUID_NAME)]));
+const SECTION_BIOMES: Node = Node::Fields(&[("palette", Node::List(&BIOME))]);
 const SECTIONS: Node = Node::List(&Node::Fields(&[
-    ("biomes", Node::Fields(&[("palette", Node::List(&BIOME))])),
+    ("biomes", SECTION_BIOMES),
+    ("noise_biomes", SECTION_BIOMES),
+    ("block_states", Node::Fields(&[("palette", Node::List(&STATE))])),
+]));
+/// The biomes of 4 x 4 x 4 blocks, which `noise_biomes` holds since.
+const SECTIONS_BEFORE_5116: Node = Node::List(&Node::Fields(&[
+    ("biomes", SECTION_BIOMES),
     ("block_states", Node::Fields(&[("palette", Node::List(&STATE))])),
 ]));
 const STARTS: Node = Node::Values(&Node::Of(Kind::StructureFeature));
 
 /// Before 2842 everything is under `Level`, without which a chunk does not read.
 const CHUNK_BEFORE_2842: Node =
-    Node::Required(&[("Level", Node::All(&[LEVEL_FIELDS, Node::Fields(&[("Sections", SECTIONS)]), LEVEL_STRUCTURES]))]);
+    Node::Required(&[("Level", Node::All(&[LEVEL_FIELDS, Node::Fields(&[("Sections", SECTIONS_BEFORE_5116)]), LEVEL_STRUCTURES]))]);
 const CHUNK_BEFORE_2832: Node =
     Node::Required(&[("Level", Node::All(&[LEVEL_FIELDS, SECTIONS_BEFORE_2832, LEVEL_STRUCTURES]))]);
 const CHUNK_BEFORE_1466: Node = Node::Required(&[("Level", Node::All(&[LEVEL_FIELDS, SECTIONS_BEFORE_2832]))]);
@@ -283,6 +310,7 @@ const ENTITIES: &[Case] = &[
     case("fireworks_rocket", FIREWORK).until(1510, 0),
     case("fox", Node::Plain).since(1931, 0),
     case("frog", Node::Plain).since(3078, 0),
+    case("frostbite", Node::Plain).since(5121, 0),
     case("furnace_minecart", MINECART),
     case("glow_item_frame", HELD_ITEM).since(2688, 0),
     case("glow_squid", Node::Plain).since(2688, 0),
@@ -293,6 +321,7 @@ const ENTITIES: &[Case] = &[
     case("horse", Node::Fields(&[("ArmorItem", ITEM), ("SaddleItem", ITEM)])).until(3808, 0),
     case("horse", SADDLED).since(3808, 0).until(4300, 0),
     case("horse", Node::Plain).since(4300, 0),
+    case("ice_ball", HELD_ITEM).since(5121, 0),
     case("illager_beast", Node::Plain).since(1801, 0).until(1928, 0),
     case("illusion_illager", Node::Plain).until(1510, 0),
     case("illusioner", Node::Plain).since(1510, 0),

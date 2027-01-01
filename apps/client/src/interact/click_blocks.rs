@@ -8,8 +8,8 @@
 use rc_physics::Aabb;
 use rc_proto::nbt::Nbt;
 use rc_proto::varint::read_varint;
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::Meta;
+use rc_packets::item::ItemStack;
 use rc_sim::click_prediction::{BlockAnswer, BlockUse, BlockUseEffect, HeldFacts};
 use rc_sim::item_on_block_prediction::{ItemAnswer, ItemEffect, ItemOnBlock, Surroundings};
 use serde_json::Value;
@@ -329,7 +329,11 @@ impl crate::App {
         match effect {
             ItemEffect::SetBlock(at, state) => self.act_set_block(at, state),
             ItemEffect::UseOne => self.use_one_held(hand),
-            ItemEffect::TurnOneInto(item) => self.fill_held(hand, item, true),
+            ItemEffect::TurnOneInto(item) => {
+                if !self.world_sounds.instabuild {
+                    self.fill_held(hand, item, false);
+                }
+            }
             ItemEffect::BlockSound(name, at) => {
                 if let Some(a) = self.audio.get() {
                     let c = at.map(|v| f64::from(v) + 0.5);

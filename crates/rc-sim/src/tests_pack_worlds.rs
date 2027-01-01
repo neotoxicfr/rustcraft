@@ -14,7 +14,7 @@ use crate::chunk::Height;
 use crate::dims::NETHER;
 use crate::newworld::{ChosenPacks, NewWorld, Preset, create_world_with_packs};
 
-const PACK_META: &str = r#"{"pack":{"description":"pack world tests","min_format":121,"max_format":121}}"#;
+const PACK_META: &str = r#"{"pack":{"description":"pack world tests","min_format":129,"max_format":129}}"#;
 /// A type of the pack: low, dark, closed by a ceiling, with a clock and a timeline of its own.
 const LOW_TYPE: &str = r##"{"min_y":16,"height":64,"logical_height":64,"coordinate_scale":1.0,"has_skylight":false,
     "has_ceiling":true,"ambient_light":0.25,"skybox":"end","default_clock":"t:clock","timelines":"#t:mine",
@@ -31,8 +31,8 @@ struct World {
 impl World {
     /// World created with the pack `file/t` holding `files` chosen on the creation screen.
     fn new(tag: &str, preset: Preset, files: &[(&str, &str)]) -> World {
-        let data = Arc::new(rc_testdata::version_data().expect("pack world tests: 26.3 data cache missing"));
-        assert!(crate::registries::client_jar(&data).is_some(), "26.3 client jar missing");
+        let data = Arc::new(rc_testdata::version_data().expect("pack world tests: game data cache missing"));
+        assert!(crate::registries::client_jar(&data).is_some(), "client jar missing");
         let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-pack-worlds-{tag}-{}", std::process::id())));
         let world = World { data, dir };
         world.write("pack.mcmeta", PACK_META.as_bytes());
@@ -66,7 +66,7 @@ impl World {
             world: self.dir.clone(),
             name: "S3".into(),
             uuid,
-            info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+            info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
             sim_distance: 12,
             packs: Default::default(),
         };
@@ -86,20 +86,20 @@ fn block(p: &Probe, at: [i32; 3]) -> String {
     state_string(&p.s, p.s.get(at))
 }
 
-/// The game's noise settings of the overworld, from its jar.
-fn overworld_settings(data: &rc_data::VersionData) -> String {
+/// The game's `kind` (`noise_settings`, `material_rule`…) of the overworld, from its jar.
+fn overworld_settings(data: &rc_data::VersionData, kind: &str) -> String {
     let jar = crate::registries::client_jar(data).expect("client jar");
     let pack = rc_worldgen::data::DataPack::from_jar(&jar).expect("generation data");
-    pack.raw("noise_settings", "minecraft:overworld").expect("noise settings").to_owned()
+    pack.raw(kind, "minecraft:overworld").expect("noise settings").to_owned()
 }
 
-/// Noise settings of a pack whose default block is sandstone: the ground of the world is made of
-/// it, from its creation on.
+/// Noise settings of a pack whose last material rule, the ground where no other rule says anything, is
+/// sandstone: the ground of the world is made of it, from its creation on.
 #[test]
-fn a_pack_noise_setting_changes_the_ground() {
-    let data = rc_testdata::version_data().expect("26.3 data cache missing");
-    let settings = overworld_settings(&data).replacen("minecraft:stone", "minecraft:sandstone", 1);
-    let w = World::new("ground", Preset::Normal, &[("data/minecraft/worldgen/noise_settings/overworld.json", &settings)]);
+fn a_pack_material_rule_changes_the_ground() {
+    let data = rc_testdata::version_data().expect("game data cache missing");
+    let settings = overworld_settings(&data, "material_rule").replacen("minecraft:stone", "minecraft:sandstone", 1);
+    let w = World::new("ground", Preset::Normal, &[("data/minecraft/worldgen/material_rule/overworld.json", &settings)]);
     let mut p = w.open();
     p.s.load_now(&[(0, 0)]);
     let (mut stone, mut sandstone) = (0, 0);
@@ -263,6 +263,43 @@ fn an_undeclared_clock_refuses_the_world() {
     w.write(kind.0, kind.1.as_bytes());
     w.write("data/t/world_clock/clock.json", b"{}");
     drop(w.open());
+}
+
+/// A block sound set the game cannot read refuses the world, on the screen that asks first as at the
+/// opening. The limits themselves, and an unknown sound described in place, do not.
+#[test]
+fn an_invalid_block_sound_set_refuses_the_world() {
+    let w = World::new("sound-sets", Preset::Flat, &[]);
+    let path = "data/t/block_sound_set/mine.json";
+    let screen = || {
+        let mut jar = crate::registries::Jar::read(&crate::registries::client_jar(&w.data).expect("jar")).expect("jar read");
+        let level = crate::nbtio::read_dat(&w.dir.join("level.dat")).expect("level.dat");
+        crate::packs::open(&mut jar, &w.dir, level.get("Data"), Default::default());
+        crate::pack_types::check(&jar, &w.data).map_err(|e| e.to_string())
+    };
+    for text in [
+        r#"{"volume":10.001}"#,
+        r#"{"volume":0}"#,
+        r#"{"volume":"1"}"#,
+        r#"{"pitch":2.001}"#,
+        r#"{"pitch":0.000001}"#,
+        r#"{"step_sound":"t:unknown"}"#,
+        r#"{"hit_sound":{"range":3}}"#,
+        "[]",
+    ] {
+        w.write(path, text.as_bytes());
+        for why in [w.refusal(), screen().expect_err(text)] {
+            assert!(why.contains("t:mine"), "{text}: {why}");
+        }
+    }
+    for text in [
+        r#"{"volume":10,"pitch":2}"#,
+        r#"{"volume":0.00001,"pitch":0.00001,"hit_sound":{"sound_id":"t:unknown"},"step_sound":"block.wool.step"}"#,
+    ] {
+        w.write(path, text.as_bytes());
+        assert_eq!(screen(), Ok(()), "{text}");
+        drop(w.open());
+    }
 }
 
 /// What the active world makes of the hour 21,500: creakings awake, eggs hatching at once, bees at
@@ -459,7 +496,7 @@ fn a_nether_spawn_is_looked_for_from_64() {
 /// The folder of a world whose creation failed under its packs says why.
 #[test]
 fn an_unreadable_generator_refuses_the_creation() {
-    let data = Arc::new(rc_testdata::version_data().expect("26.3 data cache missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("game data cache missing"));
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-pack-worlds-refused-{}", std::process::id())));
     let write = |path: &Path, text: &str| {
         std::fs::create_dir_all(path.parent().expect("folder")).expect("folder made");
@@ -545,8 +582,8 @@ fn lava_and_water_follow_the_type_and_the_place() {
 /// numbers arrive as written, and the ground is the one the named settings make.
 #[test]
 fn a_pack_dimension_with_settings_in_place_has_the_exact_ground() {
-    let data = rc_testdata::version_data().expect("26.3 data cache missing");
-    let settings = overworld_settings(&data);
+    let data = rc_testdata::version_data().expect("game data cache missing");
+    let settings = overworld_settings(&data, "noise_settings");
     let dimension = |settings: &str| {
         format!(
             r#"{{"type":"minecraft:overworld","generator":{{"type":"minecraft:noise","settings":{settings},
@@ -724,7 +761,7 @@ fn a_reload_only_leaves_a_wrong_tag_out() {
 /// The game's own packs, all chosen, have every tag they need.
 #[test]
 fn the_games_packs_have_all_their_tags() {
-    let data = rc_testdata::version_data().expect("26.3 data cache missing");
+    let data = rc_testdata::version_data().expect("game data cache missing");
     let mut jar = crate::registries::Jar::read(&crate::registries::client_jar(&data).expect("client jar")).expect("jar read");
     let packs = crate::packs::builtin(&jar);
     assert!(packs.len() > 1, "no feature pack in the jar");

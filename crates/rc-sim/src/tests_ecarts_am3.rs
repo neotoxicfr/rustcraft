@@ -18,7 +18,7 @@ use crate::{nbtio, storage};
 
 /// A flat world (ground at -61) in a folder of its own.
 fn flat_world(tag: &str) -> (Server, PathBuf) {
-    let data = Arc::new(rc_testdata::version_data().expect("26.3 version data missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-am3-{tag}-{}", std::process::id())));
     let mut w = NewWorld::new(tag);
     w.seed = 3;
@@ -296,9 +296,9 @@ fn portals_of_unfinished_chunks_are_found() {
     }
     let mut s = reopened(s, &dir, |dir| {
         rewrite(dir, (65, 61), |root| {
-            let step = Nbt::Compound(vec![("target_status".into(), Nbt::String("minecraft:spawn".into()))]);
-            nbtio::set(root, "Status", Nbt::String("minecraft:empty".into()));
-            nbtio::set(root, "below_zero_retrogen", step);
+            let step = crate::old_world_tests::below_zero_retrogen("minecraft:spawn");
+            nbtio::set(root, "status", Nbt::String("minecraft:empty".into()));
+            nbtio::set(root, "retrogen", step);
         });
     });
     assert_eq!(s.find_closest_portal(exit, false), Some(at));

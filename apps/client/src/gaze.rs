@@ -105,7 +105,7 @@ impl Gaze {
 
 /// Previous position of the local player after a teleport, from which the next frames
 /// interpolate: a relative axis moves it by the same offset, an absolute one takes the new value.
-pub(crate) fn previous_position(p: &rc_proto_v777::play::PlayerPosition, prev: [f64; 3]) -> [f64; 3] {
+pub(crate) fn previous_position(p: &rc_packets::play::PlayerPosition, prev: [f64; 3]) -> [f64; 3] {
     crate::resolve_teleport(p, prev, [0.0; 3], 0.0, 0.0).0
 }
 

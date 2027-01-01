@@ -19,7 +19,7 @@ pub enum Fluids {
 pub const FACES: [[i32; 3]; 6] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
 
 /// Result: block (or fluid) hit, or nothing (end point, approached face, block that
-/// contains it — used as is by lily pads).
+/// contains it).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RayHit {
     pub miss: bool,

@@ -71,13 +71,10 @@ impl Server {
         self.proj_add(p);
     }
 
-    /// Impact: nothing on its launcher; otherwise a cloud of radius 3 that
+    /// Impact: a cloud of radius 3 that
     /// grows to 7 over 600 ticks, centered on the first living entity (box inflated by
     /// 4/2/4) within 4 blocks; event 2006; then removed.
-    pub(crate) fn dragon_fireball_impact(&mut self, p: &mut Proj, hit_owner: bool) {
-        if hit_owner {
-            return;
-        }
+    pub(crate) fn dragon_fireball_impact(&mut self, p: &mut Proj) {
         let bb = p.bbox();
         let area = rc_physics::Aabb {
             min: [bb.min[0] - 4.0, bb.min[1] - 2.0, bb.min[2] - 4.0],

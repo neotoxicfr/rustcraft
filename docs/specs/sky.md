@@ -1,6 +1,6 @@
 # Complete sky: celestial bodies, stars, glow, clouds, End sky (26.3)
 
-Clean-room spec, written from a reading of the decompiled 26.3 client (kept outside the repository). It **complements** `environment.md` without repeating it: attributes, timelines, probe, fog, plain dome (§ 8.2), dark disc (§ 8.3) and sky display conditions (§ 8.1) are there. Here: everything else of the Overworld and End sky, and the clouds.
+Clean-room spec, written from a reading of the decompiled 26.3 client (kept outside the repository). It **complements** `environment.md` without repeating it: attributes, timelines, probe, fog, plain dome (§ 8.2), sky occluder (§ 8.3) and sky display conditions (§ 8.1) are there. Here: everything else of the Overworld and End sky, and the clouds.
 
 Conventions (in addition to those of `environment.md`):
 - World frame: +X is east, −X west, +Y up, +Z south, −Z north.
@@ -35,7 +35,7 @@ Conventions (in addition to those of `environment.md`):
      3. sun (§ 3);
      4. moon (§ 3);
      5. stars (§ 4) — omitted if `star_brightness ≤ 0`;
-     6. dark disc (`environment.md` § 8.3) — if the eye is below the horizon and not underwater.
+     6. sky occluder (`environment.md` § 8.3).
 3. Opaque terrain, entities, etc. (out of scope).
 4. In classic transparency (not Fabulous): translucent features, translucent terrain, "after terrain" translucent features, **clouds** (§ 5), then weather (rain/snow), then world border; last, the texts seen through walls, then the "always in front" traces.
 5. In Fabulous mode (improved transparency, OIT): the clouds go through the OIT path (§ 5.9).
@@ -44,7 +44,7 @@ Conventions (in addition to those of `environment.md`):
 
 | Element | Depth test | Depth write | Culling | Blend | Fog | Shader (role) |
 |---|---|---|---|---|---|---|
-| Dome / dark disc | no | no | yes | opaque | sky (`sky_end`) | uniform colour + fog |
+| Dome | no | no | yes | opaque | sky (`sky_end`) | uniform colour + fog |
 | Sunrise/sunset glow | no | no | yes | translucent | no | vertex colour × uniform colour, discard if vertex α = 0 |
 | Sun, moon, End flash | no | no | yes | additive-α | no | texture × uniform colour, discard if texture α = 0 |
 | Stars | no | no | yes | additive-α | no | uniform colour only |
@@ -62,7 +62,7 @@ Consequence: no sky element writes depth; the terrain drawn afterwards always co
 |---|---|
 | Lava, powder snow, Blindness, Darkness, boss fog, `skybox = none` | no sky pass (`environment.md` § 8.1) |
 | Rain (rain_level) | sun and moon: alpha × `(1 − rain_level)`; `star_brightness` forced toward 0 by the weather modifier (so stars omitted in full rain); glow multiplied by the weather modifier |
-| Underwater | sky drawn with `sky_end` = end of the water fog; dark disc omitted; clouds: `cloud_end` = end of the water fog |
+| Underwater | sky drawn with `sky_end` = end of the water fog; clouds: `cloud_end` = end of the water fog |
 | `sunrise_sunset_color.a ≤ 0.001` | glow omitted |
 | `star_brightness ≤ 0` | stars omitted |
 | Clouds option = Off, or `floor(cloud_color.a·255) = 0` | clouds omitted (Nether, End: `cloud_color` transparent by default) |
@@ -312,7 +312,7 @@ Fragment = `texel × (40/255, 40/255, 40/255, 1)`, discard if α = 0; translucen
 
 ### 6.2 What the End does not have
 
-No dome, no glow, no sun, moon, stars, no dark disc; no clouds (`cloud_color` transparent by default).
+No dome, no glow, no sun, moon, stars; no clouds (`cloud_color` transparent by default).
 
 ### 6.3 End flash (recent addition, present in 26.3)
 

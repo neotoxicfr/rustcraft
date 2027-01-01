@@ -13,7 +13,7 @@ use crate::source::{Source, parse_id, read_int};
 fn wrong_checksums_and_sizes_do_not_hide_a_file() {
     use zip::CompressionMethod::{Deflated, Stored};
     let path = dir("checksum", &[]).join("pack.zip");
-    let meta = r#"{"pack":{"description":"t","min_format":97,"max_format":97}}"#;
+    let meta = r#"{"pack":{"description":"t","min_format":104,"max_format":104}}"#;
     let long = "a texture ".repeat(100);
     let files = [("pack.mcmeta", meta), ("assets/minecraft/a.txt", "short"), ("assets/minecraft/b.txt", &long)];
     for method in [Stored, Deflated] {
@@ -43,8 +43,8 @@ fn wrong_checksums_and_sizes_do_not_hide_a_file() {
 /// Folders of a pack, in any namespace, root and overlays.
 #[test]
 fn folders_of_a_pack() {
-    let meta = br#"{"pack":{"description":"t","min_format":97,"max_format":97},
-        "overlays":{"entries":[{"directory":"over","min_format":97,"max_format":97}]}}"#;
+    let meta = br#"{"pack":{"description":"t","min_format":104,"max_format":104},
+        "overlays":{"entries":[{"directory":"over","min_format":104,"max_format":104}]}}"#;
     let has = |name: &str, files: &[(&str, &[u8])]| Source::dir(&dir(name, files)).as_pack().has_folder(&["shaders"]);
     assert!(has("folder-root", &[("assets/mine/shaders/a.vsh", b"")]));
     assert!(has("folder-overlay", &[("pack.mcmeta", meta), ("over/assets/minecraft/shaders/a.vsh", b"")]));

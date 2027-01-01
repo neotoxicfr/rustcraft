@@ -7,7 +7,7 @@ use super::*;
 use crate::entities::Entities;
 use crate::level_events::WorldRandom;
 use crate::particles::Kind as PKind;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 const FLAP: &str = "minecraft:entity.ender_dragon.flap";
 const GROWL: &str = "minecraft:entity.ender_dragon.growl";
@@ -171,7 +171,7 @@ fn landing_breathes_toward_the_egg() {
 /// Dragon spawned with a given body yaw and head yaw, in the given phase.
 fn dragon_turned(phase: i32, yaw: f32, head_yaw: f32) -> Entities {
     let mut all = Entities { type_names: vec!["minecraft:ender_dragon".into()], ..Default::default() };
-    let add = rc_proto_v777::entity::AddEntity {
+    let add = rc_packets::entity::AddEntity {
         id: 7,
         uuid: 1,
         kind: 0,
@@ -263,7 +263,7 @@ fn still_dragon_lands_along_its_head_yaw() {
 #[test]
 fn turning_dragon_breathes_along_its_dragged_head() {
     use rc_client::EntityEvent;
-    use rc_proto_v777::entity::{Delta, Move};
+    use rc_packets::entity::{Delta, Move};
     let mut r = WorldRandom::default();
     let mut all = dragon_turned(3, 0.0, 0.0);
     let v = [0.02, -0.01, 0.03];

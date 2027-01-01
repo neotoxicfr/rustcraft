@@ -283,7 +283,7 @@ fn stray_slowness_arrow() {
             Event::Entity(EntityEvent::Data { id, values }) if Some(*id) == arrow_id => {
                 for (i, v) in values {
                     if *i == 11
-                        && let rc_proto_v777::entity::Meta::Int(c) = v
+                        && let rc_packets::entity::Meta::Int(c) = v
                     {
                         color = Some(*c);
                     }
@@ -330,7 +330,7 @@ fn zombie_converts_villager() {
             Event::Entity(EntityEvent::Add(a)) if a.kind == zv => zv_id = Some(a.id),
             Event::Entity(EntityEvent::Data { id, values }) if Some(*id) == zv_id => {
                 farmer |= values.iter().any(|(i, v)| {
-                    *i == 20 && matches!(v, rc_proto_v777::entity::Meta::Villager([_, p, 2]) if *p == farmer_id)
+                    *i == 21 && matches!(v, rc_packets::entity::Meta::Villager([_, p, 2]) if *p == farmer_id)
                 });
             }
             _ => {}
@@ -398,7 +398,7 @@ fn cure_endermite_and_shear() {
             Event::Entity(EntityEvent::Add(a)) if a.kind == item => items += 1,
             Event::Entity(EntityEvent::Remove(l)) if mite_id.is_some_and(|m| l.contains(&m)) => mite_gone = true,
             Event::Entity(EntityEvent::Data { id, values }) if Some(*id) == bog => {
-                sheared |= values.iter().any(|(i, v)| *i == 16 && *v == rc_proto_v777::entity::Meta::Bool(true));
+                sheared |= values.iter().any(|(i, v)| *i == 16 && *v == rc_packets::entity::Meta::Bool(true));
             }
             _ => {}
         }

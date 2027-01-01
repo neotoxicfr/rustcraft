@@ -159,6 +159,14 @@ impl Step<'_> {
     pub(crate) fn read_again(&self, kind: Kind, holder: &mut Nbt, path: &[&str]) -> Fixed {
         if walk::read_again(kind, holder, path, self.after) { Ok(()) } else { Err("a value that does not read again") }
     }
+
+    /// The component `old` becomes each of `new` wherever `components` names a component without
+    /// holding it, for the game's rules on one component: among the hidden ones of the tooltip, and
+    /// as a removed one (`!minecraft:old`). With `held`, the components that the map does not list,
+    /// or that did not read, change too. Every name met on the way is completed, changed or not.
+    pub(crate) fn rename_component(&self, components: &mut Nbt, old: &str, new: &[&str], held: bool) {
+        walk::rename_component(components, self.now, old, new, held);
+    }
 }
 
 /// Every rule, in the game's order.

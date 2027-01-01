@@ -28,7 +28,7 @@ def chunk(block: str = "minecraft:stone", **fields) -> dict:
         rest, first = block.split(" ")
         states = {"palette": [first, rest], "data": worldgen.nbt.Array("L", [0x1111111111111110] + [0x1111111111111111] * 255)}
     section = {"Y": n("b", 4), "block_states": states, "biomes": {"palette": ["minecraft:plains"]}}
-    return {"Status": "minecraft:full", "sections": [section], **fields}
+    return {"status": "minecraft:full", "sections": [section], **fields}
 
 
 class InFolder(unittest.TestCase):
@@ -79,6 +79,36 @@ class Differences(InFolder):
         self.assertEqual(self.found(of(UUID=n("i", 1), Air=n("s", 300)), of(UUID=n("i", 2)), kind="entities")[0], {})
         found, _ = self.found(of(Air=n("s", 299)), of(), kind="entities")
         self.assertEqual(found, {"entities: Entities": ("chunk 4 4", "Entities[0].Passengers[0].Air: 299s", "nothing", 1)})
+
+    def test_what_an_old_world_leaves(self):
+        def of(references, **fields) -> dict:
+            return chunk(structures={"References": {"a": worldgen.nbt.Array("L", references)}}, **fields)
+
+        self.assertEqual(self.found({(4, 4): of([1, 2])}, {(4, 4): of([2, 1])})[0], {})
+        self.assertEqual(len(self.found({(4, 4): of([1, 2])}, {(4, 4): of([1, 3])})[0]), 1)
+        # A chunk our side has not read: around those asked for only.
+        self.assertEqual(self.found({(3, 4): chunk()}, {(3, 4): chunk("minecraft:sand", Status="full")}), ({}, 0))
+        found, compared = self.found({(4, 4): chunk()}, {(4, 4): chunk(Status="full")})
+        self.assertEqual((list(found), compared), (["region: old format"], 0))
+        # Heights which are only missing.
+        one, other = ({"a": n("i", 1), **more} for more in ({}, {"b": n("i", 2)}))
+        for status, count in (("minecraft:light", 0), ("minecraft:full", 1)):
+            sides = [{(4, 4): chunk() | {"status": status, "Heightmaps": maps}} for maps in (one, other)]
+            self.assertEqual(len(self.found(*sides)[0]), count)
+        mobs = [{(4, 4): {"Entities": [], "DataVersion": n("i", version)}} for version in (1, 2)]
+        self.assertEqual(self.found(*mobs, kind="entities")[0], {})
+
+    def test_what_our_side_still_has_to_draw(self):
+        def of(**fields) -> dict:
+            return {(4, 4): {"Entities": [{"id": "minecraft:cow", "Pos": [], **fields}]}}
+
+        ours = of(rc_finalize_structure={"next": n("b", 1)}, Leash=n("b", 1))
+        self.assertEqual(self.found(of(variant="a"), ours, kind="entities")[0], {})
+        self.assertEqual(len(self.found(of(variant="a"), of(), kind="entities")[0]), 1)
+        at = {"id": "a", "x": n("i", 1), "y": n("i", 0), "z": n("i", 0)}
+        sides = [{(4, 4): chunk(block_entities=[at | {"time": n(kind, value)}])} for kind, value in (("i", 3), ("s", 3), ("s", 4))]
+        self.assertEqual(self.found(*sides[:2])[0], {})
+        self.assertEqual(len(self.found(sides[0], sides[2])[0]), 1)
 
     def test_the_same_angle(self):
         def of(yaw: float) -> dict:
@@ -180,7 +210,7 @@ class Whole(InFolder):
     def test_the_game_makes_each_world_twice_then_no_more(self):
         failed, shown = self.run_it()
         self.assertFalse(failed)
-        self.assertRegex(shown, r"(?m)^worldgen/plains +identical +1 events, 8 fields not compared$")
+        self.assertRegex(shown, r"(?m)^worldgen/plains +identical +1 events, 11 fields not compared$")
         self.assertRegex(shown, r"(?m)^worldgen +2 +2 +0 +0 +yes +-$")
         self.assertEqual(self.starts, [[5, 6], [6, 5]])
         self.assertFalse(self.run_it()[0])
@@ -205,6 +235,13 @@ class Whole(InFolder):
         self.run_it()
         self.assertEqual(self.starts[2:], [[6], [6]])
 
+    def test_an_old_world_which_is_not_there(self):
+        (self.dir / "scenes/worldgen/edge.txt").write_text("--from none --chunks 0 0 7 7\norder replayed\n", encoding="utf-8")
+        with mock.patch.object(reference, "OLD_WORLDS", self.dir):
+            told = self.run_it()[1]
+        self.assertRegex(told, r"(?m)^worldgen/edge +not comparable .*no world there")
+        self.assertRegex(told, r"(?m)^worldgen/sea +identical")
+
     def test_a_world_the_game_does_not_make(self):
         self.game = {(6, 1): None}
         self.assertRegex(self.run_it()[1], r"(?m)^worldgen/sea +not comparable .*the game does not make it$")
@@ -225,7 +262,8 @@ class Scenes(unittest.TestCase):
                 words, order = worldgen.scene(play.script())
                 self.assertEqual(order, "replayed")
                 x0, z0, x1, z1 = reference.asked_world(words).chunks
-                self.assertEqual((x1 - x0, z1 - z0), (7, 7))
+                for side in (x1 - x0 + 1, z1 - z0 + 1):
+                    self.assertIn(side, range(5, 11))
         self.assertEqual(report.NOT_COMPARABLE, "not comparable")
 
 

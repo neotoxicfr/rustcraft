@@ -1,7 +1,8 @@
 {
-    Status: "minecraft:full",
     block_entities: {id: "minecraft:bed"},
+    entities: [{attributes: [{id: "minecraft:nameplate_distance"}], id: "zombie"}, 5],
+    retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:full"},
     DataVersion: 4786,
     blending_data: {max_section: 20, min_section: -4},
-    entities: [{attributes: [{id: "minecraft:nameplate_distance"}], id: "zombie"}, 5]
+    status: "minecraft:noise_biomes"
 }

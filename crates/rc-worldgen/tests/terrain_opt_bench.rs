@@ -179,8 +179,7 @@ fn time_masks(t: &TerrainGenerator, cache: &BiomeCache, g: &[(i32, i32)], thread
     s.elapsed().as_secs_f64() * 1e3 / g.len() as f64
 }
 
-/// C1-M12: start pre-test, reach box, runs, batch biome tile, merged biome phase, cave top
-/// material from the chunk biomes.
+/// C1-M12: start pre-test, reach box, runs, batch biome tile, merged biome phase.
 #[test]
 #[ignore = "benchmark"]
 fn cave_and_batch_biome_bench() {
@@ -242,7 +241,6 @@ fn cave_and_batch_biome_bench() {
         }
     }
     batch_biome_bench(&new_gen);
-    cave_top_bench(&new_gen, &g);
 }
 
 /// Serial bookkeeping of the batch biomes (9 × 9 batch, cache already holding everything as for
@@ -284,45 +282,6 @@ fn batch_biome_bench(new_gen: &dyn Fn(TerrainOpts) -> TerrainGenerator) {
             );
         }
     }
-}
-
-/// Carve step (surface done) with the cave top material read from the source or from the chunk
-/// biomes, and the chunks whose blocks differ between the two (tied climates only).
-fn cave_top_bench(new_gen: &dyn Fn(TerrainOpts) -> TerrainGenerator, g: &[(i32, i32)]) {
-    let mut cache = BiomeCache::default();
-    let source = new_gen(TerrainOpts { cave_top_from_chunk_biomes: false, ..TerrainOpts::NEW });
-    let chunks = new_gen(TerrainOpts::NEW);
-    source.prepare_biomes(&mut cache, g);
-    // Carve step = carved chunk − chunk after its surface, timed back to back on each chunk.
-    let carve_step = |t: &TerrainGenerator, x: i32, z: i32| {
-        let s = Instant::now();
-        std::hint::black_box(t.generate_until(x, z, &cache, None, Stage::Surface));
-        let surface = s.elapsed().as_secs_f64();
-        let s = Instant::now();
-        std::hint::black_box(t.generate_until(x, z, &cache, None, Stage::Carvers));
-        s.elapsed().as_secs_f64() - surface
-    };
-    for pass in 0..3 {
-        let (mut from_source, mut from_chunks) = (0.0, 0.0);
-        for &(x, z) in g {
-            from_source += carve_step(&source, x, z);
-            from_chunks += carve_step(&chunks, x, z);
-        }
-        let per_chunk = |s: f64| s * 1e3 / g.len() as f64;
-        eprintln!(
-            "pass {pass} carve step, cave top from the source {:.4} ms / chunk, from the chunk biomes {:.4}",
-            per_chunk(from_source),
-            per_chunk(from_chunks)
-        );
-    }
-    let far: Vec<(i32, i32)> = (0..3000).map(|i: i32| (i.wrapping_mul(7919) % 4000 - 2000, i.wrapping_mul(104_729) % 4000 - 2000)).collect();
-    source.prepare_biomes(&mut cache, &far);
-    let differ: Vec<(i32, i32)> = far
-        .par_iter()
-        .filter(|&&(x, z)| source.generate(x, z, &cache, None).blocks != chunks.generate(x, z, &cache, None).blocks)
-        .copied()
-        .collect();
-    eprintln!("cave top from chunk biomes: {} chunks of {} differ {:?}", differ.len(), far.len(), &differ[..differ.len().min(10)]);
 }
 
 /// Seconds spent per chunk in the two steps that open a chunk's filling.

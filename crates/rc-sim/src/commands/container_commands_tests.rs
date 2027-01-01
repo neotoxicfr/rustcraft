@@ -20,7 +20,7 @@ struct World {
 }
 
 fn world(tag: &str) -> World {
-    let data = Arc::new(rc_testdata::version_data().expect("26.3 data cache missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("game data cache missing"));
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-containercmd-{tag}-{}", std::process::id())));
     let mut w = crate::newworld::NewWorld::new(tag);
     w.seed = 7;

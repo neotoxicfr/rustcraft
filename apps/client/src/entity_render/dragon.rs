@@ -88,7 +88,7 @@ pub(super) fn tick(e: &mut Entity) {
     }
     // Client death counter: starts as soon as health (meta 9) drops to 0 — the server's
     // death phase sets it without a death event.
-    if e.death_time == 0 && matches!(e.meta.get(&9), Some(rc_proto_v777::entity::Meta::Float(h)) if *h <= 0.0) {
+    if e.death_time == 0 && matches!(e.meta.get(&9), Some(rc_packets::entity::Meta::Float(h)) if *h <= 0.0) {
         e.death_time = 1;
     }
     // Wing flap: the phase cosine crosses back above −0.3 between the two values from before this

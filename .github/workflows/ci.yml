@@ -99,14 +99,14 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
-      - name: Official game 26.3
+      - name: Official game
         shell: bash
         run: |
-          python -I tools/ci/fetch_game.py "$RUNNER_TEMP/minecraft" 26.3
+          python -I tools/ci/fetch_game.py "$RUNNER_TEMP/minecraft"
           echo "RUSTCRAFT_MC_DIR=$RUNNER_TEMP/minecraft" >> "$GITHUB_ENV"
           echo "RUSTCRAFT_CACHE=$RUNNER_TEMP/rustcraft-cache" >> "$GITHUB_ENV"
       - name: Game data
-        run: cargo run --locked --release -p rc-data --example prepare -- 26.3
+        run: cargo run --locked --release -p rc-data --example prepare
       - name: Tests
         run: cargo test --locked --release --workspace --no-fail-fast
       - name: Reference converter of the datafix tests

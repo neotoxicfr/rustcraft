@@ -1,7 +1,5 @@
 import com.mojang.authlib.GameProfile;
 import com.mojang.authlib.services.ServicesKeySet;
-import com.mojang.brigadier.ParseResults;
-import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.serialization.Dynamic;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
@@ -47,6 +45,8 @@ import net.minecraft.SharedConstants;
 import net.minecraft.SystemReport;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.ParseBox;
+import net.minecraft.commands.ParseContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Registry;
@@ -143,7 +143,8 @@ import net.minecraft.world.phys.Vec3;
  *   scene &lt;world&gt; [keep]     plays the scenes listed on the standard input, one a line, separated by
  *                            tabs: record, folder of the world's copy, scripts to play one after another
  *   gen                      makes the worlds listed on the standard input, one a line, separated by tabs:
- *                            folder, seed, preset, structures, dimension, cx0, cz0, cx1, cz1
+ *                            folder, seed, preset, structures, dimension, cx0, cz0, cx1, cz1; for a
+ *                            world which is there already, `-` as its preset: only goes on with it
  *   serve &lt;world&gt; &lt;port&gt; &lt;seconds&gt;
  * </pre>
  *
@@ -225,7 +226,7 @@ public class RefServer extends MinecraftServer {
         for (String[] w : listed()) {
             long start = System.nanoTime();
             Path world = Path.of(w[0]).toAbsolutePath();
-            var create = new NewWorld(Long.parseLong(w[1]), w[2], Boolean.parseBoolean(w[3]));
+            var create = w[2].equals("-") ? null : new NewWorld(Long.parseLong(w[1]), w[2], Boolean.parseBoolean(w[3]));
             int[] box = Arrays.stream(w, 5, 9).mapToInt(Integer::parseInt).toArray();
             DECORATED.clear();
             boolean made = open(world, create, true, server -> server.generate(world, w[4], box));
@@ -328,7 +329,7 @@ public class RefServer extends MinecraftServer {
     private RefServer(Thread thread, LevelStorageSource.LevelStorageAccess access, PackRepository packs, WorldStem stem, boolean save, Job job) {
         super(thread, access, packs, stem, Optional.empty(), Proxy.NO_PROXY, DataFixers.getDataFixer(),
             new Services(null, ServicesKeySet.EMPTY, null, new Names(), new Profiles()),
-            LoggingLevelLoadListener.forDedicatedServer(), false, new NotificationManager());
+            LoggingLevelLoadListener.forDedicatedServer(), false, new NotificationManager(), DEFAULT_MIN_REKEY_TIME_MS);
         this.save = save;
         this.job = job;
         FixedSeeds.serverTask = this::pollServerTask;
@@ -647,11 +648,10 @@ public class RefServer extends MinecraftServer {
                     // `/tick freeze` is the game's, `tick 5` ours.
                     if (line.startsWith("/")) line = line.substring(1);
                     CommandSourceStack source = server.createCommandSourceStack();
-                    ParseResults<CommandSourceStack> command = server.getCommands().getDispatcher().parse(line, source);
+                    ParseBox.Result command = server.getCommands().parseBox().parse(line, ParseContext.of(source));
                     // A command which fails is part of the scene; one that the game cannot read is a mistake.
-                    CommandSyntaxException mistake = Commands.getParseException(command);
-                    if (mistake != null) throw mistake;
-                    server.getCommands().performCommand(command, line);
+                    command.unpack();
+                    Commands.performCommand(source, command, line);
                 }
             }
         }

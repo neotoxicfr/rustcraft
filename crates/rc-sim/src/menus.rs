@@ -3,7 +3,7 @@
 //! swap, clone, throw, drag, gather), remote copy per slot and state number.
 //! The menu only knows the rest of the server through `Env` (recipes, thrown items, experience).
 
-use rc_proto_v777::container::FingerprintedStack;
+use rc_packets::container::FingerprintedStack;
 
 use crate::items::{Items, matches, same};
 use crate::player::Stack;
@@ -490,6 +490,12 @@ impl Menu {
         m
     }
 
+    /// The menu carries `data`, not sent yet.
+    pub(crate) fn set_data(&mut self, data: Vec<i32>) {
+        self.remote_data = vec![0; data.len()];
+        self.data = data;
+    }
+
     pub fn furnace(window: i32, kind: u8, contents: Vec<Option<Stack>>) -> Menu {
         let mut slots = vec![
             SlotDef { src: Src::Own(0), role: Role::Plain },
@@ -536,14 +542,14 @@ impl Menu {
     pub fn menu_type(&self) -> i32 {
         match self.kind {
             Kind::Inventory => -1,
-            Kind::Crafting => 12,
+            Kind::Crafting => 13,
             Kind::Container { menu_type, .. } => menu_type,
-            Kind::Furnace(0) => 14,
-            Kind::Furnace(1) => 10,
-            Kind::Furnace(_) => 22,
+            Kind::Furnace(0) => 15,
+            Kind::Furnace(1) => 11,
+            Kind::Furnace(_) => 23,
             Kind::Station(st) => crate::stations::menu_type(st),
             Kind::Mount { .. } => -1,
-            Kind::Merchant => 19,
+            Kind::Merchant => 20,
             Kind::Beacon => crate::beacon::MENU_TYPE,
             Kind::Crafter => 7, // `crafter_3x3`
         }

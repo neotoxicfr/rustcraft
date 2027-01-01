@@ -1,6 +1,5 @@
 {
     LightPopulated: 1b,
-    Status: "minecraft:empty",
     zPos: 0,
     block_entities: [
         {
@@ -22,7 +21,7 @@
     sections: [
         {
             Y: 0b,
-            biomes: {
+            noise_biomes: {
                 data: [L; -1152657617789587456],
                 palette: ["minecraft:plains", "minecraft:sunflower_plains"]
             },
@@ -49,7 +48,7 @@
         },
         {
             Y: 1b,
-            biomes: {
+            noise_biomes: {
                 data: [L; -1152657617789587456],
                 palette: ["minecraft:plains", "minecraft:sunflower_plains"]
             },
@@ -74,7 +73,7 @@
         },
         {
             Y: -4,
-            biomes: {
+            noise_biomes: {
                 data: [L; -1152657617789587456],
                 palette: ["minecraft:plains", "minecraft:sunflower_plains"]
             },
@@ -82,7 +81,7 @@
         },
         {
             Y: -3,
-            biomes: {
+            noise_biomes: {
                 data: [L; -1152657617789587456],
                 palette: ["minecraft:plains", "minecraft:sunflower_plains"]
             },
@@ -90,7 +89,7 @@
         },
         {
             Y: -2,
-            biomes: {
+            noise_biomes: {
                 data: [L; -1152657617789587456],
                 palette: ["minecraft:plains", "minecraft:sunflower_plains"]
             },
@@ -98,7 +97,7 @@
         },
         {
             Y: -1,
-            biomes: {
+            noise_biomes: {
                 data: [L; -1152657617789587456],
                 palette: ["minecraft:plains", "minecraft:sunflower_plains"]
             },
@@ -106,7 +105,7 @@
         },
         {
             Y: 2,
-            biomes: {
+            noise_biomes: {
                 data: [L; -1152657617789587456],
                 palette: ["minecraft:plains", "minecraft:sunflower_plains"]
             },
@@ -114,7 +113,7 @@
         },
         {
             Y: 3,
-            biomes: {
+            noise_biomes: {
                 data: [L; -1152657617789587456],
                 palette: ["minecraft:plains", "minecraft:sunflower_plains"]
             },
@@ -122,7 +121,7 @@
         },
         {
             Y: 4,
-            biomes: {
+            noise_biomes: {
                 data: [L; -1152657617789587456],
                 palette: ["minecraft:plains", "minecraft:sunflower_plains"]
             },
@@ -130,7 +129,7 @@
         },
         {
             Y: 5,
-            biomes: {
+            noise_biomes: {
                 data: [L; -1152657617789587456],
                 palette: ["minecraft:plains", "minecraft:sunflower_plains"]
             },
@@ -138,7 +137,7 @@
         },
         {
             Y: 6,
-            biomes: {
+            noise_biomes: {
                 data: [L; -1152657617789587456],
                 palette: ["minecraft:plains", "minecraft:sunflower_plains"]
             },
@@ -146,7 +145,7 @@
         },
         {
             Y: 7,
-            biomes: {
+            noise_biomes: {
                 data: [L; -1152657617789587456],
                 palette: ["minecraft:plains", "minecraft:sunflower_plains"]
             },
@@ -154,7 +153,7 @@
         },
         {
             Y: 8,
-            biomes: {
+            noise_biomes: {
                 data: [L; -1152657617789587456],
                 palette: ["minecraft:plains", "minecraft:sunflower_plains"]
             },
@@ -162,7 +161,7 @@
         },
         {
             Y: 9,
-            biomes: {
+            noise_biomes: {
                 data: [L; -1152657617789587456],
                 palette: ["minecraft:plains", "minecraft:sunflower_plains"]
             },
@@ -170,7 +169,7 @@
         },
         {
             Y: 10,
-            biomes: {
+            noise_biomes: {
                 data: [L; -1152657617789587456],
                 palette: ["minecraft:plains", "minecraft:sunflower_plains"]
             },
@@ -178,7 +177,7 @@
         },
         {
             Y: 11,
-            biomes: {
+            noise_biomes: {
                 data: [L; -1152657617789587456],
                 palette: ["minecraft:plains", "minecraft:sunflower_plains"]
             },
@@ -186,7 +185,7 @@
         },
         {
             Y: 12,
-            biomes: {
+            noise_biomes: {
                 data: [L; -1152657617789587456],
                 palette: ["minecraft:plains", "minecraft:sunflower_plains"]
             },
@@ -194,7 +193,7 @@
         },
         {
             Y: 13,
-            biomes: {
+            noise_biomes: {
                 data: [L; -1152657617789587456],
                 palette: ["minecraft:plains", "minecraft:sunflower_plains"]
             },
@@ -202,7 +201,7 @@
         },
         {
             Y: 14,
-            biomes: {
+            noise_biomes: {
                 data: [L; -1152657617789587456],
                 palette: ["minecraft:plains", "minecraft:sunflower_plains"]
             },
@@ -210,7 +209,7 @@
         },
         {
             Y: 15,
-            biomes: {
+            noise_biomes: {
                 data: [L; -1152657617789587456],
                 palette: ["minecraft:plains", "minecraft:sunflower_plains"]
             },
@@ -218,7 +217,7 @@
         },
         {
             Y: 16,
-            biomes: {
+            noise_biomes: {
                 data: [L; -1152657617789587456],
                 palette: ["minecraft:plains", "minecraft:sunflower_plains"]
             },
@@ -226,7 +225,7 @@
         },
         {
             Y: 17,
-            biomes: {
+            noise_biomes: {
                 data: [L; -1152657617789587456],
                 palette: ["minecraft:plains", "minecraft:sunflower_plains"]
             },
@@ -234,7 +233,7 @@
         },
         {
             Y: 18,
-            biomes: {
+            noise_biomes: {
                 data: [L; -1152657617789587456],
                 palette: ["minecraft:plains", "minecraft:sunflower_plains"]
             },
@@ -242,7 +241,7 @@
         },
         {
             Y: 19,
-            biomes: {
+            noise_biomes: {
                 data: [L; -1152657617789587456],
                 palette: ["minecraft:plains", "minecraft:sunflower_plains"]
             },
@@ -281,13 +280,29 @@
             UUID: [I; 0, 1, 0, 4]
         }
     ],
+    retrogen: {
+        target_status: "minecraft:spawn",
+        missing_bedrock: [L;],
+        has_below_zero_retrogen: 1b,
+        statuses_to_rerun: [
+            "minecraft:structure_starts",
+            "minecraft:structure_references",
+            "minecraft:noise_biomes",
+            "minecraft:biomes",
+            "minecraft:terrain",
+            "minecraft:features",
+            "minecraft:initialize_light",
+            "minecraft:light",
+            "minecraft:spawn"
+        ]
+    },
     V: 1b,
     UpgradeData: {Indices: {4: [I; 4035, 4036], 5: [I;]}, Sides: 68b},
     block_ticks: [{p: 0, x: 10, i: "minecraft:water", y: 15, z: 12, t: 0}],
     PostProcessing: [[], [], [], [], [], [], [], []],
     DataVersion: 1343,
     CarvingMasks: {},
-    below_zero_retrogen: {target_status: "minecraft:spawn", missing_bedrock: [L;]},
     fluid_ticks: [],
-    TerrainPopulated: 1b
+    TerrainPopulated: 1b,
+    status: "minecraft:empty"
 }

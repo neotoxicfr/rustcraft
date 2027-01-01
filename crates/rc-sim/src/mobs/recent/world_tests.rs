@@ -137,7 +137,7 @@ fn creaking_bound_to_heart() {
     // Distress: 20 grey trails from the creaking's box to the heart's block, forced; then each tick
     // of the call's first half one orange trail towards the creaking and one grey towards the heart.
     let trail = p.s.data.registry("minecraft:particle_type").unwrap().entries.iter().position(|e| e == "minecraft:trail");
-    let trails = |evs: Vec<rc_client::Event>| -> Vec<rc_proto_v777::entity::LevelParticles> {
+    let trails = |evs: Vec<rc_client::Event>| -> Vec<rc_packets::entity::LevelParticles> {
         evs.into_iter()
             .filter_map(|e| match e {
                 rc_client::Event::Particles(lp) if Some(lp.particle.kind as usize) == trail => Some(*lp),
