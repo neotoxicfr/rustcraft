@@ -29,7 +29,7 @@ numbers below come from that list.
 
 | Area | Where it stands |
 |---|---|
-| Client and singleplayer | **playable** on Windows and Linux; eight releases, the latest is [v0.0.8](https://github.com/neotoxicfr/rustcraft/releases/latest) |
+| Client and singleplayer | **playable** on Windows and Linux; nine releases, the latest is [v0.0.9](https://github.com/neotoxicfr/rustcraft/releases/latest) |
 | Fidelity to the official game | every audit mission is fixed and merged; what is left are minor details, and the differences found by playing the same scenes in both games ([tools/compare](tools/compare/README.md)) |
 | Performance work | **133 of 236** missions of the current optimisation pass done, each one measured |
 | Tests | about **7,800** automated tests, many of them compared bit for bit with the official game |
@@ -63,8 +63,8 @@ numbers below come from that list.
 ### Work in progress
 
 - **Comparing with the official game**: the same scenes are played in both, and every difference is fixed or explained.
-  First results: 22 redstone setups out of 23 identical; 66 mobs out of 68 identical in a short scene, 43 kinds over
-  600 ticks.
+  Against 26.4.1, of 204 scenes, 195 are identical and 2 differ (villagers and bats, known); the other 7 hold orders
+  the game itself leaves to chance.
 
 Implemented but **not yet systematically compared** with the official game: fluid flow, entity
 movement and collisions, the damage chain, hunger, generic menu clicks, attribute lines in tooltips.
@@ -106,7 +106,8 @@ Rustcraft against the official 26.3 client, on the same machine (Ryzen 9 7950X, 
 Windows 11), in a 1920×1080 window with the same `options.txt` (VSync off, frame rate unlimited).
 Both games open the same new world (seed 1234) and fly 192 blocks at 16 blocks per second over
 terrain generated on the way, in four places: a village, a forest, the ocean and mountains. Each
-flight is run three times; the tables give the range of the four places.
+flight is run three times; the tables give the range of the four places. These figures were measured
+on 26.3: they have not been taken again on 26.4.1, whose improved picture costs more time.
 
 | Render distance 16 | Official client | Rustcraft |
 |---|---|---|
