@@ -29,7 +29,7 @@ de cette liste.
 
 | Domaine | Où on en est |
 |---|---|
-| Client et monde solo | **jouables** sous Windows et Linux ; huit versions publiées, la dernière est la [v0.0.8](https://github.com/neotoxicfr/rustcraft/releases/latest) |
+| Client et monde solo | **jouables** sous Windows et Linux ; neuf versions publiées, la dernière est la [v0.0.9](https://github.com/neotoxicfr/rustcraft/releases/latest) |
 | Fidélité au jeu officiel | toutes les missions d'audit sont corrigées et intégrées ; il reste des détails mineurs, et les différences trouvées en jouant les mêmes scènes dans les deux jeux ([tools/compare](tools/compare/README.md)) |
 | Optimisation | **133 missions sur 236** de la passe d'optimisation en cours faites, chacune mesurée |
 | Tests | environ **7 800** tests automatiques, dont beaucoup comparés bit à bit avec le jeu officiel |
@@ -64,8 +64,8 @@ de cette liste.
 ### En cours
 
 - **Comparaison avec le jeu officiel** : les mêmes scènes sont jouées dans les deux, et chaque différence est corrigée ou
-  expliquée. Premiers résultats : 22 montages de redstone sur 23 identiques ; 66 créatures sur 68 identiques sur une
-  scène courte, 43 genres sur 600 ticks.
+  expliquée. Contre la 26.4.1, sur 204 scènes, 195 sont identiques et 2 diffèrent (villageois et chauves-souris,
+  connues) ; les 7 autres contiennent des ordres que le jeu lui-même laisse au hasard.
 
 Faits mais **pas encore comparés systématiquement** au jeu officiel : écoulement des fluides,
 mouvement et collisions des entités, chaîne de dégâts, faim, clics génériques des menus, lignes
@@ -111,7 +111,8 @@ Windows 11), en fenêtre 1920×1080 avec le même `options.txt` (synchro vertica
 seconde illimitées). Les deux jeux ouvrent le même monde neuf (graine 1234) et volent 192 blocs à
 16 blocs par seconde au-dessus d'un terrain généré en route, à quatre endroits : un village, une
 forêt, l'océan et des montagnes. Chaque vol est fait trois fois ; les tableaux donnent l'écart entre
-les quatre endroits.
+les quatre endroits. Ces chiffres ont été mesurés en 26.3 : ils n'ont pas été refaits en 26.4.1, dont
+l'image améliorée coûte plus de temps.
 
 | Distance de rendu 16 | Client officiel | Rustcraft |
 |---|---|---|
