@@ -1,0 +1,15 @@
+gamerule advance_time false
+gamerule advance_weather false
+gamerule spawn_mobs false
+gamerule spawn_wandering_traders false
+gamerule mob_drops false
+gamerule entity_drops false
+gamerule random_tick_speed 0
+time set noon
+distance 2
+execute in minecraft:the_nether run tp AgentS6 40 100 88
+load 0 4 3 7
+execute in minecraft:the_nether run kill @e[type=!minecraft:player]
+settle 1
+region 0 0 64 63 127 127
+tick 99

@@ -29,7 +29,7 @@ fn stack(id: &str) -> Stack {
 }
 
 /// An arrow of `owner` at `pos` flying at `vel`, out of its owner's reach already.
-fn arrow(t: &mut T, owner: u128, pos: [f64; 3], vel: [f64; 3]) -> i32 {
+pub(super) fn arrow(t: &mut T, owner: u128, pos: [f64; 3], vel: [f64; 3]) -> i32 {
     let id = t.s.proj_new_id();
     let mut a = Proj::new(PKind::Arrow, id, pos, stack("minecraft:arrow"));
     a.owner = Some(owner);
@@ -257,12 +257,11 @@ fn a_host_arrow_kill_is_credited_once() {
     assert_eq!(t.s.stat_value("minecraft:custom", "minecraft:player_kills"), 1, "player kills of the host");
 }
 
-/// A snowball of the host hits the guest: a player refuses a hit of nothing, as in the game: it
-/// keeps the mob that hurt it as its last attacker, is not pushed and gets no invulnerability
-/// window. Fails on the code before (the snowball counted as a hit: a death of the guest by
-/// something else within 100 ticks was the kill of the host).
+/// A snowball of the host hits the guest: it takes nothing from its health, but it is a hit: the
+/// thrower becomes the last attacker, the guest is pushed along the flight and gets its
+/// invulnerability window (since 26.4; until then a player refused a hit of nothing).
 #[test]
-fn a_host_snowball_is_no_hit_for_the_guest() {
+fn a_host_snowball_pushes_the_guest_without_hurting_it() {
     let (mut t, _g) = host_and_guest("host-snowball-guest", feet([-3, FLOOR + 1, 0]), feet([3, FLOOR + 1, 0]));
     let c = t.s.lan.as_mut().unwrap().guests[0].ctx.as_mut().unwrap();
     let by_mob = Some((crate::mobs::mob::Ent::Mob(-1), c.player_ticks));
@@ -286,10 +285,12 @@ fn a_host_snowball_is_no_hit_for_the_guest() {
     let reached = last[0] > 1.5 && last[0] < 3.2 && last[1] > f64::from(FLOOR) + 1.5;
     assert!(gone && reached, "the snowball did not break on the guest (last seen at {last:?})");
     let c = guest(&t);
-    assert_eq!(c.player_hurt_by_player, None, "the thrower is the last attacker of the guest");
-    assert_eq!(c.player_hurt_by, by_mob, "the guest forgot the mob that hurt it");
-    assert_eq!(c.vit.cooldown, 0, "the snowball opened an invulnerability window");
-    assert_eq!([c.player_vel[0], c.player_vel[2]], [vel[0], vel[2]], "the snowball pushed the guest");
+    assert_eq!(c.player_hurt_by_player.map(|(id, _)| id), Some(t.s.player_id), "the thrower is not the last attacker");
+    assert_eq!(c.player_hurt_by, None, "the guest still blames the mob");
+    assert_eq!(c.vit.health, 20.0, "the snowball hurt");
+    assert!(c.vit.cooldown > 10, "no invulnerability window");
+    // A push of 0.4, slowed for one tick by the ground (0.6 x 0.91).
+    assert!((c.player_vel[0] - vel[0] - 0.2184).abs() < 1.0e-3, "not pushed along the flight: {:?}", c.player_vel);
 }
 
 /// A pearl in flight of `owner` above the floor.

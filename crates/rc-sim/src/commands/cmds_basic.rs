@@ -145,7 +145,7 @@ pub fn time_ticks(s: &str) -> i32 {
         (s, 1.0)
     };
     // The game's rounding (halves up): `-0.5t` is 0 ticks, not -1.
-    rc_data::java_math::round_f32_to_i32(num.parse::<f32>().unwrap_or(0.0) * f)
+    rc_data::java_math::round_to_i64(num.parse::<f64>().unwrap_or(0.0) * f) as i32
 }
 
 impl Server {
@@ -637,7 +637,7 @@ impl Server {
         t.node(r)
             .arguments
             .first()
-            .is_none_or(|&a| matches!(t.node(a).arg, Some(rc_proto_v777::commands::ArgType::Bool)))
+            .is_none_or(|&a| matches!(t.node(a).arg, Some(rc_packets::commands::ArgType::Bool)))
     }
 
     /// Current value of a rule (default: the game's value).
@@ -1213,6 +1213,10 @@ impl Server {
             let _ = self.on_player(e, |sv| sv.teleport_to_location(s, E::Player, TeleportTo { look, ..to }));
             return self.touched(e);
         }
+        // Dead for long enough to have left the world: named by the reply, moved nowhere.
+        if e == E::Player && self.life.vit.removed_after_death() {
+            return self.touched(e);
+        }
         let TeleportTo { pos, rel, rot: rot_src, rot_rel, look } = to;
         let rot = rot_src.map(|[y, pi]| [crate::mobs::mth::wrap(y), crate::mobs::mth::wrap(pi)]);
         // Facing computed from the source's anchor (feet except `anchored eyes`).
@@ -1383,8 +1387,8 @@ impl Server {
             }
             // Always a direct sound with variable range, even when the registry knows it (the
             // game does not take the fixed range of the registry entry). To the targeted player only.
-            let sound_event = Event::Sound(rc_proto_v777::play::SoundPacket {
-                sound: rc_proto_v777::play::SoundRef::Named(sound.clone()),
+            let sound_event = Event::Sound(rc_packets::play::SoundPacket {
+                sound: rc_packets::play::SoundRef::Named(sound.clone(), None),
                 category: cat,
                 pos: Some(lp),
                 entity: None,
@@ -1442,7 +1446,7 @@ impl Server {
             if d2 >= limit {
                 continue;
             }
-            let particles = Event::Particles(Box::new(rc_proto_v777::entity::LevelParticles {
+            let particles = Event::Particles(Box::new(rc_packets::entity::LevelParticles {
                 particle: particle.clone(),
                 force,
                 always_visible: false,
@@ -1468,7 +1472,7 @@ impl Server {
 
     /// Particle and its options (`name{…}`), decoded like the game's codecs (see
     /// `decode_particle`).
-    pub(crate) fn particle_options(&self, name: &str, o: &Nbt) -> Result<rc_proto_v777::entity::Particle, Fail> {
+    pub(crate) fn particle_options(&self, name: &str, o: &Nbt) -> Result<rc_packets::entity::Particle, Fail> {
         // Registry identifiers through the name index (`RUSTCRAFT_OPT_NAMEINDEX`).
         let kind = self.data.particle_types().and_then(|r| r.id(name)).map_or(0, |i| i as i32);
         let block_state = |v: &Nbt| self.states.state_of(&self.data, v).map(|s| s as i32);
@@ -1886,8 +1890,8 @@ fn decode_particle(
     o: &Nbt,
     block_state: &dyn Fn(&Nbt) -> Option<i32>,
     item_index: &dyn Fn(&str) -> Option<i32>,
-) -> Result<rc_proto_v777::entity::Particle, String> {
-    let mut part = rc_proto_v777::entity::Particle::plain(kind);
+) -> Result<rc_packets::entity::Particle, String> {
+    let mut part = rc_packets::entity::Particle::plain(kind);
     let mut f = Options::new(o);
     match name.trim_start_matches("minecraft:") {
         "block" | "block_marker" | "falling_dust" | "dust_pillar" | "block_crumble" => {
@@ -1911,6 +1915,8 @@ fn decode_particle(
         }
         "dragon_breath" => part.scale = f.opt("power", 1.0, float_tag).unwrap_or(1.0),
         "sculk_charge" => part.scale = f.req("roll", float_tag).unwrap_or(1.0),
+        "current_down" => part.scale = f.req("radius", float_tag).unwrap_or(1.0),
+        "bubble_column_up" => part.scale = f.opt("pop_chance", 0.0, float_tag).unwrap_or(0.0),
         "shriek" => part.state = f.req("delay", int_tag).unwrap_or(0),
         "item" => {
             let item = f.req("item", |v| {
@@ -1920,14 +1926,14 @@ fn decode_particle(
                     .ok_or_else(|| format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:item]: {id}"))
             });
             part.item = item.map(|item| {
-                Box::new(rc_proto_v777::item::ItemStack { item, count: 1, added: Vec::new(), removed: Vec::new() })
+                Box::new(rc_packets::item::ItemStack { item, count: 1, added: Vec::new(), removed: Vec::new() })
             });
         }
         "vibration" => {
             let dest = f.req("destination", vibration_destination);
             let ticks = f.req("arrival_in_ticks", int_tag);
             if let (Some(d), Some(t)) = (dest, ticks) {
-                part.vib = Some((rc_proto_v777::entity::VibDest::Block(d), t));
+                part.vib = Some((rc_packets::entity::VibDest::Block(d), t));
             }
         }
         "trail" => {

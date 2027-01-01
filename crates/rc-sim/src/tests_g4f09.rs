@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::{Meta, Particle};
-use rc_proto_v777::play::SoundRef;
+use rc_packets::entity::{Meta, Particle};
+use rc_packets::play::SoundRef;
 
 use crate::blocks::probe::{Probe, state_string};
 use crate::effects::Inst;
@@ -32,9 +32,9 @@ impl Drop for W {
 const Y: i32 = -60;
 
 fn world(tag: &str) -> W {
-    let data = rc_testdata::version_data().expect("G4-F09: 26.3 data cache missing");
+    let data = rc_testdata::version_data().expect("G4-F09: game data cache missing");
     let data = Arc::new(data);
-    assert!(crate::registries::client_jar(&data).is_some(), "G4-F09: 26.3 client jar missing");
+    assert!(crate::registries::client_jar(&data).is_some(), "G4-F09: client jar missing");
     let dir = std::env::temp_dir().join(format!("rc-g4f09-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut w = crate::newworld::NewWorld::new(tag);
@@ -198,24 +198,22 @@ fn particles_of_a_mixed_effect_list() {
 
 // ---------- Hurt sound ----------
 
-/// The sound follows the type's `effects` field: freezing, berry bush, campfire (burning).
+/// The player is told the damage and its type, from which its client takes the sound: none is sent to it.
 #[test]
-fn hurt_sound_by_effects_field() {
+fn hurt_sound_left_to_the_client() {
+    use rc_client::{EntityEvent, Event};
     let mut w = world("sound");
-    for (ty, sound) in [
-        ("minecraft:freeze", "minecraft:entity.player.hurt_freeze"),
-        ("minecraft:sweet_berry_bush", "minecraft:entity.player.hurt_sweet_berry_bush"),
-        ("minecraft:campfire", "minecraft:entity.player.hurt_on_fire"),
-        ("minecraft:drown", "minecraft:entity.player.hurt_drown"),
-        ("minecraft:generic", "minecraft:entity.player.hurt"),
-    ] {
+    for ty in ["minecraft:freeze", "minecraft:sweet_berry_bush", "minecraft:campfire", "minecraft:drown", "minecraft:generic"] {
         let s = &mut w.p.s;
         s.life.vit.cooldown = 0;
         s.life.vit.health = 20.0;
         let _ = w.p.take_events();
         assert!(w.p.s.hurt(ty, 1.0), "hit {ty} refused");
         let evs = w.p.take_events();
-        assert_eq!(w.sound_count(&evs, sound), 1, "sound of {ty}");
+        assert!(!evs.iter().any(|e| matches!(e, Event::Sound(_))), "sound of {ty}");
+        let types = w.p.s.regs.entries("minecraft:damage_type");
+        let told = |e: &Event| matches!(e, Event::Entity(EntityEvent::Damage(d)) if types[d.source as usize] == ty);
+        assert_eq!(evs.iter().filter(|e| told(e)).count(), 1, "damage of {ty}");
     }
 }
 
@@ -538,9 +536,9 @@ fn gliding_resistance_straw_statistics() {
 fn spectator_carries_no_effect_particles() {
     let mut w = world("spectator-swirls");
     let sent_lists = |evs: Vec<Event>| -> Vec<usize> {
-        let list_len = |values: &[(u8, rc_proto_v777::entity::Meta)]| {
+        let list_len = |values: &[(u8, rc_packets::entity::Meta)]| {
             values.iter().find_map(|(i, m)| match (i, m) {
-                (10, rc_proto_v777::entity::Meta::Particles(p)) => Some(p.len()),
+                (10, rc_packets::entity::Meta::Particles(p)) => Some(p.len()),
                 _ => None,
             })
         };

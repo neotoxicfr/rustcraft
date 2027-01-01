@@ -13,7 +13,7 @@ use crate::blocks::probe::Probe;
 use crate::player::Stack;
 
 fn open(tag: &str) -> (Probe, PathBuf) {
-    let data = Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-use-damage-{tag}-{}", std::process::id())));
     let mut w = crate::newworld::NewWorld::new("use-damage");
     w.preset = crate::newworld::Preset::Flat;

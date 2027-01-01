@@ -3,8 +3,8 @@
 //! loot (decay according to the rule), explosion packet to the player.
 
 use rc_client::Event;
-use rc_proto_v777::entity::Particle;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::entity::Particle;
+use rc_packets::play::SoundRef;
 
 use super::allies::Party;
 use super::blast_rays::{self, BlastPaths, CellEffect, ExplosionRules};
@@ -18,6 +18,7 @@ use crate::player::Stack;
 use crate::progress::pred::Who;
 use crate::server::Server;
 use crate::tag_bits::TagId;
+use crate::vitals::Thing;
 
 /// Player behind a hit's damage (an explosion, a projectile, `damage … by` a player), read
 /// before any other player is installed.
@@ -233,9 +234,17 @@ impl Server {
         let outer_hit = if direct.is_none() { self.proj.direct_hit.take() } else { None };
         let me = self.proj.blast_next.take();
         let outer_ent = std::mem::replace(&mut self.proj.blast_ent, me);
+        // What the clients are told touched: the exploding entity (never one of its victims), or the
+        // projectile being resolved.
+        let outer_hitting = self.proj.hitting;
+        let blast_id = self.proj.blast_id_next.take();
+        self.proj.hitting = source.map(|m| m.id).or(blast_id).or(exclude).or(outer_hitting);
+        let silent = std::mem::take(&mut self.proj.blast_silent_next) || source.is_some_and(|m| m.x.silent);
         let by_next = self.proj.blast_by_next.take();
         let exploding = source.map(|m| m.uuid).or(by_next);
         let outer_by = std::mem::replace(&mut self.proj.blast_by, exploding);
+        let name = self.proj.blast_name_next.take();
+        let outer_name = std::mem::replace(&mut self.proj.blast_name, name);
         // Direct source in water: the exploding mob, otherwise the value
         // set by the caller (TNT, projectile), consumed here.
         let direct_wet = source.map_or(self.deco.blast_wet, |m| m.in_water);
@@ -277,7 +286,8 @@ impl Server {
         #[allow(clippy::neg_cmp_op_on_partial_ord)]
         let reaches_entities = !(radius < 1.0e-5);
         if reaches_entities {
-            self.explosion_hits_mobs(center, double, exclude, by, ty, paths);
+            let thing = self.proj.blast_name.clone().map(Thing::Nobodys);
+            self.with_thing_named(thing, |s| s.explosion_hits_mobs(center, double, exclude, by, ty, paths));
             // The current player, then the other players of the local network: hurt and pushed like
             // the host (W8c: the direct cause is the explosion's, whoever is installed).
             let cause = match (source, blast) {
@@ -324,9 +334,11 @@ impl Server {
         }
         self.proj.blast_ent = outer_ent;
         self.proj.blast_by = outer_by;
+        self.proj.blast_name = outer_name;
         if direct.is_none() {
             self.proj.direct_hit = outer_hit;
         }
+        self.proj.hitting = outer_hitting;
         // 3. Blocks destroyed (shuffled, loot grouped by 16).
         if griefing {
             // Beehives: emergency exit if the direct source is a TNT, a creeper, a wither skull,
@@ -364,23 +376,22 @@ impl Server {
                 }
             }
         }
-        // 4. Packet to each player within 64 blocks, carrying that player's own knockback, also
-        //    given to its server velocity.
+        // 4. Its knockback to each player it pushed (also given to its server velocity), then the
+        //    packet to those within 64 blocks.
         let small = radius < 2.0 || !griefing;
         let indexed = paths.lookups_once;
         let ex = rc_client::extra::Explosion {
             center,
             radius,
             blocks: count,
-            knockback: None,
-            particle: self
-                .blast_particle(if small { "minecraft:explosion" } else { "minecraft:explosion_emitter" }, indexed),
-            sound: SoundRef::Id(self.sound_event_id("minecraft:entity.generic.explode", indexed)),
+            particle: Some(
+                self.blast_particle(if small { "minecraft:explosion" } else { "minecraft:explosion_emitter" }, indexed),
+            ),
+            sound: (!silent).then(|| SoundRef::Id(self.sound_event_id("minecraft:entity.generic.explode", indexed))),
             block_particles: vec![
                 (self.blast_particle("minecraft:poof", indexed), 0.5, 1.0, 1),
                 (self.blast_particle("minecraft:smoke", indexed), 1.0, 1.0, 1),
             ],
-            play_sound: true,
         };
         self.send_explosion(ex, player_kb, &peers);
     }
@@ -483,8 +494,42 @@ impl Server {
         // Knockback power, then along the direction; reduced by the explosion
         // knockback resistance (Blast Protection), like the game.
         let knockback = (1.0 - dist) * f64::from(exposure) * (1.0 - o.attrs.explosion_kb_resistance.value());
-        o.vel = [o.vel[0] + dir[0] * knockback, o.vel[1] + dir[1] * knockback, o.vel[2] + dir[2] * knockback];
+        self.blast_pushes_mob(o, dir.map(|v| v * knockback));
+    }
+
+    /// An explosion's push on mob `o`: none for a passenger; the player who pilots it is told, and
+    /// moves it.
+    pub(crate) fn blast_pushes_mob(&self, o: &mut Mob, push: [f64; 3]) {
+        if o.mount.vehicle.is_some() {
+            return;
+        }
+        if Self::player_controls(o) {
+            self.tell_pilot_push(o.id, o.mount.passengers.first(), push);
+            return;
+        }
+        o.vel = std::array::from_fn(|i| o.vel[i] + push[i]);
         o.needs_sync = true;
+    }
+
+    /// An explosion's push on minecart or boat `c`, as on a mob.
+    pub(crate) fn blast_pushes_cart(&self, c: &mut crate::minecart::Cart, push: [f64; 3]) {
+        if self.rides.vehicle_of(c.id).is_some() {
+            return;
+        }
+        if crate::boat::riding::player_pilots(c) {
+            self.tell_pilot_push(c.id, c.passengers.first(), push);
+            return;
+        }
+        c.vel = std::array::from_fn(|i| c.vel[i] + push[i]);
+        c.needs_sync = true;
+    }
+
+    /// Tells the player `pilot` what an explosion adds to the velocity of its vehicle `id`.
+    fn tell_pilot_push(&self, id: i32, pilot: Option<&super::mob::Passenger>, push: [f64; 3]) {
+        if let Some(super::mob::Passenger::Player(player)) = pilot {
+            let impulse = super::track::lp_quantize(push);
+            self.send_to_player_entity(*player, Event::Entity(rc_client::EntityEvent::Push { id, impulse }));
+        }
     }
 
     /// Team without friendly fire of the exploding entity, whose members it does not hurt.
@@ -630,8 +675,8 @@ impl Server {
     /// The explosion reaching the installed player (spectators excluded, and a player standing in
     /// another world than the explosion's, `execute in`): impact point and cause
     /// (`fall_after_explosion`), impulse grace cancelled, damage (from its author when a mob is
-    /// behind it), then its knockback added to its server velocity; returned for its packet
-    /// unless it flies in creative mode. `double`: twice the radius. A player `author` is refused
+    /// behind it), then its knockback added to its server velocity and returned for its packet, unless
+    /// explosions do not push it. `double`: twice the radius. A player `author` is refused
     /// by the `pvp` rule or a common team without friendly fire (the push stays; the same when it
     /// is the exploding entity that shares such a team with the player), otherwise named
     /// as the attacker (death message, `killed_by`); then also returned: the hurt report if the
@@ -696,7 +741,8 @@ impl Server {
                 }
             }
             (None, None) => {
-                self.hurt(ty, dmg);
+                let thing = self.proj.blast_name.clone().map(Thing::Nobodys);
+                self.with_thing_named(thing, |s| s.hurt(ty, dmg));
             }
         }
         // Noted after the hit, which got a sleeper up beside its bed.
@@ -704,17 +750,21 @@ impl Server {
         self.prog.expl_impact = Some((at, cause.map(str::to_owned)));
         // Ordinary explosion: the grace of an impulse in progress is cancelled.
         self.life.vit.impulse_from_explosion(false, at);
-        if self.game_mode == 3 {
-            return (None, hit);
-        }
         // W8a: explosion knockback resistance (Blast Protection). Power computed from one block
         // then applied directionally, like the game.
         let r = self.player_attribute("minecraft:explosion_knockback_resistance");
         let power = (1.0 - dist) * f64::from(exposure) * (1.0 - r);
+        if !self.pushed_by_explosions() {
+            return (None, hit);
+        }
         let kb = dir.map(|v| v * power);
-        // Flying in creative: pushed on the server, nothing in its packet.
-        self.player_add_velocity(kb);
-        ((!(self.game_mode == 1 && self.flying)).then_some(kb), hit)
+        self.player_push(kb);
+        (Some(kb), hit)
+    }
+
+    /// Explosions push the installed player: not one flying in creative mode, nor a passenger.
+    pub(crate) fn pushed_by_explosions(&self) -> bool {
+        self.game_mode != 3 && !(self.game_mode == 1 && self.flying) && !self.player_riding_any()
     }
 
     /// Player `e` (the installed one or another) as the author of a hit; `None` for any other
@@ -735,12 +785,12 @@ impl Server {
         Some(PlayerAuthor { id, name: name.clone(), display: self.ent_display(e), named_item })
     }
 
-    /// Explosion packet to each player of its world within 64 blocks of its centre, carrying that player's
-    /// own knockback (`own`: the current player's; `peers`: those of other players by seat,
-    /// none for the others), like the game sends one per player.
+    /// Knockback of each player an explosion pushed (`own`: the current player's; `peers`: those of other
+    /// players by seat), then the explosion packet to each player of its world within 64 blocks of its
+    /// centre.
     pub(crate) fn send_explosion(
         &mut self,
-        mut ex: rc_client::extra::Explosion,
+        ex: rc_client::extra::Explosion,
         own: Option<[f64; 3]>,
         peers: &[(Option<usize>, Option<[f64; 3]>)],
     ) {
@@ -749,18 +799,20 @@ impl Server {
         }
         let center = ex.center;
         if self.lan.is_none() {
+            self.tell_push(own);
             if dist2(self.pos, center) < 4096.0 {
-                ex.knockback = own;
                 let _ = self.send(Event::Explode(Box::new(ex)));
             }
             return;
         }
+        self.tell_push(own);
+        for &(who, push) in peers {
+            self.as_player(who, |sv| sv.tell_push(push));
+        }
         // Only the players standing in the explosion's world get the packet (the game sends it to
         // the players of the level). The current player may stand elsewhere (`execute in`).
         if self.player_stands_here() && dist2(self.pos, center) < 4096.0 {
-            let mut mine = ex.clone();
-            mine.knockback = own;
-            let _ = self.send_to_current(Event::Explode(Box::new(mine)));
+            let _ = self.send_to_current(Event::Explode(Box::new(ex.clone())));
         }
         // The others are chosen before `as_player`, which would carry the range test into the
         // guest's own world, where the same coordinates may well be in range.
@@ -769,8 +821,7 @@ impl Server {
         // Stable: the host first, the guests in their arrival order (`other_player_seats`).
         seats.sort_by_key(Option::is_some);
         for who in seats {
-            let mut theirs = ex.clone();
-            theirs.knockback = peers.iter().find(|p| p.0 == who).and_then(|p| p.1);
+            let theirs = ex.clone();
             self.as_player(who, |sv| {
                 if dist2(sv.pos, center) < 4096.0 {
                     let _ = sv.send_to_current(Event::Explode(Box::new(theirs)));
@@ -779,6 +830,14 @@ impl Server {
         }
     }
 
+
+    /// Tells the current player what an explosion adds to its velocity.
+    fn tell_push(&mut self, push: Option<[f64; 3]>) {
+        if let Some(v) = push {
+            let impulse = super::track::lp_quantize(v);
+            let _ = self.send_to_current(Event::Entity(rc_client::EntityEvent::Push { id: self.player_id, impulse }));
+        }
+    }
 
     /// Default state of block `name` (0, air, when unknown), through the block name index
     /// (`RUSTCRAFT_OPT_NAMEINDEX=0`: a walk over the block list).

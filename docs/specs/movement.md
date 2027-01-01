@@ -12,9 +12,10 @@ Conventions:
   to the next.
 - Yaw in degrees (0 = +Z, 90 = −X), pitch in degrees (positive = looking down).
 - **Tabulated sine/cosine**: all the physics uses a table of 65,536 sines.
-  `sin_t(a) = TABLE[(i64)(a · 10430.378350470453) & 65535]`,
-  `cos_t(a) = TABLE[(i64)(a · 10430.378350470453 + 16384.0) & 65535]`,
-  with `TABLE[i] = (f32) sin(i / 10430.378350470453)`. The angle in radians passed as argument
+  `sin_t(a) = ±TABLE[(i64)(|a| · 10430.378350470453 + 0.5) & 65535]` (sign of `a`),
+  `cos_t(a) = TABLE[(i64)(|a| · 10430.378350470453 + 16384.0 + 0.5) & 65535]`,
+  with `TABLE[i] = (f32) sin(i / 10430.378350470453)`, exact at the quarter turns (0, 1, 0, −1);
+  up to 26.3 the index was truncated, without the absolute value. The angle in radians passed as argument
   is computed in `f32`: `yaw_f32 · (f32)(π/180)`, then widened to `f64`. Using exact `sin`
   instead of the table shifts the position by a few 1e-5 and ends up causing
   server corrections.

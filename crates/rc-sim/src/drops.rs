@@ -6,13 +6,15 @@
 use rc_client::{EntityEvent, Event};
 use rc_physics::Aabb;
 use rc_physics::body::{Body, Follow};
+use rc_physics::{cos_t as cos, sin_t as sin};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::{AddEntity, Meta};
+use rc_packets::entity::{AddEntity, Meta};
 
 use crate::commands::ents::E;
 use crate::common_fields::Kept;
 use crate::items::same;
 use crate::menus::inventory_add;
+use crate::mobs::aquatic::splash::{Splash, sound_speed};
 use crate::mobs::combat::same_identifier;
 use crate::mobs::mob::Ent;
 use crate::mobs::recent::vibration::Src;
@@ -741,22 +743,29 @@ impl Server {
         }
     }
 
+    /// Every slot of a scattered container: the game draws the spot of the empty ones too.
+    pub(crate) fn drop_slots(&mut self, at: [f64; 3], slots: Vec<Option<Stack>>) {
+        for slot in slots {
+            self.drop_contents(at, slot.unwrap_or(Stack { id: String::new(), count: 0, components: None }));
+        }
+    }
+
     pub(crate) fn spawn_item_at(&mut self, at: [f64; 3], stack: Stack) {
         self.drop_contents(at, stack);
     }
 
     /// Item thrown by the player: in front of them, or at random (death).
     pub(crate) fn drop_from_player_with(&mut self, stack: Stack, randomly: bool) {
-        let eye = self.player_eye_h();
-        let pos = [self.pos[0], self.pos[1] + eye - 0.3, self.pos[2]];
+        // The game's single-precision constants and its table of sines.
+        let pos = [self.pos[0], self.player_eye_y() - f64::from(0.3f32), self.pos[2]];
         let r = &mut self.life.rng;
         let vel = if randomly {
             let pow = r.next_float() * 0.5;
             let dir = r.next_float() * std::f32::consts::TAU;
-            [f64::from(-dir.sin() * pow), 0.2, f64::from(dir.cos() * pow)]
+            [f64::from(-sin(dir) * pow), f64::from(0.2f32), f64::from(cos(dir) * pow)]
         } else {
-            let (sx, cx) = (self.pitch.to_radians().sin(), self.pitch.to_radians().cos());
-            let (sy, cy) = (self.yaw.to_radians().sin(), self.yaw.to_radians().cos());
+            let (pitch, yaw) = (self.pitch.to_radians(), self.yaw.to_radians());
+            let (sx, cx, sy, cy) = (sin(pitch), cos(pitch), sin(yaw), cos(yaw));
             let dir = r.next_float() * std::f32::consts::TAU;
             let pow2 = 0.02 * r.next_float();
             let jitter = (r.next_float() - r.next_float()) * 0.1;
@@ -1173,7 +1182,7 @@ impl Server {
             id: self.player_id,
             pos: self.pos,
             eye: self.player_eye_h(),
-            spectator: self.game_mode == 3 || !self.player_ready(),
+            spectator: self.game_mode == 3 || self.player_is_hidden(),
             dead: self.life.vit.dead,
         });
         for c in self.lan_others_here() {
@@ -1181,7 +1190,7 @@ impl Server {
                 id: c.player_id,
                 pos: c.pos,
                 eye: crate::mobs::guest_dims(c).2,
-                spectator: c.game_mode == 3 || !c.world_loaded(self.tick),
+                spectator: c.game_mode == 3,
                 dead: c.vit.dead,
             });
         }
@@ -1193,19 +1202,32 @@ impl Server {
     pub(crate) fn drops_tick(&mut self) {
         crate::server::phase("items");
         use crate::walk::{Fam, bit};
-        self.walk_alone(bit(Fam::Item) | bit(Fam::Orb), Self::drops_track, Self::drops_post);
+        let after = |s: &mut Self| {
+            s.drops_post();
+            s.drops_track();
+        };
+        self.walk_alone(bit(Fam::Item) | bit(Fam::Orb), Self::drops_begin, after);
     }
 
-    /// Network tracking of the items and orbs BEFORE the walk, like the official server (the
-    /// client receives the state of the previous tick then does the current tick itself).
+    /// Before the walk: the clients hold the items and orbs where they are, none has ticked.
+    pub(crate) fn drops_begin(&mut self) {
+        for d in &mut self.life.drops {
+            d.ticked = false;
+            d.track.begin(d.pos, d.vel, d.on_ground);
+        }
+        for o in &mut self.life.orbs {
+            o.track.begin(o.pos, o.vel, o.on_ground);
+        }
+    }
+
+    /// Network tracking of the items and orbs once the world has ticked, like the official server.
     pub(crate) fn drops_track(&mut self) {
         let mut drops = std::mem::take(&mut self.life.drops);
         for d in drops.iter_mut() {
-            d.ticked = false;
             if !d.removed {
                 let (horizontal, vertical) = (d.body.horizontal_collision, d.body.vertical_collision);
                 let hit = crate::mobs::track::Exact::HitItem { horizontal, vertical };
-                self.track_turned(&mut d.track, d.id, d.pos, d.vel, d.on_ground, 20, [0.0; 2], hit);
+                self.track_turned(&mut d.track, d.id, d.pos, d.vel, d.on_ground, 20, [0.0; 2], false, hit);
             }
         }
         drops.append(&mut self.life.drops);
@@ -1327,29 +1349,33 @@ impl Server {
             // Same physics as the client (`rc_physics::body`): single-precision constants,
             // braking block, water and lava, currents, block effects, block push-out. Its free-room
             // test and its movement meet the solid entities, as the client's do.
-            let (mv, wet, below, support) = {
+            let (below, support) = {
                 let w = self.world_for_room(Self::room_for_object(d.id, d.pos));
                 let b = &mut d.body;
-                // Water state at the start of the tick (the one the movement reads).
-                let wet = b.was_in_water();
                 (b.pos, b.vel, b.on_ground) = (d.pos, d.vel, d.on_ground);
                 b.fast_lava = self.fast_lava();
                 let mut r = crate::mobs::jrand::JRand::new(i64::from(d.id) << 32 ^ i64::from(d.ticks));
                 b.tick_item_server(&w, &self.phys, d.ticks, d.id, &mut || r.next_float());
                 (d.pos, d.vel, d.on_ground) = (b.pos, b.vel, b.on_ground);
-                (b.moved, wet, b.below(&self.phys, &w, 0.2), b.support())
+                (b.below(&self.phys, &w, 0.2), b.support())
             };
-            // Fall distance then landing (`hit_ground` event, block effects).
-            if self.fall_step(&mut d.body.fall, old, mv, wet, d.on_ground) {
-                let src = self.item_src(d);
-                self.landing_effects(d.pos, below, support, src, d.kept.silent);
-            }
             if std::mem::take(&mut d.body.bounced) {
                 let src = self.item_src(d);
                 self.bounced_off(d.pos, support, self.get(below), false, src);
+                d.track.look_next(20);
             }
-            if d.on_ground {
-                d.body.fall = 0.0;
+            if let Some((at, vel)) = d.body.splashed.take() {
+                let source = self.item_src(d);
+                let splash = Splash {
+                    category: 8,
+                    pos: at,
+                    speed: sound_speed(vel, 0.2),
+                    width: ITEM_SIZE as f32,
+                    silent: d.kept.silent,
+                };
+                // `!`: another seed than the movement above, in the same tick.
+                let mut rng = crate::mobs::jrand::JRand::new(i64::from(d.id) << 32 ^ i64::from(!d.ticks));
+                self.thing_splash(splash, &mut rng, Some(source));
             }
             // The block it rests on (step effect), before the blocks it is in, like the game: a
             // shrieker answers its thrower.
@@ -1360,7 +1386,8 @@ impl Server {
             // Blocks passed through (or, at rest, those it rests in): a hopper takes it at once.
             self.hopper_item_inside(old, d);
             if !d.removed {
-                // G5-F05: fire, lava, cactus, water and powder snow of the blocks crossed.
+                // G5-F05: fire, lava, cactus, water and powder snow of the blocks crossed, then its
+                // fall and its landing.
                 self.inside_blocks(&mut crate::inside_blocks::Who::Item(d));
             }
             self.item_seen(i, d.pos, d.removed);
@@ -1557,7 +1584,7 @@ impl Server {
     /// After the walk: pickup by the installed player (its own tick, after the world: the host,
     /// or the first guest of a world ticked away from the host's), then removals. The other LAN
     /// guests pick up in their own tick (`lan::guest_tick`). A player hidden from the world
-    /// (absent, or gone during its tick) is not ready and picks up nothing.
+    /// (absent, or gone during its tick) picks up nothing.
     pub(crate) fn drops_post(&mut self) {
         self.pick_up_touched_drops();
         self.remove_gone_drops();
@@ -1565,9 +1592,9 @@ impl Server {
 
     /// The current player's pickups, like the game's player tick: every item its box inflated by
     /// 1 / 0.5 / 1 touches, then one touched orb drawn at random. Nothing for a dead player, a
-    /// spectator or a player whose client has not loaded the world yet.
+    /// spectator or a player hidden from this world; one whose client still loads it does pick up.
     pub(crate) fn pick_up_touched_drops(&mut self) {
-        if self.life.vit.dead || self.game_mode == 3 || !self.player_ready() {
+        if self.life.vit.dead || self.game_mode == 3 || self.player_is_hidden() {
             return;
         }
         let mut drops = std::mem::take(&mut self.life.drops);
@@ -1881,23 +1908,18 @@ impl Server {
         let mut players = std::mem::take(&mut self.walk.orb_followers);
         self.orb_followers(&mut players);
         let from = o.pos;
-        let wet = o.body.was_in_water();
-        let (mv, below, support) = self.orb_physics(o, &players);
+        let (below, support) = self.orb_physics(o, &players);
         self.walk.orb_followers = players;
-        if self.fall_step(&mut o.body.fall, from, mv, wet, o.on_ground) {
-            self.landing_effects(o.pos, below, support, Src::Other, o.kept.silent);
-        }
         if std::mem::take(&mut o.body.bounced) {
             self.bounced_off(o.pos, support, self.get(below), true, Src::Other);
-        }
-        if o.on_ground {
-            o.body.fall = 0.0;
+            o.track.look_next(20);
         }
         // The block it rests on (step effect), before the blocks it is in, like the game.
         if let Some(under) = o.body.stepped_on {
             self.object_step_on(under, o.pos, || Src::Other);
         }
-        // G5-F05: fire, lava, cactus, water and powder snow of the blocks crossed.
+        // G5-F05: fire, lava, cactus, water and powder snow of the blocks crossed, then its fall and
+        // its landing.
         self.inside_blocks(&mut crate::inside_blocks::Who::Orb(o));
         if o.removed {
             self.orb_seen(i, o.pos, true);
@@ -1914,8 +1936,8 @@ impl Server {
     }
 
     /// One physics step of orb `o`, drawn towards the nearest of `players` within 8 blocks; returns
-    /// its movement, the block under it and the block that holds it up.
-    fn orb_physics(&self, o: &mut Orb, players: &[Follow]) -> ([f64; 3], [i32; 3], Option<[i32; 3]>) {
+    /// the block under it and the block that holds it up.
+    fn orb_physics(&self, o: &mut Orb, players: &[Follow]) -> ([i32; 3], Option<[i32; 3]>) {
         // Its "colliding" tests and its movement meet the solid entities, as the client's do; the
         // tests, made for no entity, skip the border (`Body::tick_orb_server`).
         let w = self.world_for_room(Self::room_for_object(o.id, o.pos));
@@ -1923,9 +1945,11 @@ impl Server {
         (b.pos, b.vel, b.on_ground) = (o.pos, o.vel, o.on_ground);
         b.fast_lava = self.fast_lava();
         let mut r = crate::mobs::jrand::JRand::new(i64::from(o.id) << 32 ^ i64::from(o.ticks));
-        b.tick_orb_server(&w, &self.phys, players, &mut || r.next_float());
+        let seed = o.uuid as u64 as i64 ^ self.time;
+        b.tick_orb_server(&w, &self.phys, players, seed, &mut || r.next_float());
+        o.track.needs_sync |= std::mem::take(&mut b.tossed);
         (o.pos, o.vel, o.on_ground) = (b.pos, b.vel, b.on_ground);
-        (b.moved, b.below(&self.phys, &w, 0.2), b.support())
+        (b.below(&self.phys, &w, 0.2), b.support())
     }
 
     /// Orb pickup by the current player (alive, not a spectator, world loaded): one orb every 2
@@ -2227,7 +2251,7 @@ impl Server {
     }
 
     /// Equipment of a kept entity (`equipment`: hands, armor), by network slot.
-    fn kept_equipment(&self, e: &rc_proto::nbt::Nbt) -> rc_proto_v777::entity::Equipment {
+    fn kept_equipment(&self, e: &rc_proto::nbt::Nbt) -> rc_packets::entity::Equipment {
         let slot_of = |k: &str| match k {
             "mainhand" => Some(0u8),
             "offhand" => Some(1),
@@ -2243,19 +2267,9 @@ impl Server {
         eq.iter().filter_map(|(k, v)| Some((slot_of(k)?, self.net(Some(&Stack::from_nbt(v)?))))).collect()
     }
 
-    /// Block broken by the player, just before its removal: contents thrown,
-    /// tool wear, exhaustion, loot and experience (survival only).
-    pub(crate) fn on_block_broken(&mut self, p: [i32; 3], state: u32) {
-        self.piglin_block_destroyed(p); // F13: block guarded by the piglins
-        // Contents before the loot of the block, like the game (which throws them at the removal,
-        // before that loot); consumed here, the removal then finds nothing. In the debug world the
-        // block stays, with its contents.
-        if !self.debug_world {
-            self.container_broken(p);
-        }
-        if self.game_mode == 1 {
-            return;
-        }
+    /// Block broken by the player in survival, after its removal: tool wear, exhaustion, then with
+    /// `loot` its loot and experience. `removed`: a block which stays (debug world) gives nothing.
+    pub(crate) fn on_block_broken(&mut self, p: [i32; 3], state: u32, removed: bool, loot: bool) {
         // The version data held by its own handle: the block's name is lent, not copied.
         let data = self.data.clone();
         let Some(block) = data.block_of(state).map(|b| b.name.as_str()) else { return };
@@ -2276,8 +2290,7 @@ impl Server {
             self.hurt_item(held, per_block);
         }
         self.s9_tool_used(tool.as_ref()); // S9: tool wear after mining
-        // The debug world refuses the removal: the tool wears, a block that stays gives nothing.
-        if self.debug_world {
+        if !removed {
             return;
         }
         // Right tool (or block with no requirement): loot, exhaustion, experience.
@@ -2288,6 +2301,15 @@ impl Server {
         }
         self.s9_block_mined(block); // S9: destruction by a player
         self.life.vit.exhaust(0.005, self.abilities().invulnerable);
+        if loot {
+            self.drop_broken_block(p, state, tool.as_ref());
+        }
+    }
+
+    /// Loot, experience and creatures of a block broken by the player with `tool`.
+    pub(crate) fn drop_broken_block(&mut self, p: [i32; 3], state: u32, tool: Option<&Stack>) {
+        let data = self.data.clone();
+        let Some(block) = data.block_of(state).map(|b| b.name.as_str()) else { return };
         let hive = block == "minecraft:beehive" || block == "minecraft:bee_nest";
         // Bees inside when it breaks, read before the loot like the block entity it lends.
         let bees_inside = if hive {
@@ -2298,19 +2320,19 @@ impl Server {
         // The loot's draw lends the world to the conditions (location offset of tall grass,
         // breaking player).
         let breaker = crate::block_loot::Breaker::Entity(crate::commands::ents::E::Player.into());
-        let mined = crate::block_loot::BlockRemoval::Mined { tool: tool.as_ref(), breaker };
+        let mined = crate::block_loot::BlockRemoval::Mined { tool, breaker };
         let drops = self.draw_block_loot(p, state, mined);
         for d in drops {
             self.pop_resource(p, d);
         }
-        self.drop_block_xp(p, block, tool.as_ref());
-        let keeps_bees = self.tool_in_enchantment_tag(tool.as_ref(), "minecraft:prevents_bee_spawns_when_mining");
-        self.infested_broken(p, block, tool.as_ref()); // F01: silverfish of infested blocks
-        self.hive_broken(p, block, tool.as_ref()); // F11: bees released, anger
+        self.drop_block_xp(p, block, tool);
+        let keeps_bees = self.tool_in_enchantment_tag(tool, "minecraft:prevents_bee_spawns_when_mining");
+        self.infested_broken(p, block, tool); // F01: silverfish of infested blocks
+        self.hive_broken(p, block, tool); // F11: bees released, anger
         // W8c: `bee_nest_destroyed`: bees left inside (all when the tool keeps them in).
         if hive {
             let bees = if keeps_bees { bees_inside } else { 0 };
-            self.trig_bee_nest(state, tool.as_ref(), bees);
+            self.trig_bee_nest(state, tool, bees);
         }
     }
 
@@ -2384,10 +2406,12 @@ impl Server {
             // durability (so it is broken too).
             s.count -= 1;
             crate::items::set_component(&mut s, "minecraft:damage", rc_proto::nbt::Nbt::Int(max));
-            self.slots[slot] = (s.count > 0).then_some(s);
-            self.use_stack_emptied(slot); // bow, brush, shield broken mid-use
             // W8c: break event of the equipment slot; any slot of the bag is the main hand's.
             let k = (1..8).find(|&k| crate::player::equipment_slot(self.held, k) == slot).unwrap_or(0);
+            // What it gave its wearer stops at once, before the equipment is looked at again.
+            self.drop_stack_mods(&s, crate::attrs::SLOTS[k]);
+            self.slots[slot] = (s.count > 0).then_some(s);
+            self.use_stack_emptied(slot); // bow, brush, shield broken mid-use
             let event = crate::mobs::gear::BREAK_EVENTS[k];
             let _ = self.send(Event::Entity(EntityEvent::Event { id: self.player_id, event }));
         } else {

@@ -156,7 +156,8 @@ const ACTIONS: [&str; 22] = [
 /// assignments of the game: a combination not possible now leaves it to them. `reads`: a player whose
 /// debug information is not reduced; `modes`: the game mode selector can open or move on.
 pub(crate) fn combination(o: &crate::options::Options, name: &str, reads: bool, modes: bool) -> bool {
-    ACTIONS.iter().any(|&a| {
+    // A key without a name is nobody's, not the one of the unbound actions.
+    name != crate::options::UNBOUND && ACTIONS.iter().any(|&a| {
         let possible = match a {
             "showHitboxes" | "showChunkBorders" | "copyLocation" => reads,
             "switchGameMode" => modes,
@@ -204,6 +205,9 @@ impl crate::App {
     /// Body of [`Self::debug_key`]: true if the key did something here.
     fn debug_key_used(&mut self, code: KeyCode, pressed: bool, repeat: bool) -> bool {
         let name = crate::options::key_name(code);
+        if name == crate::options::UNBOUND {
+            return false;
+        }
         let modifier = self.options.s("key_key.debug.modifier").to_owned();
         let overlay = self.options.s("key_key.debug.overlay").to_owned();
         let crash = self.options.s("key_key.debug.crash").to_owned();
@@ -320,6 +324,9 @@ impl crate::App {
     fn flip_option(&mut self, key: &str) -> bool {
         let v = !self.options.b(key);
         self.options.set(key, crate::options::Val::B(v));
+        if crate::options::QUALITY.contains(&key) {
+            self.options.set("graphicsPreset", crate::options::Val::S("custom".into()));
+        }
         self.save_options();
         self.apply_options();
         v
@@ -407,11 +414,13 @@ impl crate::App {
             ("profilingChart", Chart::Profiler),
             ("fpsCharts", Chart::Fps),
             ("networkCharts", Chart::Network),
-            ("lightmapTexture", Chart::Lightmap),
         ] {
             if is(&o, a) {
                 self.debug.toggle_chart(c);
             }
+        }
+        if is(&o, "lightmapTexture") {
+            self.debug.toggle_lightmap();
         }
         if is(&o, "improvedTransparency") {
             let on = self.flip_option("improvedTransparency");

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use rc_client::{EntityEvent, Event};
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use crate::blocks::{Dir, P, rel};
 use crate::mobs::brains::InteractSwing;
@@ -303,6 +303,7 @@ impl Server {
         self.reset_stat("minecraft:custom", "minecraft:time_since_rest");
         let at = [f64::from(head[0]) + 0.5, f64::from(head[1]) + h + 0.125, f64::from(head[2]) + 0.5];
         self.teleport_to(at);
+        self.life.attrs.motion.request_sync();
         self.set_bed_occupied(head, true);
         // The game sets the pose here, outside its end-of-tick rule: under glass or a slab the
         // flat box no longer fits on the bed, and that rule then keeps this pose.
@@ -424,11 +425,13 @@ impl Server {
         }
         self.life.vit.sleep_timer = if forced { 0 } else { 100 };
         self.teleport_to(self.pos);
+        self.life.vit.moved_once_accepted = true;
     }
 
-    /// Tick of the current player: sleep counter (capped at 100 ticks); the sleeper gets up
-    /// if their bed has disappeared (forced waking), or if the bed rule no longer allows sleeping there
-    /// (day returned). Standing, a non-zero counter advances up to 110 then drops back to 0.
+    /// Start of the current player's tick: sleep counter (capped at 100 ticks); the sleeper gets up
+    /// if the bed rule no longer allows sleeping there (day returned). Standing, a non-zero counter
+    /// advances up to 110 then drops back to 0. A bed gone is only noticed later in the tick
+    /// (`lost_bed_tick`).
     pub(crate) fn sleep_tick(&mut self) {
         let Some(bed) = self.life.vit.sleeping else {
             let t = &mut self.life.vit.sleep_timer;
@@ -442,15 +445,20 @@ impl Server {
         };
         self.life.vit.sleep_timer = (self.life.vit.sleep_timer + 1).min(100);
         if self.bed_sleep_height(bed).is_none() {
-            self.stop_sleep_in_bed(true, true);
             return;
         }
         let straw = self.bname(bed) == "minecraft:straw_bed";
         let dim = self.dim.name.clone();
         if !self.bed_when(self.bed_rule(&dim, straw).can_sleep) {
             self.wake_up();
-        } else if self.game_mode == 3 {
-            // A spectator does not act on the world: nobody stays in bed that way.
+        }
+    }
+
+    /// Later in the same tick, once what surrounds the player has hurt it: the sleeper whose bed has
+    /// disappeared gets up (forced waking), like a spectator, who does not act on the world.
+    pub(crate) fn lost_bed_tick(&mut self) {
+        let Some(bed) = self.life.vit.sleeping else { return };
+        if self.bed_sleep_height(bed).is_none() || self.game_mode == 3 {
             self.stop_sleep_in_bed(true, true);
         } else {
             self.pitch = 0.0; // the head lies straight in the bed
@@ -616,6 +624,7 @@ fn rest_breaker(k: crate::mobs::species::Kind) -> bool {
         k,
         Zombie
             | Husk
+            | Frostbite
             | Drowned
             | ZombieVillager
             | Giant

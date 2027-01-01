@@ -155,7 +155,7 @@ fn sent_text(ev: &[Event], id: i32) -> Option<Nbt> {
         })
         .flatten()
         .filter_map(|(k, v)| match v {
-            rc_proto_v777::entity::Meta::Component(t) if *k == 23 => Some(t.clone()),
+            rc_packets::entity::Meta::Component(t) if *k == 23 => Some(t.clone()),
             _ => None,
         })
         .next_back()
@@ -178,13 +178,12 @@ fn data_merge_into_view_announces_resolved_text() {
 
 /// Position the client holds for `id` after `ev`: announce, then relative moves, syncs, teleports.
 fn client_position(ev: &[Event], id: i32, mut at: Option<[f64; 3]>) -> Option<[f64; 3]> {
-    use rc_proto_v777::entity::{Delta, apply_delta};
     for e in ev {
         match e {
             Event::Entity(EntityEvent::Add(a)) if a.id == id => at = Some(a.pos),
             Event::Entity(EntityEvent::Move(m)) if m.id == id => {
-                if let (Some(base), Some(Delta::Linear(d))) = (at, &m.delta) {
-                    at = Some(apply_delta(base, *d));
+                if let (Some(base), Some(d)) = (at, &m.delta) {
+                    at = Some(d.path(base).end());
                 }
             }
             Event::Entity(EntityEvent::Sync(s)) if s.id == id => at = s.path.steps.last().map(|(p, _)| *p),

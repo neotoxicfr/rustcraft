@@ -258,7 +258,7 @@ impl Server {
     pub(crate) fn shulker_bullet_hit(&mut self, p: &mut Proj, t: Ent, owner: Option<Ent>) {
         // Direct source = the bullet (the shulker hit teleports or duplicates).
         self.mobs.end.direct = Some("minecraft:shulker_bullet");
-        let ok = self.proj_damage(t, "minecraft:mob_projectile", 4.0, owner, (-p.vel[0], -p.vel[2]));
+        let ok = self.proj_damage(p, t, "minecraft:mob_projectile", 4.0, owner, (-p.vel[0], -p.vel[2]));
         self.mobs.end.direct = None;
         if ok {
             // G5-F02d, G5-F04: thorns of the struck player or mob, before the levitation.

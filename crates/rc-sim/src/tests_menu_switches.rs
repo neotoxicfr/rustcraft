@@ -10,7 +10,7 @@
 //! stored fingerprint. Version data mandatory. Micro-benches in `bench_menus.rs`.
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::container::FingerprintedStack;
+use rc_packets::container::FingerprintedStack;
 
 use crate::blocks::Dir;
 use crate::player::Stack;
@@ -36,8 +36,23 @@ use crate::tests_g3f13::{finish, open};
 /// and empty count gone, the stones then joined in the barrel), none of the packets
 /// (0x3fe6_b2f6_c3ad_3dd7 before; 0x16d1_1557_6d7e_f97c without the two slots of ECART-M20). Then
 /// ECART-M16: an item sliding on the ground gives its exact place when a short move would round it, one
-/// line out of 1,711 (0x1ebc_5268_7156_9f2c before; both traces compared).
-const SERVER_TRACE_FINGERPRINT: u64 = 0x2718_c170_8f63_d46f;
+/// line out of 1,711 (0x1ebc_5268_7156_9f2c before; both traces compared). Then ECART-CP-09: the 0.3
+/// below the eyes in single precision moves the start of seven thrown items by 1.2e-8 of a block,
+/// nothing else (with it in double precision 0x2718_c170_8f63_d46f comes back, measured). Then
+/// ECART-CP-11: the experience of a furnace is thrown before its recipes are awarded; thrown after them,
+/// 0x7eb3_2c13_d7d0_aa3b comes back (measured). Then ECART-CP-06: the player is told its first three
+/// attributes and no absorption, and the game time before the tick; without these 0x972c_fba3_f1b6_ebd7
+/// comes back (measured).
+/// Recorded again with 26.4.1 (0xddba_a12f_5f60_a119 before), which numbers the states and the
+/// registries anew and changes fields of some packets: with every number written as its name and
+/// those fields left out, the trace is the one of the 26.3 code on the 26.3 data, line by line
+/// (measured). Then the menus take their number of the registry, where the jukebox comes before the
+/// crafting table and the furnace: with 12 and 14 written back for their 13 and 15 in the two lines
+/// that open them, 0x055a_2c1e_e890_9501 comes back (measured).
+/// Then the moves of the entities leave after their tick, like the game's since 26.4.1, no longer before:
+/// 0x395b_7a9f_9329_78bd until then. The two traces were compared line by line: a thrown item is told where
+/// its tick took it, one picked up in its first tick is told no move, and nothing else changes.
+const SERVER_TRACE_FINGERPRINT: u64 = 0x5412_d18a_5c19_8e91;
 
 const CHEST: [i32; 3] = [2, -60, 0];
 const FEEDER: [i32; 3] = [2, -59, 0];

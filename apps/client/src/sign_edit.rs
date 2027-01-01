@@ -1,6 +1,6 @@
-//! Sign editor (`docs/specs/special-screens.md` § 5): `open_sign_editor`, input of the
-//! 4 lines bounded by the font width, live update of the world's sign, sending
-//! `sign_update` (lines then face) on close.
+//! Sign editor (`docs/specs/special-screens.md` § 5): `open_sign_editor`, four text fields bounded by
+//! the width of the sign, live update of the world's sign, sending `sign_update` (lines then face) on
+//! close.
 
 use winit::keyboard::{KeyCode, ModifiersState};
 
@@ -8,37 +8,31 @@ use rc_text::StyledChar;
 
 use crate::gui::Gui;
 use crate::kept_text::Kept;
-use crate::special::inside;
+use crate::widgets::{Event, Kind, Panel, TextField, Widget};
 
 mod narration;
+
+/// Components of the screen: the lines are 0 to 3, then "Done".
+const DONE: u32 = 4;
+/// Size of the button.
+const DONE_SIZE: (i32, i32) = (150, 20);
+/// Height of the header and of the footer, which hold the title and the button in their middle.
+const MARGIN: i32 = 33;
 
 pub struct SignEdit {
     pub pos: [i32; 3],
     pub front: bool,
-    lines: [Vec<char>; 4],
-    line: usize,
-    cursor: usize,
-    /// Other end of the selection in the current line (= cursor if none).
-    anchor: usize,
-    /// Hanging sign (background, scale, max width 60).
+    /// Hanging sign (background, height and place of the lines, max width 60).
     hanging: bool,
     /// Wall sign (background cut to 12 high).
     wall: bool,
     /// Sprite of the background, by wood (`bg/signs/<wood>`, `bg/hanging_signs/<wood>`).
     background: String,
-    color: u32,
     edited: bool,
-    /// "Done" has the focus (Tab): the space bar presses it. Being the only one that can have the
-    /// focus, it keeps it until the screen is laid out again.
-    done_focused: bool,
-    /// The last input is Tab or an arrow, not the mouse.
-    keyboard: bool,
-    focus_at: std::time::Instant,
-    /// Each line as shown (reordered in a bidirectional language) and its width, kept until
-    /// the line is edited.
-    shown_lines: [Kept<(Vec<StyledChar>, i32)>; 4],
-    /// Title of the screen and label of its button.
-    labels: Kept<[Vec<StyledChar>; 2]>,
+    panel: Panel,
+    /// Size of the interface the components are placed for.
+    laid_out: (i32, i32),
+    title: Kept<Vec<StyledChar>>,
 }
 
 /// Wood of a sign from the block name (`oak_wall_hanging_sign` → `oak`).
@@ -56,13 +50,53 @@ fn background_sprite(wood: &str, hanging: bool) -> String {
     if hanging { format!("bg/hanging_signs/{wood}") } else { format!("bg/signs/{wood}") }
 }
 
+/// One line, on the sign itself: no frame, centred, no shadow.
+fn line_field(text: &str, color: u32) -> TextField {
+    let mut t = TextField::new(Vec::new());
+    t.max_len = 384;
+    t.bordered = false;
+    t.centered = true;
+    t.shadow = false;
+    t.as_shown = true;
+    t.text_color = color;
+    t.set_value(text);
+    t
+}
+
 impl SignEdit {
+    fn new(pos: [i32; 3], front: bool, (hanging, wall): (bool, bool), wood: &str, lines: &[String; 4], color: u32) -> SignEdit {
+        let line = |(i, l): (usize, &String)| {
+            Widget::new(i as u32, Kind::Field(Box::new(line_field(l, color))), 0, 0, 0, 0, Vec::new())
+        };
+        let done = Widget::button(DONE, 0, 0, DONE_SIZE.0, "");
+        let mut panel = Panel::new(lines.iter().enumerate().map(line).chain([done]).collect());
+        panel.focus_widget(0);
+        let background = background_sprite(wood, hanging);
+        let (laid_out, title) = ((0, 0), Kept::default());
+        SignEdit { pos, front, hanging, wall, background, edited: false, panel, laid_out, title }
+    }
+
     fn max_width(&self) -> i32 {
         if self.hanging { 60 } else { 90 }
     }
 
+    fn field(&self, i: usize) -> &TextField {
+        let Kind::Field(t) = &self.panel.widgets[i].kind else { unreachable!("lines first") };
+        t
+    }
+
+    fn field_mut(&mut self, i: usize) -> &mut TextField {
+        let Kind::Field(t) = &mut self.panel.widgets[i].kind else { unreachable!("lines first") };
+        t
+    }
+
+    /// The line with the focus.
+    fn line(&self) -> Option<usize> {
+        self.panel.focus.filter(|&i| i < 4)
+    }
+
     pub fn lines(&self) -> [String; 4] {
-        std::array::from_fn(|i| self.lines[i].iter().collect())
+        std::array::from_fn(|i| self.field(i).value())
     }
 
     /// True once if the text changed since the last call.
@@ -70,289 +104,145 @@ impl SignEdit {
         std::mem::take(&mut self.edited)
     }
 
+    /// Places the components, once for a size of the interface. A line too long for the sign, that of
+    /// a command, has a field as wide as it is, within the screen.
+    fn lay_out(&mut self, gui: &Gui) {
+        let (w, h) = (gui.width as i32, gui.height as i32);
+        if self.laid_out == (w, h) {
+            return;
+        }
+        self.laid_out = (w, h);
+        let (row, up) = if self.hanging { (9, 22) } else { (10, 26) };
+        let top = h / 2 - 2 * row - up;
+        let widths: [i32; 4] = std::array::from_fn(|i| {
+            let text = crate::widgets::chars(&self.field(i).value());
+            rc_text::width(gui, &text).max(self.max_width()).min(w)
+        });
+        for (i, width) in widths.into_iter().enumerate() {
+            let l = &mut self.panel.widgets[i];
+            (l.x, l.y, l.w, l.h) = ((w - width) / 2, top + row * i as i32, width, row);
+        }
+        let done = &mut self.panel.widgets[4];
+        (done.x, done.y) = ((w - DONE_SIZE.0) / 2, h - MARGIN + (MARGIN - DONE_SIZE.1) / 2);
+        done.msg = crate::widgets::chars(&crate::widgets::tr(&gui.lang, "gui.done", &[]));
+    }
+
+    /// A line without the focus has its cursor at its end and nothing selected.
+    fn leave_lines(&mut self) {
+        let line = self.line();
+        for i in (0..4).filter(|&i| Some(i) != line) {
+            let t = self.field_mut(i);
+            let end = t.text.len();
+            if (t.cursor, t.anchor) != (end, end) {
+                t.move_to(end, false);
+            }
+        }
+    }
+
     /// Click: true if "Done" was pressed.
-    pub fn press(&mut self, gui: &Gui, m: (f32, f32), b: u8) -> bool {
-        self.keyboard = false;
-        b == 0 && over_done(gui, Some(m))
+    pub fn press(&mut self, gui: &Gui, m: (f32, f32), b: u8, shift: bool) -> bool {
+        self.lay_out(gui);
+        let mut out = Vec::new();
+        self.panel.press(m, b, shift, &mut out);
+        self.leave_lines();
+        out.contains(&Event::Press(DONE))
     }
 
-    /// Screen laid out again: "Done" is new, and has the focus only after Tab or an arrow.
-    pub(crate) fn resized(&mut self) {
-        self.done_focused = self.keyboard;
-        self.focus_at = std::time::Instant::now();
+    /// Mouse moved to `m`, or its button let go: the selection of a line follows it.
+    pub(crate) fn drag(&mut self, m: Option<(f32, f32)>) {
+        match m {
+            Some(m) => self.panel.motion(m, &mut Vec::new()),
+            None => self.panel.release(&mut Vec::new()),
+        }
     }
 
-    /// The key `k` presses "Done": space bar, once Tab gave it the focus (Enter changes line).
-    pub(crate) fn key_presses_done(&self, k: KeyCode) -> bool {
-        self.done_focused && k == KeyCode::Space
-    }
-
-    /// Current line replaced (text of the world's sign updated at the next call).
-    fn set_line(&mut self, l: Vec<char>) {
-        if self.lines[self.line] != l {
-            self.lines[self.line] = l;
-            self.shown_lines[self.line].forget();
+    /// Inserts `s` in the line with the focus, unless this makes the line wider and too wide for the
+    /// sign: nothing changes then, the selection stays.
+    fn insert(&mut self, gui: Option<&Gui>, s: &str) {
+        let Some(i) = self.line() else { return };
+        let before = self.field(i).clone();
+        self.field_mut(i).insert(s);
+        if self.field(i).text == before.text {
+            return;
+        }
+        let width = |t: &TextField| match gui {
+            Some(g) => rc_text::width(g, &crate::widgets::chars(&t.value())),
+            None => approx_width(&t.text),
+        };
+        let after = width(self.field(i));
+        if after > self.max_width() && after > width(&before) {
+            *self.field_mut(i) = before;
+        } else {
             self.edited = true;
         }
     }
 
-    /// Selection removed from `l` (cursor and anchor at the start); `l` unchanged without a selection.
-    fn delete_selection(&mut self, l: &mut Vec<char>) {
-        let (a, b) = (self.cursor.min(self.anchor).min(l.len()), self.cursor.max(self.anchor).min(l.len()));
-        if a != b {
-            l.drain(a..b);
+    /// Key: whether the screen closes (Esc, "Done"), and whether the button was pressed. Enter goes to the
+    /// next line, the first one after the last; the rest is that of any screen with fields.
+    pub fn key(&mut self, gui: Option<&Gui>, k: KeyCode, mods: ModifiersState, text: Option<&str>) -> (bool, bool) {
+        let (ctrl, alt) = (mods.control_key(), mods.alt_key());
+        if k == KeyCode::Escape {
+            return (true, false);
         }
-        self.cursor = a;
-        self.anchor = a;
-    }
-
-    fn selected(&self) -> String {
-        let l = &self.lines[self.line];
-        let (a, b) = (self.cursor.min(self.anchor).min(l.len()), self.cursor.max(self.anchor).min(l.len()));
-        l[a..b].iter().collect()
-    }
-
-    /// Insertion like the game: the selection removed first, then the whole refused if the line
-    /// exceeds the sign's width; the line then stays intact but the selection is
-    /// abandoned, cursor and anchor at the start of the old selection.
-    fn insert(&mut self, gui: Option<&Gui>, s: &str) {
-        let mut l = self.lines[self.line].clone();
-        if self.cursor != self.anchor {
-            self.delete_selection(&mut l);
-        }
-        self.cursor = self.cursor.min(l.len());
-        let add: Vec<char> = s.chars().collect();
-        l.splice(self.cursor..self.cursor, add.iter().copied());
-        let width = match gui {
-            Some(g) => rc_text::width(g, &crate::gui::plain(&l.iter().collect::<String>())),
-            None => approx_width(&l),
-        };
-        // 384 characters: limit of the `sign_update` packet (never reached under the width).
-        if l.len() <= 384 && width <= self.max_width() {
-            self.cursor = (self.cursor + add.len()).min(l.len());
-            self.anchor = self.cursor;
-            self.set_line(l);
-        }
-    }
-
-    /// Deletion of `count` characters (or up to the word) from the cursor, or of the selection.
-    fn remove(&mut self, count: i32, word: bool) {
-        let mut l = self.lines[self.line].clone();
-        if l.is_empty() {
-            return;
-        }
-        if self.cursor != self.anchor {
-            self.delete_selection(&mut l);
-        } else {
-            let other = if word {
-                crate::widgets::word_pos(&l, self.cursor, count)
-            } else {
-                (self.cursor as i64 + i64::from(count)).clamp(0, l.len() as i64) as usize
-            };
-            let (a, b) = (other.min(self.cursor), other.max(self.cursor).min(l.len()));
-            l.drain(a..b);
-            if count < 0 {
-                self.cursor = a;
-                self.anchor = a;
+        let line = self.line();
+        let mut out = Vec::new();
+        match (k, line) {
+            (KeyCode::Enter | KeyCode::NumpadEnter, Some(i)) => {
+                self.panel.focus_widget((i as u32 + 1) % 4);
             }
-        }
-        self.set_line(l);
-    }
-
-    fn move_to(&mut self, to: usize, selecting: bool) {
-        self.cursor = to.min(self.lines[self.line].len());
-        if !selecting {
-            self.anchor = self.cursor;
-        }
-    }
-
-    /// Key: true if the screen must close (Esc, "Done" pressed). Up / Down / Enter change line, Tab
-    /// gives the focus to "Done"; the rest follows the game's input helper: select all, copy, paste, cut
-    /// (Ctrl alone), deletion and movement by character or by word (Ctrl), Shift selects.
-    pub fn key(&mut self, gui: Option<&Gui>, k: KeyCode, mods: ModifiersState, text: Option<&str>) -> bool {
-        let (ctrl, shift) = (mods.control_key(), mods.shift_key());
-        let shortcut = ctrl && !shift && !mods.alt_key();
-        let n = self.lines[self.line].len();
-        self.keyboard |= crate::widgets::keyboard_input(k);
-        match k {
-            KeyCode::Escape => return true,
-            _ if self.key_presses_done(k) => return true,
-            KeyCode::Tab => self.done_focused = true,
-            KeyCode::ArrowUp => {
-                self.line = (self.line + 3) % 4;
-                self.move_to(usize::MAX, false);
+            (KeyCode::KeyV, Some(_)) if ctrl && !alt && !mods.shift_key() => {
+                self.insert(gui, &rc_text::strip_codes(&crate::widgets::clipboard()));
             }
-            KeyCode::ArrowDown | KeyCode::Enter | KeyCode::NumpadEnter => {
-                self.line = (self.line + 1) % 4;
-                self.move_to(usize::MAX, false);
-            }
-            KeyCode::KeyA if shortcut => {
-                self.anchor = 0;
-                self.cursor = n;
-            }
-            KeyCode::KeyC if shortcut => crate::widgets::set_clipboard(self.selected()),
-            KeyCode::KeyV if shortcut => {
-                let clip = rc_text::strip_codes(&crate::widgets::clipboard()).replace('\r', "");
-                self.insert(gui, &clip);
-                self.anchor = self.cursor;
-            }
-            KeyCode::KeyX if shortcut => {
-                crate::widgets::set_clipboard(self.selected());
-                let mut l = self.lines[self.line].clone();
-                self.delete_selection(&mut l);
-                self.set_line(l);
-            }
-            KeyCode::Backspace => self.remove(-1, ctrl),
-            KeyCode::Delete => self.remove(1, ctrl),
-            KeyCode::ArrowLeft | KeyCode::ArrowRight => {
-                let dir = if k == KeyCode::ArrowLeft { -1 } else { 1 };
-                let to = if ctrl {
-                    crate::widgets::word_pos(&self.lines[self.line], self.cursor, dir)
-                } else {
-                    (self.cursor as i64 + i64::from(dir)).clamp(0, n as i64) as usize
-                };
-                self.move_to(to, shift);
-            }
-            KeyCode::Home => self.move_to(0, shift),
-            KeyCode::End => self.move_to(n, shift),
-            // Ctrl alone types nothing (winit nonetheless returns the letter without Ctrl: Ctrl+B gives "b").
-            _ if ctrl && !mods.alt_key() => {}
             _ => {
-                // Character by character, like the game's keystrokes (`§`, C0 controls and DEL
-                // refused, C1 controls kept); AltGr (Ctrl + Alt) gives real characters, allowed.
-                for c in text.unwrap_or("").chars().filter(|&c| rc_text::allowed_chat_char(c)) {
-                    self.insert(gui, &c.to_string());
+                let keyboard = self.panel.keyboard;
+                self.panel.key(k, mods, &mut out);
+                // Only Tab makes the keyboard the last input here, and a line reached by the arrows is edited.
+                self.panel.keyboard = keyboard || k == KeyCode::Tab;
+                if let Some(i) = self.line() {
+                    self.field_mut(i).editing = true;
+                }
+                self.edited |= out.iter().any(|e| matches!(e, Event::Edit(_)));
+                // Character by character, like the game's keystrokes. Ctrl alone types nothing (winit
+                // nonetheless returns the letter); AltGr (Ctrl + Alt) gives real characters.
+                if line.is_some() && line == self.line() && (alt || !ctrl) {
+                    for c in text.unwrap_or("").chars().filter(|&c| rc_text::allowed_chat_char(c)) {
+                        self.insert(gui, c.encode_utf8(&mut [0; 4]));
+                    }
                 }
             }
         }
-        false
+        self.leave_lines();
+        let done = out.contains(&Event::Press(DONE));
+        (done, done)
     }
 
     pub fn draw(&mut self, gui: &mut Gui, q: &wgpu::Queue, mouse: Option<(f32, f32)>) {
-        let blink = (self.focus_at.elapsed().as_millis() / 300).is_multiple_of(2);
-        // `=0`: title, button label and lines rebuilt on every frame (old path).
-        let keep = rc_data::opt_switch!("RUSTCRAFT_OPT_SIGN_EDITOR_CACHE");
-        self.draw_frame(gui, q, mouse, blink, keep);
-    }
-
-    /// Frame with the cursor shown (`blink`) or not. `keep`: title, button label and lines as
-    /// shown are kept between frames; otherwise translated, converted and measured again on
-    /// every frame (old path).
-    pub(crate) fn draw_frame(
-        &mut self,
-        gui: &mut Gui,
-        q: &wgpu::Queue,
-        mouse: Option<(f32, f32)>,
-        blink: bool,
-        keep: bool,
-    ) {
+        self.lay_out(gui);
         gui.next_layer();
         crate::widgets::ingame_ui_background(gui);
-        let w = gui.width as i32;
-        let title_key = if self.hanging { "hanging_sign.edit" } else { "sign.edit" };
-        let [title, done] = self.labels.get(gui, keep, |gui| {
-            [title_key, "gui.done"].map(|key| crate::widgets::chars(&crate::widgets::tr(&gui.lang, key, &[])))
-        });
-        // "Done" button.
-        let [bx, by, bw, bh] = done_rect(gui);
-        let hovered = over_done(gui, mouse);
-        crate::widgets::button_cursor(hovered, true);
-        let sprite = if hovered || self.done_focused { "widget/button_highlighted" } else { "widget/button" };
-        gui.sprite(sprite, bx as f32, by as f32, bw as f32, bh as f32, 0xffff_ffff);
-        crate::widgets::scrolling_text(gui, q, done, bx + 2, by, bx + bw - 2, by + bh, 0xffff_ffff, 0.0);
-        crate::widgets::centered(gui, q, title, w / 2, 40, 0xffff_ffff);
-        let cx = w as f32 / 2.0;
-        // Middle of the four lines on screen, height of a line, scale of the text.
-        let (y0, line_h, scale) = if self.hanging {
-            let s = 4.5;
-            gui.sprite_stretch(
-                &self.background,
-                (16.0, 16.0),
-                [0.0, 0.0, 16.0, 16.0],
-                [cx - 8.0 * s, 125.0 - 13.0 - 8.0 * s, 16.0 * s, 16.0 * s],
-                0xffff_ffff,
-            );
-            (125.0, 9, 1.0)
-        } else {
-            let s = 3.9;
-            let hh = if self.wall { 12.0 } else { 26.0 };
-            gui.sprite_stretch(
-                &self.background,
-                (24.0, 26.0),
-                [0.0, 0.0, 24.0, hh],
-                [cx - 12.0 * s, 90.0 + 27.0 - 13.0 * s, 24.0 * s, hh * s],
-                0xffff_ffff,
-            );
-            (90.0, 10, 0.976_562_8)
+        let (cx, cy) = (gui.width / 2.0, gui.height / 2.0);
+        let (size, shown, corner, scale) = match (self.hanging, self.wall) {
+            (true, _) => ((16.0, 16.0), 16.0, (8.0, 16.0), 4.5),
+            (false, true) => ((24.0, 26.0), 12.0, (12.0, 13.0), 3.9),
+            (false, false) => ((24.0, 26.0), 26.0, (12.0, 13.0), 3.9),
         };
-        // The text is laid out in whole units around the middle of the sign, then scaled and put
-        // at its place.
-        let on_screen = |x: i32, y: i32| (cx + x as f32 * scale, y0 + y as f32 * scale);
-        let row_y = |row: usize| row as i32 * line_h - 2 * line_h;
-        let cursor_y = row_y(self.line);
-        let mut caret = (0, 0);
-        let mark = gui.mark();
-        for i in 0..4 {
-            let line = &self.lines[i];
-            let (chars, width) = self.shown_lines[i].get(gui, keep, |gui| {
-                let s: String = line.iter().collect();
-                let chars = shown_line(crate::gui::plain(&s), gui.lang.bidirectional);
-                let width = rc_text::width(gui, &chars);
-                (chars, width)
-            });
-            gui.text_string(q, chars, (-(width / 2)) as f32, row_y(i) as f32, self.color, false);
-            // Cursor past the end of the line as shown.
-            if i == self.line && self.cursor >= chars.len() {
-                caret = (width - width / 2, cursor_y);
-                if blink {
-                    gui.text(q, &crate::gui::plain("_"), caret.0 as f32, cursor_y as f32, self.color, false, 0);
-                }
-            }
-        }
-        // Cursor within the line and selection: placed on the line as typed, even where the line
-        // is shown in another order, like the game.
-        let (raw, anchor) = (&self.lines[self.line], self.anchor);
-        let (inserting, selecting) = (self.cursor < raw.len(), anchor != self.cursor);
-        if inserting || selecting {
-            let typed = crate::gui::plain(&raw.iter().collect::<String>());
-            let middle = rc_text::width(gui, &typed) / 2;
-            let x_at = |gui: &Gui, k: usize| rc_text::width(gui, &typed[..k.min(typed.len())]) - middle;
-            let (at_cursor, at_anchor) = (x_at(gui, self.cursor), x_at(gui, anchor));
-            if inserting {
-                caret = (at_cursor, cursor_y);
-                if blink {
-                    let (x, y) = (at_cursor as f32, cursor_y as f32);
-                    gui.fill(x, y - 1.0, x + 1.0, y + line_h as f32, 0xff00_0000 | self.color);
-                }
-            }
-            gui.transform_since(mark, [scale, 0.0, 0.0, scale, cx, y0]);
-            if selecting {
-                let (x0, y0) = on_screen(at_cursor.min(at_anchor), cursor_y);
-                let (x1, y1) = on_screen(at_cursor.max(at_anchor), cursor_y + line_h);
-                gui.text_highlight(x0, y0, x1, y1, true);
-            }
-        } else {
-            gui.transform_since(mark, [scale, 0.0, 0.0, scale, cx, y0]);
-        }
-        let (x, y) = on_screen(caret.0, caret.1);
-        crate::ime::field_cursor(x as i32, y as i32, line_h);
+        gui.sprite_stretch(
+            &self.background,
+            size,
+            [0.0, 0.0, size.0, shown],
+            [cx - corner.0 * scale, cy - corner.1 * scale, size.0 * scale, shown * scale],
+            0xffff_ffff,
+        );
+        let key = if self.hanging { "hanging_sign.edit" } else { "sign.edit" };
+        let title = self.title.get(gui, true, |gui| crate::widgets::chars(&crate::widgets::tr(&gui.lang, key, &[])));
+        let x = (gui.width as i32 - rc_text::width(gui, title)) / 2;
+        gui.text(q, title, x as f32, 12.0, 0xffff_ffff, true, 0);
+        self.panel.draw(gui, q, mouse, 0.0);
     }
 }
 
-/// "Done" button: x, y, width, height.
-fn done_rect(gui: &Gui) -> [i32; 4] {
-    [gui.width as i32 / 2 - 100, gui.height as i32 / 4 + 144, 200, 20]
-}
-
-fn over_done(gui: &Gui, mouse: Option<(f32, f32)>) -> bool {
-    let [x, y, w, h] = done_rect(gui);
-    inside(mouse, x, y, w, h)
-}
-
-/// Sign line shown by the editor: in a bidirectional language, the game replaces it
-/// by its formatted and reordered form (a string), which it centers and measures as is;
-/// drawing a string then reorders it once more (`text_string`), like the game.
-fn shown_line(chars: Vec<StyledChar>, bidirectional: bool) -> Vec<StyledChar> {
+/// Sign line shown by the editor: in a bidirectional language, reordered and shaped.
+pub(crate) fn shown_line(chars: Vec<StyledChar>, bidirectional: bool) -> Vec<StyledChar> {
     if !bidirectional {
         return chars;
     }
@@ -387,14 +277,12 @@ impl crate::App {
         let hanging = e.kind == crate::block_entities::Kind::HangingSign;
         let face = &faces[usize::from(!front)];
         let lang = self.renderer.as_ref().map(|r| std::sync::Arc::clone(&r.gui.lang)).unwrap_or_default();
-        let lines: [Vec<char>; 4] = std::array::from_fn(|i| {
+        let lines: [String; 4] = std::array::from_fn(|i| {
             face.messages[i]
                 .as_ref()
                 .and_then(rc_text::from_nbt)
                 .map(|c| rc_text::plain_string(&c, &lang))
                 .unwrap_or_default()
-                .chars()
-                .collect()
         });
         let color = 0xff00_0000
             | if face.glowing {
@@ -403,24 +291,7 @@ impl crate::App {
                 crate::block_text::dark_color(face.color, false)
             };
         let name = self.data.block_of(e.state).map(|b| b.name.clone()).unwrap_or_default();
-        let s = SignEdit {
-            pos,
-            front,
-            cursor: lines[0].len(),
-            anchor: lines[0].len(),
-            lines,
-            line: 0,
-            hanging,
-            wall: e.wall,
-            background: background_sprite(&wood_of(&name), hanging),
-            color,
-            edited: false,
-            done_focused: false,
-            keyboard: false,
-            focus_at: std::time::Instant::now(),
-            shown_lines: Default::default(),
-            labels: Kept::default(),
-        };
+        let s = SignEdit::new(pos, front, (hanging, e.wall), &wood_of(&name), &lines, color);
         self.open_overlay(crate::special::Overlay::Sign(Box::new(s)));
     }
 
@@ -441,7 +312,7 @@ impl crate::App {
         let pos = rc_proto::BlockPos::new(s.pos[0], s.pos[1], s.pos[2]);
         let link = &self.session.link;
         let _ =
-            link.send_raw(link.ids.sign_update, |w| rc_proto_v777::special::write_sign_update(w, pos, &lines, s.front));
+            link.send_raw(link.ids.sign_update, |w| rc_packets::special::write_sign_update(w, pos, &lines, s.front));
     }
 
     /// Input: text of the world's sign updated right away.
@@ -483,47 +354,53 @@ pub(crate) mod tests {
 
     /// Editor of a hanging sign or of a standing one, cursor at the end of its first line.
     pub(crate) fn sign_of(first: &str, hanging: bool) -> SignEdit {
-        SignEdit { hanging, background: background_sprite("oak", hanging), ..sign(first) }
+        let lines = [first, "", "", ""].map(str::to_owned);
+        SignEdit::new([0; 3], true, (hanging, false), "oak", &lines, 0xff10_2030)
     }
 
-    fn sign(first: &str) -> SignEdit {
-        let lines: [Vec<char>; 4] = std::array::from_fn(|i| if i == 0 { first.chars().collect() } else { Vec::new() });
-        let n = lines[0].len();
-        SignEdit {
-            pos: [0; 3],
-            front: true,
-            lines,
-            line: 0,
-            cursor: n,
-            anchor: n,
-            hanging: false,
-            wall: false,
-            background: background_sprite("oak", false),
-            color: 0xff10_2030,
-            edited: false,
-            done_focused: false,
-            keyboard: false,
-            focus_at: std::time::Instant::now(),
-            shown_lines: Default::default(),
-            labels: Kept::default(),
-        }
+    const NONE: ModifiersState = ModifiersState::empty();
+
+    /// Line with the focus, its cursor and its anchor.
+    fn place(s: &SignEdit) -> (usize, usize, usize) {
+        let i = s.line().expect("a line");
+        (i, s.field(i).cursor, s.field(i).anchor)
     }
 
-    /// Game input helper: deletion by word, selection with Shift, cut / paste, AltGr allowed,
-    /// pasting that is too wide refused entirely.
+    /// The screen takes every key: of those that move the focus only Tab makes the keyboard the last input,
+    /// and a line reached by the arrows is edited at once.
     #[test]
-    fn sign_line_edits_like_the_game_text_helper() {
-        let (none, ctrl, shift) = (ModifiersState::empty(), ModifiersState::CONTROL, ModifiersState::SHIFT);
-        let mut s = sign("hello world");
+    fn a_line_reached_by_the_arrows_is_edited() {
+        let mut s = sign_of("a", false);
+        s.panel.screen = (300, 200);
+        for (i, w) in s.panel.widgets.iter_mut().enumerate() {
+            (w.x, w.y, w.w, w.h) = (100, 20 * i as i32, 90, 10);
+        }
+        s.key(None, KeyCode::ArrowDown, NONE, None);
+        s.key(None, KeyCode::KeyB, NONE, Some("b"));
+        s.key(None, KeyCode::ArrowLeft, NONE, None);
+        assert_eq!((s.lines()[1].as_str(), place(&s), s.panel.typing()), ("b", (1, 0, 0), true));
+        s.panel.focus_widget(DONE);
+        s.key(None, KeyCode::ArrowUp, NONE, None);
+        assert!(!s.panel.keyboard);
+        s.key(None, KeyCode::Tab, NONE, None);
+        assert!(s.panel.keyboard);
+    }
+
+    /// Fields like the others: deletion by word, selection with Shift, cut / paste, AltGr allowed; what
+    /// would be too wide is refused entirely and the selection stays.
+    #[test]
+    fn sign_lines_are_edited_like_any_field() {
+        let (ctrl, shift) = (ModifiersState::CONTROL, ModifiersState::SHIFT);
+        let mut s = sign_of("hello world", false);
         s.key(None, KeyCode::Backspace, ctrl, None);
         assert_eq!(s.lines()[0], "hello ");
-        s.key(None, KeyCode::Home, none, None);
+        s.key(None, KeyCode::Home, NONE, None);
         s.key(None, KeyCode::ArrowRight, shift, None);
         s.key(None, KeyCode::ArrowRight, shift, None);
-        assert_eq!((s.cursor, s.anchor), (2, 0));
+        assert_eq!(place(&s), (0, 2, 0));
         s.key(None, KeyCode::KeyX, ctrl, None);
-        assert_eq!((s.lines()[0].as_str(), s.cursor), ("llo ", 0));
-        s.key(None, KeyCode::End, none, None);
+        assert_eq!((s.lines()[0].as_str(), place(&s)), ("llo ", (0, 0, 0)));
+        s.key(None, KeyCode::End, NONE, None);
         s.key(None, KeyCode::KeyV, ctrl, None);
         assert_eq!(s.lines()[0], "llo he");
         // AltGr = Ctrl + Alt: the produced character is typed.
@@ -534,102 +411,84 @@ pub(crate) mod tests {
         s.key(None, KeyCode::KeyV, ctrl | shift, Some("V"));
         assert_eq!(s.lines()[0], "llo he@");
         s.key(None, KeyCode::KeyA, ctrl, Some("a"));
-        assert_eq!((s.cursor, s.anchor), (7, 0));
-        // Pasting that is too wide (90 px) in place of the selection: nothing is changed, the selection
-        // is brought back to its start.
+        assert_eq!(place(&s), (0, 7, 0));
+        assert!(s.take_edit());
+        // Too wide (90 px), in place of the selection.
         crate::widgets::set_clipboard("W".repeat(20));
         s.key(None, KeyCode::KeyV, ctrl, None);
-        assert_eq!((s.lines()[0].as_str(), s.cursor, s.anchor), ("llo he@", 0, 0));
-        s.key(None, KeyCode::ArrowDown, none, None);
-        assert_eq!((s.line, s.cursor, s.anchor), (1, 0, 0));
-        assert!(s.take_edit());
+        assert_eq!((s.lines()[0].as_str(), place(&s)), ("llo he@", (0, 7, 0)));
+        assert!(!s.take_edit());
+        // The codes of a formatted text go whole.
+        crate::widgets::set_clipboard("\u{a7}cred".to_owned());
+        s.key(None, KeyCode::KeyV, ctrl, None);
+        assert_eq!(s.lines()[0], "red");
     }
 
-    /// Editor drawn with its title, button label and lines kept between frames, against all of
-    /// them redone on every frame: layers equal to the byte while typing (Latin and Arabic),
-    /// moving the cursor, selecting, deleting and changing line, with the cursor shown or not,
-    /// in a bidirectional language (lines reordered, from step 12) and with other fonts (from
-    /// step 20). Each step is drawn twice. Without an installed game or a GPU: skipped
-    /// (`RUSTCRAFT_OPT_REQUIRE=1`: failure).
+    /// A line already too wide for the sign still takes what makes it narrower, and nothing more.
     #[test]
-    fn kept_lines_draw_the_layers_of_redone_lines() {
-        use crate::gui::tests_opt;
-        let Some(e) = tests_opt::env() else { return };
-        let (none, shift, ctrl) = (ModifiersState::empty(), ModifiersState::SHIFT, ModifiersState::CONTROL);
-        let typed = |text: &'static str| (KeyCode::KeyA, none, Some(text));
-        let steps = [
-            typed("!"),
-            (KeyCode::ArrowLeft, shift, None),
-            (KeyCode::ArrowLeft, shift, None),
-            (KeyCode::ArrowDown, none, None),
-            typed("W"),
-            typed("i"),
-            typed("d"),
-            typed("e"),
-            (KeyCode::Home, none, None),
-            (KeyCode::ArrowRight, shift, None),
-            (KeyCode::ArrowDown, none, None),
-            typed("ل"),
-            typed("ا"),
-            typed(" "),
-            typed("a"),
-            typed("b"),
-            (KeyCode::ArrowLeft, none, None),
-            (KeyCode::ArrowLeft, shift, None),
-            (KeyCode::ArrowUp, none, None),
-            (KeyCode::Backspace, ctrl, None),
-            typed("x"),
-            (KeyCode::ArrowUp, none, None),
-            (KeyCode::End, none, None),
-            (KeyCode::Backspace, none, None),
-            (KeyCode::ArrowDown, none, None),
-            (KeyCode::ArrowDown, none, None),
-            (KeyCode::ArrowDown, none, None),
-            typed("z"),
-        ];
-        let mut paths = [false, true].map(|keep| (keep, sign("Hello sign"), tests_opt::gui(&e, tests_opt::ALL)));
-        let base = e.assets.read("assets/minecraft/lang/en_us.json").unwrap_or_default();
-        let mut seen = hashbrown::HashSet::new();
-        for (n, (key, mods, text)) in steps.iter().copied().enumerate() {
-            for (_, sign, gui) in &mut paths {
-                match n {
-                    12 => {
-                        let mut lang = rc_text::Lang::load(&base, Some(r#"{"sign.edit": "تعديل", "gui.done": "تم"}"#.as_bytes()), None);
-                        lang.bidirectional = true;
-                        gui.lang = std::sync::Arc::new(lang);
-                    }
-                    20 => {
-                        let opts = rc_assets::font::FontOptions { uniform: true, jp: false };
-                        let load = |id: &&str| ((*id).to_owned(), rc_assets::font::Font::load(&e.assets, id, opts));
-                        gui.set_fonts(crate::resources::FONT_IDS.iter().map(load).collect());
-                    }
-                    _ => {}
-                }
-                sign.key(Some(gui), key, mods, text);
-            }
-            for blink in [true, false] {
-                let mut layers = Vec::new();
-                for (keep, sign, gui) in &mut paths {
-                    gui.begin(1600, 900);
-                    sign.draw_frame(gui, &e.queue, None, blink, *keep);
-                    layers.push(tests_opt::layer_bytes(gui));
-                }
-                let first = layers[0].iter().zip(&layers[1]).position(|(a, b)| a != b);
-                assert!(
-                    layers[0].len() == layers[1].len() && first.is_none(),
-                    "step {n}, cursor shown {blink}: layers differ (byte {first:?})"
-                );
-                seen.insert(layers.swap_remove(0));
-            }
-        }
-        assert!(seen.len() > 35, "only {} distinct frames in {} steps", seen.len(), steps.len());
-        assert_eq!(paths[0].1.lines(), paths[1].1.lines());
-        assert_eq!(paths[1].1.lines(), ["Hello sign", "x", "لا ab", "z"].map(str::to_owned));
+    fn a_line_too_wide_can_only_shrink() {
+        let mut s = sign_of(&"W".repeat(20), false);
+        s.key(None, KeyCode::KeyI, NONE, Some("i"));
+        assert_eq!(s.lines()[0].len(), 20);
+        s.key(None, KeyCode::Home, NONE, None);
+        s.key(None, KeyCode::ArrowRight, ModifiersState::SHIFT, None);
+        s.key(None, KeyCode::KeyI, NONE, Some("i"));
+        assert_eq!(s.lines()[0], format!("i{}", "W".repeat(19)));
     }
 
-    /// Micro-bench of a frame of the editor with four lines of text (loaded machine possible):
-    /// title, button label and lines redone on every frame against kept. Time and bytes
-    /// allocated per frame. Main thread by nature. Without a GPU: skipped.
+    /// Enter goes round the lines; Down goes from the last one to "Done", which Enter then presses. A
+    /// line left has its cursor at its end again.
+    #[test]
+    fn keys_go_from_line_to_line_and_to_the_button() {
+        let mut s = sign_of("ab", false);
+        // Placed as on a screen of 320 × 240.
+        s.panel.widgets.iter_mut().enumerate().for_each(|(i, w)| (w.x, w.y, w.w, w.h) = (115, 74 + 10 * i as i32, 90, 10));
+        s.key(None, KeyCode::Home, NONE, None);
+        assert_eq!(place(&s), (0, 0, 0));
+        for line in [1, 2, 3, 0] {
+            assert_eq!(s.key(None, KeyCode::Enter, NONE, Some("\r")), (false, false));
+            assert_eq!(s.line(), Some(line));
+        }
+        assert_eq!(place(&s), (0, 2, 2), "at its end");
+        s.key(None, KeyCode::ArrowUp, NONE, None);
+        assert_eq!(s.line(), Some(0), "nothing above");
+        for line in [Some(1), Some(2), Some(3), None] {
+            s.key(None, KeyCode::ArrowDown, NONE, None);
+            assert_eq!(s.line(), line);
+        }
+        assert_eq!(s.key(None, KeyCode::KeyC, NONE, Some("c")), (false, false));
+        assert_eq!(s.lines().concat(), "ab", "nothing typed on the button");
+        assert_eq!(s.key(None, KeyCode::Enter, NONE, Some("\r")), (true, true));
+        assert_eq!(s.key(None, KeyCode::Escape, NONE, None), (true, false));
+    }
+
+    /// 480 × 270: title in the middle of the header, button in that of the footer, lines of 10 px (9 on
+    /// a hanging sign) above the middle of the screen; a click in a line places its cursor.
+    #[test]
+    fn the_editor_is_laid_out_around_the_middle_of_the_screen() {
+        let Some(e) = crate::gui::tests_opt::env() else { return };
+        let mut gui = crate::gui::tests_opt::gui(&e, crate::gui::tests_opt::ALL);
+        gui.begin(1920, 1080);
+        assert_eq!((gui.width, gui.height), (480.0, 270.0));
+        for (hanging, x, tops) in [(false, 195, [89, 99, 109, 119]), (true, 210, [95, 104, 113, 122])] {
+            let mut s = sign_of("WWWW", hanging);
+            s.draw(&mut gui, &e.queue, None);
+            let at: Vec<_> = s.panel.widgets.iter().map(|w| (w.x, w.y, w.w, w.h)).collect();
+            let lines = tops.map(|y| (x, y, 480 - 2 * x, if hanging { 9 } else { 10 }));
+            assert_eq!(at, [&lines[..], &[(165, 243, 150, 20)]].concat());
+            assert!(!s.press(&gui, (240.0, tops[2] as f32 + 1.0), 0, false));
+            assert_eq!(s.line(), Some(2));
+            // Another sign: two clicks in a row choose a word.
+            let mut s = sign_of("WWWW", hanging);
+            s.draw(&mut gui, &e.queue, None);
+            assert!(!s.press(&gui, (240.0, tops[0] as f32 + 1.0), 0, false));
+            assert_eq!(place(&s), (0, 2, 2), "middle of four equal letters");
+            assert!(s.press(&gui, (240.0, 250.0), 0, false));
+        }
+    }
+
+    /// Micro-bench of a frame of the editor with four lines of text (loaded machine possible). Time
+    /// and bytes allocated per frame. Main thread by nature. Without a GPU: skipped.
     /// `cargo test --release -p rc-app bench_sign_editor -- --ignored --nocapture`
     #[test]
     #[ignore = "micro-bench"]
@@ -637,25 +496,19 @@ pub(crate) mod tests {
         use crate::gui::tests_opt;
         let Some(e) = tests_opt::env() else { return };
         let mut gui = tests_opt::gui(&e, tests_opt::ALL);
-        for pass in 0..2 {
-            for (name, keep) in [("redone", false), ("kept", true)] {
-                let mut s = sign("Welcome to");
-                for (i, text) in ["the village", "of Rustcraft", "pop. 12"].into_iter().enumerate() {
-                    s.lines[i + 1] = text.chars().collect();
-                }
-                let mut once = |gui: &mut Gui| {
-                    gui.begin(1600, 900);
-                    s.draw_frame(gui, &e.queue, None, true, keep);
-                };
-                (0..200).for_each(|_| once(&mut gui));
-                let frames = 10_000;
-                let t = std::time::Instant::now();
-                (0..frames).for_each(|_| once(&mut gui));
-                let per_frame = t.elapsed().as_secs_f64() * 1e6 / f64::from(frames);
-                let bytes = crate::debug_sys::allocated_bytes(|| (0..100).for_each(|_| once(&mut gui))) / 100;
-                println!("sign editor, pass {pass}, texts {name:<6}: {per_frame:>6.2} µs, {bytes:>5} bytes allocated per frame");
-            }
-        }
+        let lines = ["Welcome to", "the village", "of Rustcraft", "pop. 12"].map(str::to_owned);
+        let mut s = SignEdit::new([0; 3], true, (false, false), "oak", &lines, 0xff10_2030);
+        let mut once = |gui: &mut Gui| {
+            gui.begin(1600, 900);
+            s.draw(gui, &e.queue, None);
+        };
+        (0..200).for_each(|_| once(&mut gui));
+        let frames = 10_000;
+        let t = std::time::Instant::now();
+        (0..frames).for_each(|_| once(&mut gui));
+        let per_frame = t.elapsed().as_secs_f64() * 1e6 / f64::from(frames);
+        let bytes = crate::debug_sys::allocated_bytes(|| (0..100).for_each(|_| once(&mut gui))) / 100;
+        println!("sign editor: {per_frame:>6.2} µs, {bytes:>5} bytes allocated per frame");
     }
 
     /// Closing: eye at (range + 4) from the block's cube or more.

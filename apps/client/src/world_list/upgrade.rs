@@ -15,7 +15,7 @@ use crate::options::Options;
 use crate::server_list::Column;
 use crate::widgets::{self, Event, Panel, Widget, chars, tr};
 
-/// What moves the files of a world, given its lock (`rc_sim::world_upgrade::upgrade`).
+/// What moves the files of a world, given its lock (`rc_sim::world_upgrade::upgrade_to_play`).
 pub(super) type Upgrade = fn(&Path, SessionLock, &Progress) -> Outcome;
 /// The lock of the upgraded world, or why it was not upgraded.
 pub(super) type Outcome = Result<SessionLock, UpgradeError>;
@@ -209,10 +209,11 @@ pub(super) fn after(lang: &rc_text::Lang, dir: &Path, outcome: Result<(), Upgrad
         UpgradeError::FailedCleanup { new_world, .. } => left_beside(lang, new_world),
         UpgradeError::Unsupported(_) => told(
             "upgradeWorld.aborted.title",
-            Component::text(
-                "A world from before 1.13 needs data of the installed game 26.3, which could not be read.\n\
+            Component::text(format!(
+                "A world from before 1.13 needs data of the installed game {}, which could not be read.\n\
                  The world remains as it was before.",
-            ),
+                rc_data::game::VERSION
+            )),
         ),
     }
 }

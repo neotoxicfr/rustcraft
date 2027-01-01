@@ -24,6 +24,7 @@ fn target(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::TextureVi
             format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
         .create_view(&Default::default())
 }

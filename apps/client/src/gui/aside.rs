@@ -264,6 +264,7 @@ impl Image {
                 format,
                 usage: usage | wgpu::TextureUsages::RENDER_ATTACHMENT,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             texture.create_view(&Default::default())
         };
@@ -276,7 +277,9 @@ impl Image {
 fn record_slices(slices: &[Slice], size: (u32, u32), scale: f32, shaders: &mut PackShaders) -> bool {
     // Improved transparency only changes how the world is drawn.
     let Some(debug) = shaders.families.get(&Family::Debug) else { return false };
-    let [Some(fan), Some(quads)] = ["debug_triangle_fan", "debug_quads"].map(|name| debug.get(name).cloned()) else {
+    let [Some(fan), Some(quads)] =
+        ["debug_primitive_triangle_fan", "debug_primitive_quads"].map(|name| debug.get(name).cloned())
+    else {
         return false;
     };
     let draws = &mut shaders.draws;

@@ -44,8 +44,7 @@ impl Spreader {
                     return false;
                 }
             }
-            let f = b.fluid(ex);
-            if f != 0 && f != 1 {
+            if b.fluid(ex) != 0 && !b.water_source(ex) {
                 return false;
             }
             if b.in_tag(ex, b.rules.fire) {
@@ -229,7 +228,7 @@ fn attempt_spread_vein(r: &mut Region, beh: Beh, pos: [i32; 3], state: State, fa
                 sp.spread_all(r, cur, pos) > 0
             }
             Some(f) if f != 0 => {
-                if !b.is_air(state) && b.fluid(state) != 1 {
+                if !b.is_air(state) && !b.water_source(state) {
                     false
                 } else {
                     regrow(r, pos, state, f)
@@ -267,7 +266,7 @@ fn dist_sqr(a: [i32; 3], c: [i32; 3]) -> f64 {
 fn can_place_growth(r: &Region, pos: [i32; 3]) -> bool {
     let b = r.b;
     let above = r.get_p(add(pos, Dir::Up));
-    if !(b.is_air(above) || (b.is(above, b.k.water) && b.fluid(above) == 1)) {
+    if !(b.is_air(above) || (b.is(above, b.k.water) && b.is_source(above))) {
         return false;
     }
     let mut n = 0;

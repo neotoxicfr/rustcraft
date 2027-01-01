@@ -59,10 +59,6 @@ impl Server {
             Some(Some(c)) => take_marks(&mut c.root, ch, min_y),
             _ => return 0,
         };
-        // The debug world refuses every block placed outside its generation.
-        if self.wgs.is_debug(&self.dim.name) {
-            return 0;
-        }
         for &p in &marks {
             let s = self.get(p);
             if !self.fluid_of(s).is_empty() {

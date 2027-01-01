@@ -361,7 +361,12 @@ impl Server {
         let uuid = (uuid & !(0xF000u128 << 64) | (0x4000u128 << 64)) & !(0xC000_0000_0000_0000u128)
             | 0x8000_0000_0000_0000u128;
         let mut m = Mob::new(kind, id, uuid, pos, yaw, rng);
-        m.head_yaw = (uuid as u32 >> 8) as f32 / 16_777_216.0 * std::f32::consts::TAU;
+        m.head_yaw = if kind.is_cube() {
+            // A cube has drawn that angle, for the direction it turns to (`first_direction`).
+            m.cube.dir * std::f32::consts::PI / 180.0
+        } else {
+            (uuid as u32 >> 8) as f32 / 16_777_216.0 * 360.0
+        };
         m.head_yaw_o = 0.0;
         m.body_yaw = 0.0;
         self.end_reserve_parts(kind); // F15: ids of the dragon's parts
@@ -369,10 +374,14 @@ impl Server {
         m
     }
 
-    /// New mob read from a compound that only names its species: its yaw, its head and its body
-    /// are at 0, exactly south.
+    /// New mob about to be read from a compound (summon, spawners), or read from one that only names
+    /// its species: its yaw, its head and its body are at 0, exactly south. The angle it is made with is
+    /// drawn all the same, then lost.
     pub(crate) fn new_mob_facing_south(&mut self, kind: Kind, pos: [f64; 3]) -> Mob {
         let mut m = self.new_mob(kind, pos, 0.0);
+        if !kind.is_cube() {
+            let _ = m.rng.next_float(); // a cube has drawn it already
+        }
         m.head_yaw = 0.0;
         m
     }
@@ -515,14 +524,20 @@ impl Server {
             }
             group.size += 1;
         }
-        // Tracking bonus, left-handed.
+        // Tracking bonus, left-handed. One that has its bonus keeps it, and draws none (the cats and the
+        // golem of a village: their template gives it).
+        const BONUS: &str = "minecraft:random_spawn_bonus";
+        let own = m.attrs.follow.mods.iter().any(|m| m.0 == BONUS);
         let (bonus, left_handed) = match group.structure_draws.take() {
-            Some(drawn) => drawn,
+            Some((bonus, left)) => (Some(bonus), left),
             None => {
-                (self.mobs.rng.triangle(0.0, 0.114_850_000_000_000_01), self.mobs.rng.next_float() < 0.05)
+                let bonus = (!own).then(|| self.mobs.rng.triangle(0.0, 0.114_850_000_000_000_01));
+                (bonus, self.mobs.rng.next_float() < 0.05)
             }
         };
-        m.attrs.follow.set_perm_mod("minecraft:random_spawn_bonus", bonus, 1);
+        if let Some(bonus) = bonus.filter(|_| !own) {
+            m.attrs.follow.set_perm_mod(BONUS, bonus, 1);
+        }
         m.left_handed = left_handed;
         let conversion = reason == Reason::Conversion;
         if conversion {
@@ -530,7 +545,7 @@ impl Server {
             group.zombie_baby.get_or_insert(false);
         }
         match m.kind {
-            Kind::Zombie | Kind::Husk | Kind::ZombieVillager | Kind::Drowned | Kind::ZombifiedPiglin => {
+            k if k.zombie_like() => {
                 if !conversion {
                     m.can_pickup = self.mobs.rng.next_float() < 0.55 * special;
                 }
@@ -551,6 +566,9 @@ impl Server {
                 } else if !conversion && m.kind == Kind::Drowned {
                     // F08: drowned's own equipment (replaces the zombie's).
                     self.drowned_equipment(m);
+                    self.enchant_equipment(m, special);
+                } else if !conversion && m.kind == Kind::Frostbite {
+                    self.frostbite_equipment(m);
                     self.enchant_equipment(m, special);
                 } else if !conversion {
                     self.default_equipment(m, special, diff);
@@ -800,6 +818,7 @@ pub(crate) fn villager_type_name(biome: &str) -> &'static str {
         | "minecraft:frozen_ocean"
         | "minecraft:frozen_river"
         | "minecraft:ice_spikes"
+        | "minecraft:ice_caves"
         | "minecraft:snowy_beach"
         | "minecraft:snowy_taiga"
         | "minecraft:snowy_plains"
@@ -1510,7 +1529,7 @@ impl Server {
 
     /// Animals placed at the generation of a new chunk (§ 2.8):
     /// "creature" list and biome probability at the chunk's corner (at the world ceiling); chunk
-    /// decoration random source for the draws, world random source for the spawn rules.
+    /// decoration random source for the draws, that of the region for the spawn rules and the mobs.
     pub(crate) fn spawn_original_mobs(&mut self, c: (i32, i32)) {
         let Some(seed) = self.generator.as_ref().filter(|g| g.mob_gen).map(|g| g.seed) else { return };
         if !self.rule("minecraft:spawn_mobs", true) {
@@ -1518,11 +1537,9 @@ impl Server {
         }
         let (xo, zo) = (c.0 * 16, c.1 * 16);
         let max_y = self.dim.height.min_y + self.dim.height.sections as i32 * 16 - 1;
-        // Two environment attributes read at the same corner: the spawn list on the biome of the
-        // block (through the zoom), the probability on the stored biome cell.
+        // Two environment attributes read at the same corner: the spawn list and the probability.
         let corner = [xo, max_y, zo];
-        let spawn_biome = self.biome_for_generation_spawns(corner);
-        let Some(def) = self.life.pack.get("worldgen/biome", self.biome_id_name(spawn_biome)) else { return };
+        let Some(def) = self.life.pack.get("worldgen/biome", self.biome_str(corner)) else { return };
         let spawns = &def["attributes"]["minecraft:gameplay/natural_mob_spawns"];
         let list = spawns["argument"]["spawns_by_category"]["creature"].as_array().cloned().unwrap_or_default();
         if list.is_empty() {
@@ -1534,6 +1551,10 @@ impl Server {
         let mut g = JRand::new(seed);
         let (a, b) = (g.next_long() | 1, g.next_long() | 1);
         let mut g = JRand::new((i64::from(xo).wrapping_mul(a)).wrapping_add(i64::from(zo).wrapping_mul(b)) ^ seed);
+        // The rules and the mobs draw from the generator of the region, new at this step.
+        let region = self.generator.as_ref().and_then(|g| g.built_generator(&self.dim.name));
+        let region = region.map(|dg| dg.region_random(c.0, c.1));
+        let own = region.map(|region| self.mobs.rng.enter_region(region));
         while g.next_float() < prob {
             if total <= 0 {
                 continue;
@@ -1602,68 +1623,24 @@ impl Server {
                 m.body_yaw = m.yaw;
             }
         }
+        if let Some(own) = own {
+            self.mobs.rng.leave_region(own);
+        }
     }
 
     /// Chance of one more group of animals placed with a new chunk: an environment attribute,
-    /// read on the stored biome cell of the chunk's corner block, without the block zoom. A
+    /// read at the chunk's corner block. A
     /// biome file may only give 0 to 0.9999999: the game refuses a file with any other value, so
     /// here such a value (a data pack's 1 would add groups without end) counts as not given, and
     /// the attribute keeps its default, 0.1.
     pub(super) fn creature_generation_spawn_probability(&self, corner: [i32; 3]) -> f32 {
         self.life
             .pack
-            .get("worldgen/biome", self.stored_biome_str(corner))
+            .get("worldgen/biome", self.biome_str(corner))
             .and_then(|def| def["attributes"]["minecraft:gameplay/creature_world_gen_spawn_probability"].as_f64())
             .map(|read| read as f32)
             .filter(|chance| (0.0..=0.999_999_9).contains(chance))
             .unwrap_or(0.1)
-    }
-
-    /// Biome (registry index) of the corner block of a chunk just generated, read through the
-    /// zoom for the animals placed with it. The zoom often picks a cell of a neighbour chunk that
-    /// is not loaded: the game reads that neighbour's biomes, as saved on disk (where `/fillbiome`
-    /// may have changed them) or, never saved, generated before the animals are placed; so the
-    /// cell is read from the disk, then asked to the world generator, instead of falling back on
-    /// the block's own cell, and the answer does not depend on the order the chunks arrive in.
-    pub(super) fn biome_for_generation_spawns(&mut self, corner: [i32; 3]) -> Option<usize> {
-        let (qx, qy, qz) = rc_worldgen::biome::zoom(self.wgs.zoom_seed, corner[0], corner[1], corner[2]);
-        let chosen_cell = [qx << 2, qy << 2, qz << 2];
-        if let Some(stored) = self.stored_biome_at(chosen_cell) {
-            return Some(stored);
-        }
-        // Not in the loaded list at all (a chunk waiting for its generation is listed): it may
-        // have been saved complete by an earlier session.
-        let chunk = (chosen_cell[0] >> 4, chosen_cell[2] >> 4);
-        if !self.chunks.contains_key(&chunk)
-            && let Some(saved) = self.saved_biome_at(chosen_cell)
-        {
-            return Some(saved);
-        }
-        // Height clamped to the world, like the read of a stored cell.
-        let min_y = self.dim.height.min_y;
-        let max_y = min_y + self.dim.height.sections as i32 * 16 - 1;
-        let in_world = [chosen_cell[0], chosen_cell[1].clamp(min_y, max_y), chosen_cell[2]];
-        let generated = self.generated_biomes(&[in_world]).pop().flatten();
-        generated.or_else(|| self.stored_biome_at(corner))
-    }
-
-    /// Biome of the cell holding block `p` in its chunk as saved complete on disk; `None` when
-    /// that chunk was never saved complete (an unfinished one is generated again, same biomes).
-    pub(super) fn saved_biome_at(&self, p: [i32; 3]) -> Option<usize> {
-        let chunk = (p[0] >> 4, p[2] >> 4);
-        if saved_biome_partial_read() {
-            // Only the biome container of the cell's section, not the whole chunk converted.
-            let (section, cell) = self.biome_cell_index(p);
-            let section_y = self.dim.height.min_section() + section as i32;
-            return self.dim.saved_biome_cell(chunk, section_y, cell, &self.data, &self.states).map(|b| b as usize);
-        }
-        let saved = if saved_biome_direct_read() {
-            self.dim.load_one(chunk, &self.data, &self.states)
-        } else {
-            self.dim.load(&[chunk], &self.data, &self.states).pop()?.1
-        };
-        let crate::world::Load::Loaded(saved) = saved else { return None };
-        self.biome_cell_in(&saved, p)
     }
 
     /// Players in the world (connected, not removed after their death): position and spectator
@@ -2415,13 +2392,14 @@ impl Server {
         if n == "magma_block" {
             return kind.info().fire_immune;
         }
-        if n == "ice" || n == "frosted_ice" {
+        if matches!(n, "ice" | "frosted_ice" | "brittle_ice") {
             return kind == Kind::PolarBear;
         }
         if n.ends_with("_leaves") {
             return matches!(kind, Kind::Ocelot | Kind::Parrot);
         }
-        const NEVER: [&str; 8] = [
+        const NEVER: [&str; 9] = [
+            "honey_block",
             "bedrock",
             "glass",
             "tinted_glass",
@@ -2774,20 +2752,6 @@ impl PlayerMobCaps {
             .iter()
             .any(|(pos, counts)| chunk_within_spawn_distance(pos, chunk) && counts[slot] < category.max())
     }
-}
-
-/// `RUSTCRAFT_OPT_SAVED_BIOME_DIRECT_READ` (default on): the saved biome of a neighbour chunk
-/// that is not loaded is read on the calling thread, without the pooled chunk load (`=0`: the
-/// pooled load, kept until the quiet-machine bench decides).
-fn saved_biome_direct_read() -> bool {
-    rc_data::opt_switch!("RUSTCRAFT_OPT_SAVED_BIOME_DIRECT_READ")
-}
-
-/// `RUSTCRAFT_OPT_SAVED_BIOME_PARTIAL_READ` (default on): that saved biome is read from the one
-/// section's biome container, without converting the whole chunk (`=0`: the whole chunk read,
-/// pooled or direct as above).
-fn saved_biome_partial_read() -> bool {
-    rc_data::opt_switch!("RUSTCRAFT_OPT_SAVED_BIOME_PARTIAL_READ")
 }
 
 /// The components an entity that is not a mob reads from the stack that places it, each with

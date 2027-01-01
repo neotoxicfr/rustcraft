@@ -13,8 +13,8 @@ use rc_worldgen::decor_region::{BeData, DecoChunk, Region};
 fn world_data() -> Option<WorldData> {
     let jar = common::client_jar()?;
     let v = rc_testdata::version_data()?;
-    let reports = rc_data::cache_root().join("26.3").join("generated").join("reports");
-    rc_testdata::need(WorldData::load(&jar, Some(&reports), &v).ok(), "generation data 26.3")
+    let reports = rc_data::cache_root().join(rc_data::game::VERSION).join("generated").join("reports");
+    rc_testdata::need(WorldData::load(&jar, Some(&reports), &v).ok(), "generation data")
 }
 
 /// The return gateway (`end_gateway_return`) notes its exact exit (100, 50, 0) in its

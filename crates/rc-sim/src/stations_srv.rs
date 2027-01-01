@@ -344,7 +344,7 @@ impl Server {
     }
 
     /// Station sets added to `update_recipes`: brewing stand, smithing, stonecutter.
-    pub(crate) fn station_recipe_sets(&self, rec: &mut rc_proto_v777::special::Recipes) {
+    pub(crate) fn station_recipe_sets(&self, rec: &mut rc_packets::special::Recipes) {
         let d = &self.life.stations;
         rec.sets.push(("minecraft:brewing_input".into(), d.brew_inputs.clone()));
         rec.sets.push(("minecraft:brewing_reagent".into(), d.brew_reagents.clone()));
@@ -352,7 +352,7 @@ impl Server {
         rec.sets.push(("minecraft:smithing_base".into(), d.smith_sets[1].clone()));
         rec.sets.push(("minecraft:smithing_addition".into(), d.smith_sets[2].clone()));
         for (ing, out, _) in &d.stonecut {
-            rec.stonecutter.push((rc_proto_v777::special::Holders::Items(ing.clone()), self.net(Some(out))));
+            rec.stonecutter.push((rc_packets::special::Holders::Items(ing.clone()), self.net(Some(out))));
         }
     }
 }

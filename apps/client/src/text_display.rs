@@ -29,8 +29,8 @@ use crate::glyph_pool::{
     BackFaceTest, BufferPlan, DrawSplitter, FrameBuffer, GlyphPool, PoolUpload, PooledRun, RefDraw, SeenText, Through,
     draw_refs, skip_unchanged_writes_on, turns, turns_of_glyphs, write_growing,
 };
-use crate::gui::{GREY_PAGE, Gui, Vertex};
-use crate::nametag::{Glyph, SEE_THROUGH, marked_glyphs};
+use crate::gui::Gui;
+use crate::nametag::{Glyph, SEE_THROUGH, glyphs};
 use crate::pack_shaders::text::{Face, Kept, Mode, Part, is_live};
 use crate::render::upload::Uploader;
 use crate::small_layers::SmallLayerOptions;
@@ -1079,8 +1079,6 @@ fn build(gui: &mut Gui, queue: &wgpu::Queue, key: LayoutKey) -> (DisplayLayout, 
     let flags = key.2;
     let live = lines.iter().any(|(line, _)| is_live(line));
     let (mut shadow, mut text) = (Vec::new(), Vec::new());
-    let marks = if flags & 2 != 0 { GREY_PAGE } else { 0 };
-    let glyphs = |quads: &[Vertex]| marked_glyphs(quads, marks);
     for (line, [dx, dy]) in &lines {
         if line.is_empty() {
             continue;

@@ -374,7 +374,7 @@ pub(crate) fn item_in_use(e: &Entity) -> Option<(usize, i32)> {
 
 /// Ticks a stack must be held up before it blocks attacks, `None` when it never does. The shield
 /// is the only item of the game that blocks by default, after a quarter of a second.
-pub(crate) fn block_delay(data: &rc_data::VersionData, stack: &rc_proto_v777::item::ItemStack) -> Option<i32> {
+pub(crate) fn block_delay(data: &rc_data::VersionData, stack: &rc_packets::item::ItemStack) -> Option<i32> {
     let component = crate::stack::component_type_id(data, "minecraft:blocks_attacks")?;
     if let Some(bytes) = stack.component(component) {
         // Its first field: the delay in seconds.
@@ -2002,18 +2002,24 @@ fn spear_mob(k: &str) -> bool {
     is_skeleton(k)
         || matches!(
             k,
-            "zombie" | "husk" | "zombie_villager" | "drowned" | "zombified_piglin" | "piglin" | "piglin_brute"
+            "zombie" | "husk" | "zombie_villager" | "drowned" | "frostbite" | "zombified_piglin" | "piglin" | "piglin_brute"
         )
 }
 
 /// Model-specific frame under the head, for the item worn on the head: copper golem
-/// raised by 2 pixels and enlarged by 1/16, the others unchanged.
-fn head_item_frame(kind: &str) -> Mat4 {
-    if kind == "copper_golem" {
-        Mat4::from_translation(Vec3::new(0.0, 0.125, 0.0)) * Mat4::from_scale(Vec3::splat(1.0625))
-    } else {
-        Mat4::IDENTITY
-    }
+/// raised by 2 pixels and enlarged by 1/16, the big heads of the babies shrinking what they wear,
+/// the others unchanged.
+fn head_item_frame(kind: &str, baby: bool) -> Mat4 {
+    let scale = match kind {
+        "copper_golem" => {
+            return Mat4::from_translation(Vec3::new(0.0, 0.125, 0.0)) * Mat4::from_scale(Vec3::splat(1.0625));
+        }
+        "zombie" | "husk" | "drowned" | "frostbite" if baby => 0.75,
+        "villager" | "zombie_villager" if baby => 0.85,
+        "piglin" | "zombified_piglin" if baby => 0.9,
+        _ => return Mat4::IDENTITY,
+    };
+    Mat4::from_scale(Vec3::splat(scale))
 }
 
 /// Offset of the model of a block placed on the copper golem's antenna: flower beds
@@ -2417,7 +2423,7 @@ fn wings_texture((cape, elytra): (Option<[f32; 4]>, Option<[f32; 4]>), cape_show
 /// Network profile of a mannequin (profile metadata), read.
 fn mannequin_profile(e: &Entity) -> Option<AvatarProfile> {
     e.meta.values().find_map(|m| match m {
-        rc_proto_v777::entity::Meta::Profile(b) => parse_profile(b),
+        rc_packets::entity::Meta::Profile(b) => parse_profile(b),
         _ => None,
     })
 }
@@ -2889,6 +2895,9 @@ pub struct EntityRenderer {
     translucent: wgpu::RenderPipeline,
     eyes: wgpu::RenderPipeline,
     water_mask: wgpu::RenderPipeline,
+    /// Same without any colour, and whether the caller draws it apart ([`Self::keep_water_mask_apart`]).
+    water_mask_alone: Option<wgpu::RenderPipeline>,
+    water_mask_apart: bool,
     /// Additive blend (lightning).
     additive: wgpu::RenderPipeline,
     /// Cutout with dissolve (dying dragon).
@@ -3126,7 +3135,7 @@ fn within_render_distance_by_rules(e: &Entity, d2: f64, view_scale: f64, full: i
         DistanceRule::WithinBlocks(blocks) => d2 < f64::from(blocks) * f64::from(blocks),
         DistanceRule::Display => {
             let range = match e.meta.get(&17) {
-                Some(rc_proto_v777::entity::Meta::Float(v)) => f64::from(*v),
+                Some(rc_packets::entity::Meta::Float(v)) => f64::from(*v),
                 _ => 1.0,
             };
             within(range * 64.0 * view_scale)
@@ -3723,6 +3732,8 @@ impl EntityRenderer {
             eyes: culled("entity eyes", "fs_eyes", blend, false),
             // Water mask: depth only (shader without discard, no colour written).
             water_mask: pipeline_masked("water mask", "fs_eyes", None, true, wgpu::ColorWrites::empty()),
+            water_mask_alone: None,
+            water_mask_apart: false,
             // Lightning: depth written, back faces culled.
             additive: culled("additive entities", "fs_bolt", additive_blend, true),
             dissolve: pipeline("dissolving entities", "fs_dissolve", None, true),
@@ -4105,7 +4116,7 @@ impl EntityRenderer {
             ),
             "spectral_arrow" => culled("minecraft:arrow#main", "entity/projectiles/arrow_spectral"),
             // Humanoids and illagers (`entities-humanoids.md`).
-            "husk" | "drowned" => {
+            "husk" | "drowned" | "frostbite" => {
                 let (m, t) = if baby {
                     (format!("minecraft:{k}_baby#main"), format!("entity/zombie/{k}_baby"))
                 } else {
@@ -4118,6 +4129,11 @@ impl EntityRenderer {
                     } else {
                         ("minecraft:drowned#outer", "entity/zombie/drowned_outer_layer")
                     };
+                    v.push((m.into(), t.into(), Pass::Cutout, Wool::None));
+                }
+                // The frozen shell of the frostbite: the adult only.
+                if k == "frostbite" && !baby {
+                    let (m, t) = ("minecraft:frostbite#outer", "entity/zombie/frostbite_outer_layer");
                     v.push((m.into(), t.into(), Pass::Cutout, Wool::None));
                 }
                 v
@@ -4845,7 +4861,7 @@ impl EntityRenderer {
             "creeper" => u32::from(e.meta_bool(17)),
             "iron_golem" => {
                 let health = match e.meta.get(&9) {
-                    Some(rc_proto_v777::entity::Meta::Float(h)) => *h / 100.0,
+                    Some(rc_packets::entity::Meta::Float(h)) => *h / 100.0,
                     _ => 1.0,
                 };
                 // Cracks: below 3/4, 1/2, 1/4 of the maximum health (100).
@@ -4862,15 +4878,15 @@ impl EntityRenderer {
             "bee" | "fox" | "panda" => animals::texture_state(e),
             // Copper golem oxidation (0 to 3).
             "copper_golem" => match e.meta.get(&16) {
-                Some(rc_proto_v777::entity::Meta::Variant(v, _) | rc_proto_v777::entity::Meta::Int(v)) => {
+                Some(rc_packets::entity::Meta::Variant(v, _) | rc_packets::entity::Meta::Int(v)) => {
                     (*v).clamp(0, 3) as u32
                 }
                 _ => 0,
             },
             "villager" | "zombie_villager" => {
-                let i = if e.kind == "villager" { 19 } else { 20 };
+                let i = if e.kind == "villager" { 19 } else { 21 };
                 match e.meta.get(&i) {
-                    Some(rc_proto_v777::entity::Meta::Villager([t, p, l])) => {
+                    Some(rc_packets::entity::Meta::Villager([t, p, l])) => {
                         (*t.clamp(&0, &63) as u32) | (*p.clamp(&0, &63) as u32) << 6 | (*l.clamp(&1, &5) as u32) << 12
                     }
                     // Data left at their starting value (not sent): plains, no
@@ -4940,7 +4956,7 @@ impl EntityRenderer {
             return env;
         }
         if e.pose() == 2
-            && let Some(rc_proto_v777::entity::Meta::BlockPos(Some(b))) = e.meta.get(&14)
+            && let Some(rc_packets::entity::Meta::BlockPos(Some(b))) = e.meta.get(&14)
         {
             let s = (w.state)(b[0], b[1], b[2]);
             let is_bed = self.source.block_of(s).is_some_and(|i| i.name.ends_with("_bed"));
@@ -4968,15 +4984,15 @@ impl EntityRenderer {
         touches_water(&self.source, &self.dims, e, None, w.state, mask)
     }
 
-    /// Shaking: full freeze (value 7 ≥ 140); conversions (zombie and drowned 18, zombie
-    /// villager 19, skeleton 16); piglins and hoglins where they turn into zombified ones, if they
+    /// Shaking: full freeze (value 7 ≥ 140); conversions (zombies 18 in water and 19 in powder
+    /// snow, cure of the zombie villager 20, skeleton 16); piglins and hoglins where they turn into zombified ones, if they
     /// are neither immune nor without AI; suffocating strider (19).
     fn shaking(&self, e: &Entity, env: &PoseEnv) -> bool {
         let frozen = e.meta_int(7).unwrap_or(0) >= 140;
         let zombify = |immune: u8| !e.meta_bool(immune) && e.meta_byte(15) & 1 == 0 && env.zombifies;
         match e.kind.as_str() {
-            "zombie" | "husk" | "drowned" => frozen || e.meta_bool(18),
-            "zombie_villager" => frozen || e.meta_bool(19),
+            "zombie" | "husk" | "drowned" | "frostbite" => frozen || e.meta_bool(18) || e.meta_bool(19),
+            "zombie_villager" => frozen || e.meta_bool(20),
             "skeleton" => e.meta_bool(16),
             "stray" | "bogged" | "parched" | "wither_skeleton" => frozen,
             "piglin" | "piglin_brute" => frozen || zombify(16),
@@ -5521,6 +5537,7 @@ impl EntityRenderer {
                 if let Some(h) = head_m {
                     // The jaw or the ears of a head worn by a rider follow the steps of its mount.
                     let steps = e.mount_view().map_or(walk_pos, |v| v.walk_pos_at(pt));
+                    let h = h * head_item_frame(&e.kind, state.baby);
                     self.push_head(e, m, h, items, packed, steps);
                 }
                 if e.kind == "player" {
@@ -5560,7 +5577,7 @@ impl EntityRenderer {
 
     /// Worn texture of an armor piece's trim (network slot), recoloured and
     /// placed in the atlas on first use.
-    fn trim_rect(&mut self, stack: &rc_proto_v777::item::ItemStack, slot: usize) -> Option<[f32; 4]> {
+    fn trim_rect(&mut self, stack: &rc_packets::item::ItemStack, slot: usize) -> Option<[f32; 4]> {
         let b = stack.component(self.ids.id(crate::stack::DataComponent::Trim)?)?;
         let look = self.looks.name(self.worn(stack)?.1)?;
         let ty = if slot == 3 { "humanoid_leggings" } else { "humanoid" };
@@ -5583,7 +5600,7 @@ impl EntityRenderer {
     }
 
     /// Charge duration of a crossbow (ticks), Quick Charge included.
-    fn crossbow_charge(&self, stack: &rc_proto_v777::item::ItemStack) -> i32 {
+    fn crossbow_charge(&self, stack: &rc_packets::item::ItemStack) -> i32 {
         let info = usize::try_from(stack.item).ok().and_then(|i| self.source.items.get(i));
         let view =
             crate::stack::StackRef { stack, info, ids: &self.ids, data: &self.source, hold: crate::stack::Hold::NONE };
@@ -5705,7 +5722,7 @@ impl EntityRenderer {
 
     /// Slot (code of `ItemInfo::equip_slot`) and look ([`looks::Looks`]) of a worn stack; `None` if it
     /// has no look. The component of the stack itself decides, then the one of its item.
-    fn worn(&self, stack: &rc_proto_v777::item::ItemStack) -> Option<(u8, u32)> {
+    fn worn(&self, stack: &rc_packets::item::ItemStack) -> Option<(u8, u32)> {
         self.looks.of(stack, self.ids.equippable)
     }
 
@@ -5757,7 +5774,7 @@ impl EntityRenderer {
     }
 
     /// Tint (colour component) of a stack, if there is one; opaque, so that black is not 0.
-    fn dyed(&self, stack: &rc_proto_v777::item::ItemStack) -> Option<u32> {
+    fn dyed(&self, stack: &rc_packets::item::ItemStack) -> Option<u32> {
         let info = usize::try_from(stack.item).ok().and_then(|i| self.source.items.get(i));
         let view =
             crate::stack::StackRef { stack, info, ids: &self.ids, data: &self.source, hold: crate::stack::Hold::NONE };
@@ -5818,6 +5835,7 @@ impl EntityRenderer {
     /// heads by their model (kind-specific lift, scale 1.1875; jaw and ears
     /// following the walk; player head with the skin of its profile), other items by their model
     /// in the "head" context (0.625, flipped). Villager: head lowered; piglins: widened.
+    /// `head`: with [`head_item_frame`].
     fn push_head(
         &mut self,
         e: &Entity,
@@ -5834,6 +5852,7 @@ impl EntityRenderer {
                 | "armor_stand"
                 | "zombie"
                 | "husk"
+                | "frostbite"
                 | "drowned"
                 | "zombie_villager"
                 | "skeleton"
@@ -5866,7 +5885,7 @@ impl EntityRenderer {
             "piglin" | "piglin_brute" | "zombified_piglin" => (0.0, 0.0, 1.001_953_1, 1.0),
             _ => (0.0, 0.0, 1.0, 1.0),
         };
-        let head = m * Mat4::from_scale(Vec3::new(hs, vs, hs)) * m.inverse() * head * head_item_frame(&e.kind);
+        let head = m * Mat4::from_scale(Vec3::new(hs, vs, hs)) * m.inverse() * head;
         let view =
             crate::stack::StackRef { stack, info, ids: &self.ids, data: &source, hold: crate::stack::Hold::NONE };
         if let Some(kind) = SKULLS.iter().position(|s| s.0 == name) {
@@ -5907,7 +5926,7 @@ impl EntityRenderer {
         const PARROTS: [&str; 5] = ["red_blue", "blue", "green", "yellow_blue", "grey"];
         let Some(&layer) = self.layer_index.get("minecraft:parrot#main") else { return };
         for (index, left) in [(19u8, true), (20, false)] {
-            let Some(rc_proto_v777::entity::Meta::OptionalInt(Some(v))) = e.meta.get(&index) else { continue };
+            let Some(rc_packets::entity::Meta::OptionalInt(Some(v))) = e.meta.get(&index) else { continue };
             let Some(rect) = self.atlas.rect(&format!("entity/parrot/parrot_{}", PARROTS[(*v).clamp(0, 4) as usize]))
             else {
                 continue;
@@ -5990,7 +6009,7 @@ impl EntityRenderer {
         &mut self,
         e: &Entity,
         models: &rc_assets::item::ItemModels,
-        stack: &rc_proto_v777::item::ItemStack,
+        stack: &rc_packets::item::ItemStack,
         m: Mat4,
         light: u32,
     ) {
@@ -6293,7 +6312,7 @@ impl EntityRenderer {
     ) {
         match e.kind.as_str() {
             "enderman" => {
-                let Some(rc_proto_v777::entity::Meta::BlockState(Some(s))) = e.meta.get(&16) else { return };
+                let Some(rc_packets::entity::Meta::BlockState(Some(s))) = e.meta.get(&16) else { return };
                 let b = m
                     * Mat4::from_translation(Vec3::new(0.0, 0.6875, -0.75))
                     * Mat4::from_rotation_x(deg(20.0))
@@ -6377,6 +6396,7 @@ impl EntityRenderer {
                 | "armor_stand"
                 | "zombie"
                 | "husk"
+                | "frostbite"
                 | "drowned"
                 | "zombie_villager"
                 | "skeleton"
@@ -6440,7 +6460,7 @@ impl EntityRenderer {
     }
 
     /// The stack glows (enchantment glint: forced component, enchantments, linked compass…).
-    fn foil(&self, stack: &rc_proto_v777::item::ItemStack) -> bool {
+    fn foil(&self, stack: &rc_packets::item::ItemStack) -> bool {
         let info = usize::try_from(stack.item).ok().and_then(|i| self.source.items.get(i));
         let view =
             crate::stack::StackRef { stack, info, ids: &self.ids, data: &self.source, hold: crate::stack::Hold::NONE };
@@ -6631,7 +6651,7 @@ impl EntityRenderer {
     pub fn push_hand_item(
         &mut self,
         models: &rc_assets::item::ItemModels,
-        stack: &rc_proto_v777::item::ItemStack,
+        stack: &rc_packets::item::ItemStack,
         right: bool,
         hold: crate::stack::Hold,
         hud: &crate::stack::HudEnv,
@@ -6893,7 +6913,7 @@ impl EntityRenderer {
         world: [f64; 3],
         light: &dyn Fn(i32, i32, i32) -> (u8, u8),
     ) -> bool {
-        let Some(rc_proto_v777::entity::Meta::Item(Some(stack))) = e.meta.get(&8) else { return false };
+        let Some(rc_packets::entity::Meta::Item(Some(stack))) = e.meta.get(&8) else { return false };
         let bob_offs = (e.uuid as u32 >> 8) as f32 / (1u32 << 24) as f32 * 2.0 * PI;
         let age = e.age as f32 + pt;
         let bob = table_sin(age / 10.0 + bob_offs) * 0.1 + 0.1;
@@ -7260,7 +7280,7 @@ impl EntityRenderer {
                 3 => Half::Last,
                 _ => Half::Blended,
             };
-            if half != Half::Both && half != of {
+            if half != Half::Both && half != of || of == Half::Last && self.water_mask_apart && !hand {
                 continue;
             }
             // Beams (opaque) after the cutouts and the dissolve, in the world pass.
@@ -7638,7 +7658,7 @@ fn animate(pose: &mut Pose<'_>, e: &Entity, state: &AnimState, pt: f32, living: 
             }
         }
         "spider" | "cave_spider" => spider(pose, state),
-        "husk" | "zombie_villager" => {
+        "husk" | "frostbite" | "zombie_villager" => {
             humanoid(pose, state);
             zombie_arms(pose, state, e.meta_byte(15) & 4 != 0, !state.baby || e.equipment[0].is_none());
         }
@@ -8445,7 +8465,7 @@ fn hoglin(p: &mut Pose<'_>, e: &Entity, s: &AnimState) {
 /// Armor stand (§ 6): received poses, rods, base, flags.
 fn armor_stand(p: &mut Pose<'_>, e: &Entity) {
     let rot = |i: u8, d: [f32; 3]| match e.meta.get(&i) {
-        Some(rc_proto_v777::entity::Meta::Rotations(r)) => {
+        Some(rc_packets::entity::Meta::Rotations(r)) => {
             // The game keeps the truncated remainder (a negative angle stays negative).
             r.map(|v| if v.is_finite() { deg(rc_data::java_math::degrees_remainder(v)) } else { 0.0 })
         }
@@ -8582,7 +8602,7 @@ mod tests {
     }
 
     use super::keyframes::testkit;
-    use rc_proto_v777::entity::Meta;
+    use rc_packets::entity::Meta;
 
     /// Full top face (solid ground for the guardian's flop): full block, union of two
     /// halves, high slab; not a low slab, a hole in the middle or a single half.
@@ -8928,7 +8948,7 @@ mod tests {
             let e = all.map.get_mut(&7).unwrap();
             e.meta.insert(16, Meta::Byte(1));
             e.meta.insert(15, Meta::Byte(flags));
-            let sword = rc_proto_v777::item::ItemStack { item: 1, count: 1, added: vec![], removed: vec![] };
+            let sword = rc_packets::item::ItemStack { item: 1, count: 1, added: vec![], removed: vec![] };
             e.equipment[slot] = Some(sword);
             let p = testkit::posed(&l, e, 0.0);
             ["right_arm", "left_arm"].map(|arm| testkit::part(&p, arm)[3] == 7.0 * PI / 6.0)

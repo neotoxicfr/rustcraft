@@ -2,7 +2,7 @@
 //! flying off (riptide), the push of its release. The game's client moves its own player; the
 //! server only learns it from the movement packets that follow.
 
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 #[cfg(test)]
 mod rain_tests; // which worlds let the rain carry a riptide trident

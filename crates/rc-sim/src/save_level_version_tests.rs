@@ -33,7 +33,7 @@ fn version_fields_follow_the_game() {
         ("Snapshot".into(), Nbt::Byte(0)),
         ("Series".into(), text("main")),
         ("Id".into(), Nbt::Int(DATA_VERSION)),
-        ("Name".into(), text("26.3")),
+        ("Name".into(), text(rc_data::game::VERSION)),
     ]);
     assert_eq!(d.get("Version"), Some(&version));
     assert_eq!(d.get("DataVersion"), Some(&Nbt::Int(DATA_VERSION)));
@@ -73,7 +73,7 @@ fn the_save_rewrites_the_version_fields() {
     p.s.save(true);
     let root = crate::nbtio::read_dat(&dir.join("level.dat")).expect("level.dat written");
     let d = root.get("Data").expect("Data");
-    assert_eq!(d.get("Version").and_then(|v| v.get("Name")), Some(&text("26.3")));
+    assert_eq!(d.get("Version").and_then(|v| v.get("Name")), Some(&text(rc_data::game::VERSION)));
     assert_eq!(d.get("ServerBrands"), Some(&Nbt::List(vec![text("fabric"), text("vanilla")])));
     crate::tests_g3f13::finish(p, dir);
 }

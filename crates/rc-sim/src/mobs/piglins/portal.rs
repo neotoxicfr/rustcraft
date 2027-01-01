@@ -21,7 +21,7 @@ impl Server {
             return false;
         }
         let diff = self.level.difficulty_id();
-        let monsters = self.rule("minecraft:spawn_mobs", true) && self.rule("minecraft:spawn_monsters", true);
+        let monsters = self.spawning_monsters();
         if monsters
             && diff != 0
             && super::env_bool(self, p, KEY, false)

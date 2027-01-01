@@ -14,8 +14,8 @@ use crate::newworld::{NewWorld, Preset, create_world};
 use crate::player::Stack;
 
 fn open(tag: &str) -> (Probe, PathBuf) {
-    let data = Arc::new(rc_testdata::version_data().expect("26.3 version data absent"));
-    assert!(crate::registries::client_jar(&data).is_some(), "jar client 26.3 absent");
+    let data = Arc::new(rc_testdata::version_data().expect("version data absent"));
+    assert!(crate::registries::client_jar(&data).is_some(), "client jar absent");
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-projprog-{tag}-{}", std::process::id())));
     let mut w = NewWorld::new(tag);
     w.seed = 1;

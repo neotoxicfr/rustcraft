@@ -81,7 +81,7 @@ impl Atlases {
         settings: AtlasSettings,
     ) -> Result<Atlases, String> {
         let compiler = Compiler::open().ok_or("the compiler of the game is missing")?;
-        let table = rc_data::shader_table("26.3").map_err(|e| e.to_string())?;
+        let table = rc_data::shader_table(rc_data::game::VERSION).map_err(|e| e.to_string())?;
         let globals = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("values of the frame for the sprites"),
             contents: &padded(&FrameValues::default()),
@@ -329,6 +329,7 @@ impl SpriteAtlas {
                     | wgpu::TextureUsages::TEXTURE_BINDING
                     | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             let level = |base_mip_level| {
                 let one =
@@ -485,6 +486,7 @@ fn images(device: &wgpu::Device, queue: &wgpu::Queue, frames: &[(&Placed, u32)])
                 format: FORMAT,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             };
             let texture = device.create_texture_with_data(queue, &desc, Default::default(), &texels);
             views.extend((0..).zip(ranks).map(|(base_array_layer, rank)| {

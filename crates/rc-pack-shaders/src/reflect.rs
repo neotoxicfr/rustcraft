@@ -61,6 +61,8 @@ pub(crate) enum Kind {
     Block,
     /// Image and sampler together, by dimension.
     Texture(u32),
+    /// Image of the running pass, by the index the program gives it.
+    Attachment(Option<u32>),
     /// Storage buffer, image alone, sampler alone: no pipeline of the game has any.
     Unsupported,
 }
@@ -68,7 +70,7 @@ pub(crate) enum Kind {
 pub(crate) const DIMENSION_1D: u32 = 0;
 pub(crate) const DIMENSION_3D: u32 = 2;
 pub(crate) const DIMENSION_BUFFER: u32 = 5;
-const DIMENSION_SUBPASS: u32 = 6;
+pub(crate) const DIMENSION_SUBPASS: u32 = 6;
 
 const BLOCK: u32 = 2;
 const BUFFER_BLOCK: u32 = 3;
@@ -78,6 +80,7 @@ const LOCATION: u32 = 30;
 const COMPONENT: u32 = 31;
 const BINDING: u32 = 33;
 const SET: u32 = 34;
+const ATTACHMENT: u32 = 43;
 
 /// Above every limit of every card.
 const MOST_SLOTS: u32 = 4096;
@@ -233,8 +236,7 @@ impl Reader {
             (2, _) if self.decoration(ty.id, BUFFER_BLOCK).is_some() => Kind::Unsupported,
             (12, _) => Kind::Unsupported,
             (0, Base::SampledImage { dimension }) => Kind::Texture(dimension),
-            // The attachment of the running pass goes unnoticed in the game.
-            (0, Base::Image { dimension: DIMENSION_SUBPASS, .. }) => return Ok(()),
+            (0, Base::Image { dimension: DIMENSION_SUBPASS, .. }) => Kind::Attachment(self.decoration(id, ATTACHMENT)),
             (0, Base::Image { sampled: 1 | 2, .. } | Base::Sampler) => Kind::Unsupported,
             _ => return Ok(()),
         };

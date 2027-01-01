@@ -29,7 +29,7 @@ pub const FLAGS: [&str; 4] =
 /// Folder of the feature packs in the jar.
 pub(crate) const BUILTIN_DIR: &str = "data/minecraft/datapacks/";
 /// Current format (major, minor) of the data packs.
-const FORMAT: pack_format::Format = (crate::progress::DATA_PACK_FORMAT, 0);
+const FORMAT: pack_format::Format = rc_data::game::DATA_PACK;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -1159,7 +1159,7 @@ const WORLDGEN_DIRS: [&str; 17] = [
 ];
 
 /// Folders of the registries loaded from the packs with the world, outside `worldgen/…` (all counted).
-const REGISTRY_DIRS: [&str; 34] = [
+const REGISTRY_DIRS: [&str; 36] = [
     "dimension_type",
     "chat_type",
     "trim_pattern",
@@ -1194,6 +1194,8 @@ const REGISTRY_DIRS: [&str; 34] = [
     "trade_set",
     "decorated_pot_pattern",
     "block_transformer",
+    "block_sound_set",
+    "dispense_behavior",
 ];
 
 /// Dimensions provided by the game.
@@ -1379,7 +1381,9 @@ mod tests {
         crate::nbtio::set(&mut settings, "seed", Nbt::Long(1));
         let enc = |n: Nbt| crate::nbtio::gzip(&crate::nbtio::encode_root(&n));
         std::fs::create_dir_all(dir.join("data").join("minecraft")).expect("folder");
-        std::fs::write(dir.join("data/minecraft/world_gen_settings.dat"), enc(c(vec![("data", settings)]))).expect("dat");
+        // Without its version, the file would be read as one of 1.12.2, like in the game.
+        let settings = c(vec![("DataVersion", Nbt::Int(rc_datafix::CURRENT_VERSION)), ("data", settings)]);
+        std::fs::write(dir.join("data/minecraft/world_gen_settings.dat"), enc(settings)).expect("dat");
         std::fs::write(dir.join("level.dat"), enc(c(vec![("Data", data)]))).expect("dat");
     }
 
@@ -1528,15 +1532,15 @@ mod tests {
 
     #[test]
     fn meta_needs_a_description_and_known_flags() {
-        assert!(parse_meta(br#"{"pack":{"pack_format":121}}"#).is_none());
+        assert!(parse_meta(br#"{"pack":{"pack_format":129}}"#).is_none());
         assert!(parse_meta(br#"{"pack":{"description":"x"},"features":{"enabled":["minecraft:nope"]}}"#).is_none());
-        let m = parse_meta(br#"{"pack":{"description":"x","min_format":121,"max_format":121},"features":{"enabled":["trade_rebalance"]}}"#).unwrap();
+        let m = parse_meta(br#"{"pack":{"description":"x","min_format":129,"max_format":129},"features":{"enabled":["trade_rebalance"]}}"#).unwrap();
         assert_eq!(m.features, s(&["minecraft:trade_rebalance"]));
         let m = parse_meta(
             br#"{"pack":{"description":"x"},"overlays":{"entries":[
                 {"directory":"old","formats":[10,20]},
-                {"directory":"now","formats":121,"min_format":121,"max_format":[121,5]},
-                {"directory":"later","formats":[122,200],"min_format":[122],"max_format":200}]}}"#,
+                {"directory":"now","formats":129,"min_format":129,"max_format":[129,5]},
+                {"directory":"later","formats":[130,200],"min_format":[130],"max_format":200}]}}"#,
         )
         .unwrap();
         assert_eq!(m.overlays, s(&["now"]));

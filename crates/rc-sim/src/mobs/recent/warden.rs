@@ -768,7 +768,7 @@ pub fn sonic_tick(s: &mut Server, m: &mut Mob, b: &mut Brain) {
     if hurt {
         let res = s.player_attribute("minecraft:knockback_resistance");
         let (kv, kh) = (0.5 * (1.0 - res), 2.5 * (1.0 - res));
-        s.player_add_velocity([n[0] * kh, n[1] * kv, n[2] * kh]);
+        s.player_push([n[0] * kh, n[1] * kv, n[2] * kh]);
     }
 }
 
@@ -781,9 +781,11 @@ pub fn can_receive_vibration(s: &Server, w: &Mob, src: Option<Src>) -> bool {
     if w.no_ai || w.dead || w.health <= 0.0 || cooldown || digging_or_emerging(w) {
         return false;
     }
-    match src.and_then(Src::living) {
-        Some(e) => can_target(s, w, e),
-        None => true,
+    match src {
+        Some(Src::Living(e)) => can_target(s, w, e),
+        // A dying armor stand is a living source no warden targets.
+        Some(Src::Broken { stand, .. }) => !stand,
+        _ => true,
     }
 }
 
@@ -800,7 +802,7 @@ pub fn on_receive_vibration(s: &mut Server, m: &mut Mob, info: VibInfo, owner: O
     s.mob_sound(m, "minecraft:entity.warden.tendril_clicks", 5.0, p);
     let origin = info.pos.map(|v| v.floor() as i32);
     let mut suspicious = origin;
-    let src = s.vib_source(&info).and_then(Src::living);
+    let src = s.vib_source(&info).and_then(Src::responsible);
     if let Some(o) = owner {
         if s.ent_pos(o).is_some_and(|op| super::super::mth::dist2(op, m.pos()) < 900.0) {
             if b.mem.x.recent_projectile.has() {

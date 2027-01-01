@@ -41,14 +41,14 @@ fn heard_until_read(t: &mut T, g: &G, p: (i32, i32)) -> usize {
     panic!("chunk {p:?} never read");
 }
 
-/// The game reads the chunks around a guest before it is in the world: it arrives eight blocks from
+/// The game reads the chunks around a guest before it is in the world: it arrives ten blocks from
 /// a frame without a sound. Teleported near another frame not read yet, it hears it. Fails on the
 /// code before: the arrival made the sound.
 /// Supposes chunks read in the server's own tick, the default (`RUSTCRAFT_OPT_ASYNC_LOAD` off).
 #[test]
 fn a_guest_arrives_without_the_sound_of_the_frames() {
     let mut t = open("m23-arrival");
-    let (near_arrival, elsewhere) = ([648, Y, 640], [968, Y, 640]);
+    let (near_arrival, elsewhere) = ([648, Y, 638], [968, Y, 640]);
     let chunk = |p: [i32; 3]| (p[0] >> 4, p[2] >> 4);
     let saved = [near_arrival, elsewhere].map(|p| (chunk(p), vec![saved_frame(p)]));
     crate::newworld::write_entities(&t.dir, "minecraft:overworld", &saved).expect("frames saved");

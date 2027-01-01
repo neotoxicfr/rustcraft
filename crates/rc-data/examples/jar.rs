@@ -58,7 +58,7 @@ fn time(reps: usize, mut f: impl FnMut()) -> (f64, f64) {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let jar = args.next().map(PathBuf::from).unwrap_or_else(|| rc_data::locate("26.3").expect("jar 26.3").client_jar);
+    let jar = args.next().map(PathBuf::from).unwrap_or_else(|| rc_data::locate(rc_data::game::VERSION).expect("client jar").client_jar);
     let reps: usize = args.next().and_then(|r| r.parse().ok()).unwrap_or(7);
     println!("jar {}; {reps} repetitions; min / median in ms (warm system cache)", jar.display());
     for (what, keep) in [("registries", registries as fn(&str) -> bool), ("generation", worldgen), ("decor", decor)] {

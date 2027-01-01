@@ -3,7 +3,7 @@
 use rc_client::{EntityEvent, Event};
 use rc_physics::Aabb;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::{DKind, Use, base_fields, flag, kind_of, named, put_after};
 use crate::blocks::rules::*;
@@ -428,8 +428,8 @@ impl Server {
         let eqp = new.and_then(|s| self.comp_json(s, "minecraft:equippable"));
         if let Some(q) = &eqp
             && q["slot"].as_str() == Some(slot)
+            && let Some(sound) = crate::sound_word::sound_word(&q["equip_sound"])
         {
-            let sound = q["equip_sound"].as_str().unwrap_or("minecraft:item.armor.equip_generic").to_owned();
             self.deco_sound(e, &sound, 6, 1.0, 1.0);
         }
         let at = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
@@ -543,12 +543,12 @@ impl Server {
         }
     }
 
-    /// The stand dies, its death attributed to `author` (none: the stand itself, the source of
-    /// its `entity_die` event).
+    /// The stand dies by the hand of `author`, itself the source of its `entity_die` event.
     pub(super) fn stand_kill(&mut self, id: i32, pos: [f64; 3], author: Option<Ent>) {
         self.deco_remove(id);
-        self.game_event_src("minecraft:entity_die", pos, Some(event_source(author)), None);
-        self.catalyst_hears_decoration_death(pos, author, true);
+        let src = crate::mobs::recent::vibration::Src::Broken { by: author, stand: true };
+        self.game_event_src("minecraft:entity_die", pos, Some(src), None);
+        self.catalyst_hears_stand_death(pos);
     }
 
     /// Oak plank fragments.
@@ -669,8 +669,11 @@ impl Server {
             nbtio::set(n, "Motion", super::dbl(vel));
             nbtio::set(n, "OnGround", Nbt::Byte(i8::from(ground)));
         });
-        if caught && let Some(l) = self.deco.live.iter_mut().find(|l| l.id == id) {
-            l.stuck = [0.0; 3];
+        if let Some(l) = self.deco.live.iter_mut().find(|l| l.id == id) {
+            l.track.replay(mv);
+            if caught {
+                l.stuck = [0.0; 3];
+            }
         }
     }
 }

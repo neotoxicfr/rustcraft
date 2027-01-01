@@ -1,5 +1,5 @@
-//! Speleothems of the integrated server (G6-F09a): pointed dripstone and sulfur spike, which
-//! share their rules (tag `speleothems`).
+//! Speleothems of the integrated server (G6-F09a): pointed dripstone, sulfur spike and icicle,
+//! which share their rules (tag `speleothems`).
 //!
 //! - Placement: the tip points away from the vertical gaze (looking up: tip down), otherwise
 //!   the other way, otherwise no placement. The support is the sturdy face of the block behind
@@ -16,12 +16,17 @@
 //!   lengthens, or a stalagmite grows below (10 blocks searched). Sulfur spike: under
 //!   sulfur, 2 blocks at most. Pointed dripstone: under the speleothem block, 7 blocks, with a
 //!   source of water two blocks above; its stalagmite search stops at whatever would hold back a drop.
+//! - Icicle: under packed ice, 4 blocks at most, always downwards, and its tips never merge. It
+//!   melts where water evaporates, above 4 of block light, or one or two cells above a block of
+//!   `melts_icicle_above`: it then grows no more, and its random tick makes it fall, or breaks it
+//!   where it cannot, except for its first piece, against its support.
 //! - A trident thrown faster than 0.6 block per tick breaks either one (`hits.rs`).
 
 use rc_data::PropKey;
 
 use super::{Dir, P, above, add, below, flag, rel};
 use super::rules::*;
+use super::table::Spel;
 use crate::server::Server;
 use crate::tag_bits::TagId;
 
@@ -71,7 +76,11 @@ impl Server {
             self.destroy_block(p, true, 512);
             return;
         }
-        // Chain of stalactite falling downwards; the tip hurts.
+        self.stalactite_fall(s, p);
+    }
+
+    /// The stalactite falls from `p` down to its tip, which hurts.
+    fn stalactite_fall(&mut self, s: u32, p: P) {
         let (mut q, mut st) = (p, s);
         while self.spel_with_dir(st, Dir::Down) {
             self.spawn_falling_block(q, st);
@@ -89,44 +98,72 @@ impl Server {
 
     /// Random tick. Pointed dripstone first draws the random value of its fluid transfer, then
     /// growth draws its own.
-    pub(crate) fn speleothem_random_tick(&mut self, s: u32, p: P, dripstone: bool) {
-        if dripstone {
-            let r = self.bs.rng.next_float();
-            self.dripstone_transfer(s, p, r);
+    pub(crate) fn speleothem_random_tick(&mut self, s: u32, p: P, sort: Spel) {
+        match sort {
+            Spel::Dripstone => {
+                let r = self.bs.rng.next_float();
+                self.dripstone_transfer(s, p, r);
+            }
+            Spel::Icicle if !self.spel_starts_at(s, p) && self.icicle_melts_at(p) => {
+                let free_fall = !self.spel_is_tip(s, true) || self.view().is_air(self.get(below(p)));
+                if !self.spel_with_dir(s, Dir::Up) && free_fall {
+                    self.stalactite_fall(s, p);
+                } else {
+                    self.destroy_block(p, true, 512);
+                }
+                return;
+            }
+            _ => {}
         }
         if self.bs.rng.next_float() < GROWTH_CHANCE
             && self.spel_with_dir(s, Dir::Down)
             && self.view().block(self.get(above(p))) != self.view().block(s)
         {
-            self.speleothem_grow(s, p, dripstone);
+            self.speleothem_grow(s, p, sort);
         }
     }
 
-    fn speleothem_grow(&mut self, s: u32, p: P, dripstone: bool) {
+    /// An icicle melts at `p`.
+    fn icicle_melts_at(&self, p: P) -> bool {
+        let hot = |q: P| self.tag_id(TagId::MeltsIcicleAbove, self.view().block(self.get(q)));
+        self.water_evaporates_at(p) || self.light_at(p, false) > 4 || hot(below(p)) || hot(add(p, 0, -2, 0))
+    }
+
+    fn speleothem_grow(&mut self, s: u32, p: P, sort: Spel) {
         let v = self.view();
         let block = v.block(s);
         let t = &self.bs.t.id;
-        let feeder = if dripstone { t.dripstone_block } else { t.sulfur };
+        let (feeder, max_len) = match sort {
+            Spel::Dripstone => (t.dripstone_block, 7),
+            Spel::Sulfur => (t.sulfur, 2),
+            Spel::Icicle => (t.packed_ice, 4),
+        };
         if v.block(self.get(above(p))) != feeder {
             return;
         }
-        if dripstone {
-            let f = self.fluid_at(add(p, 0, 2, 0));
-            if !(f.kind == 1 && f.source) {
-                return;
+        let fed = match sort {
+            Spel::Dripstone => {
+                let f = self.fluid_at(add(p, 0, 2, 0));
+                f.kind == 1 && f.source
             }
+            Spel::Sulfur => true,
+            Spel::Icicle => !self.icicle_melts_at(p),
+        };
+        if !fed {
+            return;
         }
-        let max_len = if dripstone { 7 } else { 2 };
         let Some(tip) = self.spel_find_tip(s, p, max_len) else { return };
         let ts = self.get(tip);
         let free = self.spel_with_dir(ts, Dir::Down)
             && v.get(ts, THICK) == Some("tip")
             && !v.get_bool(ts, PropKey::Waterlogged);
         if free && self.spel_tip_can_grow(ts, tip, block) {
-            if self.bs.rng.next_bool() {
+            // The directions it grows in are drawn from a list: a single one still takes its draw.
+            let down = if sort == Spel::Icicle { self.bs.rng.next_int_bound(1) == 0 } else { self.bs.rng.next_bool() };
+            if down {
                 self.spel_grow_into(tip, Dir::Down, block);
             } else {
-                self.spel_grow_stalagmite_below(tip, block, dripstone);
+                self.spel_grow_stalagmite_below(tip, block, sort == Spel::Dripstone);
             }
         }
     }
@@ -166,7 +203,7 @@ impl Server {
     fn spel_grow_into(&mut self, from: P, d: Dir, block: u16) {
         let q = rel(from, d);
         let st = self.get(q);
-        if self.spel_unmerged_tip(st, d.opposite(), block) {
+        if self.spel_unmerged_tip(st, d.opposite(), block) && block != self.bs.t.id.icicle {
             let (top, bottom) =
                 if self.view().get_dir(st, TIP_DIR) == Some(Dir::Up) { (above(q), q) } else { (q, below(q)) };
             self.spel_create(top, Dir::Down, "tip_merge", block);
@@ -397,6 +434,13 @@ pub(crate) trait SpeleothemRules: BlockReader {
         self.spel_valid_at(p, v.block(s), v.get_dir(s, TIP_DIR).unwrap_or(Dir::Up))
     }
 
+    /// First piece of its speleothem: a different block holds its base.
+    fn spel_starts_at(&self, s: u32, p: P) -> bool {
+        let v = self.view();
+        let Some(tip) = v.get_dir(s, TIP_DIR).filter(|d| self.spel_with_dir(s, *d)) else { return false };
+        v.block(self.get(rel(p, tip.opposite()))) != v.block(s)
+    }
+
     /// Thickness at `p` from the block in front of the tip and the one behind the base.
     fn spel_thickness(&self, p: P, block: u16, tip: Dir, merge: bool) -> &'static str {
         let v = self.view();
@@ -428,6 +472,8 @@ pub(crate) trait SpeleothemRules: BlockReader {
         let tip = [first, first.opposite()].into_iter().find(|&d| self.spel_valid_at(p, block, d))?;
         let th = self.spel_thickness(p, block, tip, !sneaking);
         let s = v.set(v.set_dir(def, TIP_DIR, tip), THICK, th);
+        // Icicle: whether it is the first piece, never changed afterwards.
+        let s = v.set_bool(s, PropKey::Attached, self.spel_starts_at(s, p));
         Some(v.set_bool(s, PropKey::Waterlogged, water))
     }
 }

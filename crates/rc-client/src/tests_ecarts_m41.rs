@@ -2,7 +2,7 @@
 //! of the server when it sends one.
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::{ChatTypeRef, PlayerChat};
+use rc_packets::play::{ChatTypeRef, PlayerChat};
 use rc_text::{Component, Lang, plain_string};
 
 use crate::ChatTag;
@@ -72,6 +72,11 @@ fn a_message_changed_filtered_or_refused_is_said_as_it_is_shown() {
     };
     let accepted = Verdict::Accepted { signed: false };
     assert_eq!(told(&m, accepted), (false, "Ann says HELLO".into()));
+    // Only secure chat: what the player signed is shown, and it is what is said.
+    let signed = Verdict::Accepted { signed: true };
+    let line = crate::chat::message_line(&m, &types, signed, (true, true), 0).0.expect("shown");
+    let texts = [&line.component, &line.told].map(|c| plain_string(c, &words()));
+    assert_eq!(texts, ["<Ann> hello", "Ann says hello"]);
     m.filter = (2, vec![0b11]);
     assert_eq!(told(&m, accepted), (false, "Ann says ##llo".into()));
     assert_eq!(told(&m, Verdict::Rejected), (true, "Ann says refused".into()));
@@ -99,7 +104,7 @@ fn a_type_sent_with_its_message_is_said_by_its_narration() {
     w.push(1);
     text(&mut w, "Bob");
     let (message, kind, sender, target) =
-        rc_proto_v777::play::read_disguised_chat(&mut rc_proto::Reader::new(&w)).expect("read");
+        rc_packets::play::read_disguised_chat(&mut rc_proto::Reader::new(&w)).expect("read");
     let content = message.as_ref().and_then(rc_text::from_nbt).expect("text");
     let (written, said) = decorate(&kind, &[], content, sender.as_ref(), target.as_ref());
     assert_eq!([written, said].map(|c| plain_string(&c, &words())), ["<Ann> hello", "hello, to Bob"]);

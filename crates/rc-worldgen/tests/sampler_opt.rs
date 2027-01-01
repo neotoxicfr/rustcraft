@@ -263,20 +263,17 @@ fn volume_other_presets() {
     }
 }
 
-/// Sub-volume aligned on the cells == rows of the whole volume (premise of the restriction),
-/// and, conversely, an unaligned start does change values (the test can fail).
+/// Any sub-volume == rows of the whole volume (premise of the restriction), whether or not it starts
+/// on a cell: a row is weighted from the two corners of its cell, never from the row before it.
 #[test]
 fn rows_subvolume_premise() {
     let Some(pack) = common::data_pack() else { return };
     let mut g = Generator::new(&pack, "overworld", SEED).unwrap();
     let roots = roots(&mut g, true);
-    let mut unaligned_differs = false;
     for (cx, cz) in chunks(16) {
         let full = Volume::new(16, 384, 16, cx * 16, -64, cz * 16);
         for (name, s) in &roots {
             let want = g.volume(*s, &mut Ctx::uncached_with(Opts::OLD), &full);
-            // Starts unaligned at 3 and 5 rows from the cell bottom (at 1 row, `lo + step` is
-            // exactly the first addition: no difference possible).
             for (r0, r1) in [(8, 56), (64, 120), (0, 50), (13 * 8, 384), (13, 61), (75, 130)] {
                 let sub = Volume::new(16, r1 - r0, 16, full.x0, full.y0 + r0, full.z0);
                 let got = g.volume(*s, &mut Ctx::uncached_with(Opts::OLD), &sub);
@@ -285,15 +282,10 @@ fn rows_subvolume_premise() {
                     .chunks_exact(n)
                     .enumerate()
                     .all(|(c, col)| col.iter().zip(&want[c * 384 + r0 as usize..]).all(|(a, b)| a.to_bits() == b.to_bits()));
-                if r0 % 8 == 0 {
-                    assert!(same, "{name} chunk {cx},{cz} rows {r0}..{r1}: aligned sub-volume ≠ whole volume");
-                } else if !same {
-                    unaligned_differs = true;
-                }
+                assert!(same, "{name} chunk {cx},{cz} rows {r0}..{r1}: sub-volume ≠ whole volume");
             }
         }
     }
-    assert!(unaligned_differs, "an unaligned start should change the interpolation (test without power)");
 }
 
 /// Point path: 10⁶ random positions + extremes, climate roots; 10⁴ for the
@@ -385,7 +377,7 @@ fn point_after_volume_cache_under_choice() {
     let text = r#"{"type":"minecraft:range_choice","min_inclusive":0.5,"max_exclusive":2.0,
         "input":{"type":"minecraft:gradient","axis":"y","from_coordinate":-64,"to_coordinate":0,"from_value":0.0,"to_value":1.0},
         "when_in_range":{"type":"minecraft:cache","input":{"type":"minecraft:add",
-            "left":{"type":"minecraft:interpolated","cell_size_xz":4,"cell_size_y":8,
+            "left":{"type":"minecraft:upscale","x":{"mode":"interpolate_linear","cell_size":4},"y":{"mode":"interpolate_linear","cell_size":8},"z":{"mode":"interpolate_linear","cell_size":4},
                 "input":{"type":"minecraft:noise","noise":"minecraft:cave_cheese","xz_scale":1.0,"y_scale":0.6666666666666666}},
             "right":{"type":"minecraft:noise","noise":"minecraft:cave_layer","xz_scale":1.0,"y_scale":0.7142857142857143}}},
         "when_out_of_range":{"type":"minecraft:constant","value":0.0}}"#;
@@ -766,8 +758,8 @@ fn point_evaluation_census() {
 /// Function built so that a stale cache cell shows (no 26.3 cache is read this way): a cache over
 /// an interpolated noise whose y scale is not a power of 2, so that its point value differs
 /// from its volume value away from the cell corners.
-const CACHE_OVER_INTERPOLATION: &str = r#"{"type":"minecraft:cache","input":{"type":"minecraft:interpolated",
-    "cell_size_xz":4,"cell_size_y":8,"input":{"type":"minecraft:noise","noise":"minecraft:cave_cheese",
+const CACHE_OVER_INTERPOLATION: &str = r#"{"type":"minecraft:cache","input":{"type":"minecraft:upscale",
+    "x":{"mode":"interpolate_linear","cell_size":4},"y":{"mode":"interpolate_linear","cell_size":8},"z":{"mode":"interpolate_linear","cell_size":4},"input":{"type":"minecraft:noise","noise":"minecraft:cave_cheese",
     "xz_scale":1.0,"y_scale":0.6666666666666666}}}"#;
 
 fn compile_text(g: &mut Generator, text: &str) -> Sid {
@@ -835,9 +827,7 @@ fn with_children(n: &S, mut f: impl FnMut(Sid) -> Sid) -> S {
             S::IntervalSelect { input: f(input), thresholds: thresholds.clone(), functions: functions.iter().map(f).collect() }
         }
         S::Cache { input, .. } => S::Cache { id: 0, input: f(input) },
-        S::Interpolated { input, cxz, cy, ixz, iy } => {
-            S::Interpolated { input: f(input), cxz: *cxz, cy: *cy, ixz: *ixz, iy: *iy }
-        }
+        S::Interpolated { input, cell } => S::Interpolated { input: f(input), cell: *cell },
         S::SliceX(a, v) => S::SliceX(f(a), *v),
         S::SliceY(a, v) => S::SliceY(f(a), *v),
         S::SliceZ(a, v) => S::SliceZ(f(a), *v),

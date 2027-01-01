@@ -1,9 +1,9 @@
 //! `explode` packet (`protocol-supplements.md` § 3): sound, central particle, block
-//! particles on the next tick (512 at most), knockback of the local player.
+//! particles on the next tick (512 at most).
 
 use rc_client::extra::Explosion;
-use rc_proto_v777::entity::{LevelParticles, Particle};
-use rc_proto_v777::play::SoundPacket;
+use rc_packets::entity::{LevelParticles, Particle};
+use rc_packets::play::SoundPacket;
 
 use crate::App;
 
@@ -36,11 +36,11 @@ fn weighted(weights: impl Iterator<Item = i32> + Clone, r: f32) -> usize {
 impl App {
     pub(crate) fn on_explode(&mut self, x: Explosion) {
         // 1. Sound at the center, volume 4, pitch (1 + (r1 − r2) × 0.2) × 0.7, no delay.
-        if x.play_sound {
+        if let Some(sound) = x.sound {
             let (r1, r2) = (self.world_random.f(), self.world_random.f());
             let seed = (f64::from(self.world_random.f()) * 2f64.powi(53)) as i64;
             self.play_sound(SoundPacket {
-                sound: x.sound.clone(),
+                sound,
                 category: BLOCKS,
                 pos: Some(x.center),
                 entity: None,
@@ -50,26 +50,21 @@ impl App {
             });
         }
         // 2. Particle at the center, velocity (1, 0, 0).
-        self.level_particles(&LevelParticles {
-            particle: x.particle.clone(),
-            force: false,
-            always_visible: false,
-            pos: x.center,
-            delta: [1.0, 0.0, 0.0],
-            speed: [1.0; 3],
-            count: 0,
-            mode: 0,
-        });
+        if let Some(particle) = x.particle {
+            self.level_particles(&LevelParticles {
+                particle,
+                force: false,
+                always_visible: false,
+                pos: x.center,
+                delta: [1.0, 0.0, 0.0],
+                speed: [1.0; 3],
+                count: 0,
+                mode: 0,
+            });
+        }
         // 3. Block particles on the next tick.
         if !x.block_particles.is_empty() {
             self.exact.explosions.list.push((x.center, x.radius, x.blocks, x.block_particles));
-        }
-        // 4. Knockback added to the velocity of the local player.
-        if let Some(k) = x.knockback
-            && self.player.push(k)
-            && rc_data::env_flag!("RUSTCRAFT_PROTOLOG")
-        {
-            eprintln!("explosion: knockback {k:?}, velocity {:?}", self.player.vel);
         }
     }
 

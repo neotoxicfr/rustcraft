@@ -1,11 +1,11 @@
 //! Proof on a real GPU of the forms of improved transparency: a scene of stained glass panes
 //! (holes discarded at the bounds stage, one pane nearly opaque, one tilted across the others), a
 //! water plane seen at a grazing angle (a depth range far beyond the 10 precise blocks), an additive
-//! beam, an opaque wall and clouds in their own depth goes through the whole chain (bounds, culling,
+//! beam, an opaque wall and clouds far away goes through the whole chain (bounds, culling,
 //! coefficients, accumulation, composition) with the shaders and writes of each form. Color and
-//! depth of every frame must equal those of the form before (RGBA32F bounds, wavelet loops,
+//! depth of every frame must equal those of the form before (RGBA32F bounds,
 //! projection written by the queue on every frame) byte for byte; the frames change the field of
-//! view, keep it, then change it back. Sabotages, each seen: a wavelet level left out, the far
+//! view, keep it, then change it back. Sabotages, each seen: the bin of a fragment left out, the far
 //! bound read with the wrong sign, a projection left stale.
 //!
 //! Without a GPU the test skips itself; under `RUSTCRAFT_OPT_REQUIRE=1` it is a failure.
@@ -114,7 +114,7 @@ impl Quad {
 }
 
 /// The scene's quads, in draw order: the opaque wall, the water (terrain pass), the panes and
-/// beam (elements pass), the clouds (their own pass).
+/// beam then the clouds (elements pass).
 struct Scene {
     quads: Vec<Quad>,
     wall: std::ops::Range<u32>,
@@ -226,7 +226,6 @@ struct Run<'a> {
     oit: Oit,
     up: Uploader,
     surfaces: Set,
-    clouds: Set,
     wall: wgpu::RenderPipeline,
     camera: wgpu::Buffer,
     scene_bind: wgpu::BindGroup,
@@ -249,6 +248,7 @@ impl<'a> Run<'a> {
                 format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC | usage,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
         };
         let color = target(FORMAT, wgpu::TextureUsages::empty());
@@ -259,9 +259,8 @@ impl<'a> Run<'a> {
         let scene_layout = scene_layout(device);
         let module = family_module(device, form);
         let groups = [Some(&scene_layout)];
-        let spec = |label| Spec::new(label, &groups, &module, "vs", &[], "fs");
-        let surfaces = oit.layouts.set(device, &spec("test surfaces"));
-        let clouds = oit.layouts.set(device, &spec("test clouds").bounds_write());
+        let spec = Spec::new("test surfaces", &groups, &module, "vs", &[], "fs");
+        let surfaces = oit.layouts.set(device, &spec);
         let wall = wall_pipeline(device, &scene_layout, &module);
         let camera = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -292,7 +291,6 @@ impl<'a> Run<'a> {
             oit,
             up,
             surfaces,
-            clouds,
             wall,
             camera,
             scene_bind,
@@ -317,7 +315,7 @@ impl<'a> Run<'a> {
         let s = self.scene;
         for stage in Stage::ALL {
             let f = self.oit.frame(stage);
-            for (first, range) in [(true, &s.water), (false, &s.elements)] {
+            for (first, range) in [(true, &s.water), (false, &s.elements), (false, &s.clouds)] {
                 let mut pass = self.oit.begin(&mut enc, stage, &self.depth_view, first, "test surfaces", None);
                 f.set(&mut pass, &self.surfaces);
                 pass.set_bind_group(0, &self.scene_bind, &[]);
@@ -326,10 +324,6 @@ impl<'a> Run<'a> {
             if stage == Stage::Bounds {
                 self.oit.cull(&mut enc, &self.depth_view, None);
             }
-            let mut pass = self.oit.begin_clouds(&mut enc, stage, None);
-            f.set(&mut pass, &self.clouds);
-            pass.set_bind_group(0, &self.scene_bind, &[]);
-            pass.draw(0..6, s.clouds.clone());
         }
         self.oit.composite(&mut enc, &self.color_view, &self.depth_view, None);
         enc
@@ -549,7 +543,6 @@ fn transparency_forms_render_identically_on_gpu() {
     }
     let exact = Options { compact_bounds: false, ..Options::NEW };
     let forms = [
-        Options { unrolled_wavelet: true, ..Options::OLD },
         Options { projection_on_change: true, ..Options::OLD },
         exact,
         Options { compact_bounds: true, ..Options::OLD },
@@ -569,12 +562,9 @@ fn transparency_forms_render_identically_on_gpu() {
     // Against the exact forms: any byte changed shows the sabotage.
     let sabotages = [
         (
-            "middle wavelet level left out",
+            "own bin left out",
             Form {
-                family_edit: Some((
-                    "vec4<f32>(mean, value.z, middle_left, middle_right)",
-                    "vec4<f32>(mean, value.z, 0.0, 0.0)",
-                )),
+                family_edit: Some(("vec4<f32>(1.0, 2.0, 3.0, 4.0)", "vec4<f32>(0.0, 1.0, 2.0, 3.0)")),
                 ..Form::new(exact)
             },
         ),
@@ -632,7 +622,6 @@ fn transparency_forms_cost() {
     let forms = [
         ("before", Options::OLD),
         ("compact bounds", Options { compact_bounds: true, ..Options::OLD }),
-        ("unrolled wavelet", Options { unrolled_wavelet: true, ..Options::OLD }),
         ("all", Options::NEW),
     ];
     let mut runs: Vec<Run<'_>> =
@@ -640,7 +629,7 @@ fn transparency_forms_cost() {
     for run in &mut runs {
         run.time_frames(5);
     }
-    let mut best = [f64::MAX; 4];
+    let mut best = [f64::MAX; 3];
     for _ in 0..7 {
         for (i, run) in runs.iter_mut().enumerate() {
             best[i] = best[i].min(run.time_frames(30) / 30.0);

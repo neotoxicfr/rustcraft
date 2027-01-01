@@ -9,7 +9,7 @@
 
 use rc_client::Event;
 use rc_data::PropKey;
-use rc_proto_v777::play::{SoundPacket, SoundRef};
+use rc_packets::play::{SoundPacket, SoundRef};
 
 use super::super::blast_rays::BlastPaths;
 use super::super::mob::Ent;
@@ -67,18 +67,6 @@ impl Server {
         true
     }
 
-    /// Above the maximum height + 30, burst and removal.
-    pub(crate) fn wind_above_world(&mut self, p: &mut Proj) -> bool {
-        let max_y = self.dim.height.min_y + self.dim.height.sections as i32 * 16 - 1;
-        if (p.pos[1].floor() as i32) <= max_y + 30 {
-            return false;
-        }
-        let c = p.pos;
-        self.wind_explode(p, c);
-        p.removed = true;
-        true
-    }
-
     /// The target becomes the author's last victim (cleared if `living` is false: part of the
     /// dragon), 1 damage, then burst.
     pub(crate) fn wind_on_hit_entity(&mut self, p: &mut Proj, t: Ent, living: bool) {
@@ -91,7 +79,7 @@ impl Server {
     pub(crate) fn wind_hurts_entity(&mut self, p: &mut Proj, t: Ent, living: bool) {
         let owner = self.proj_owner(p);
         self.set_last_hurt_mob(owner, living.then_some(t));
-        if self.proj_damage(t, "minecraft:wind_charge", 1.0, owner, (-p.vel[0], -p.vel[2])) {
+        if self.proj_damage(p, t, "minecraft:wind_charge", 1.0, owner, (-p.vel[0], -p.vel[2])) {
             self.post_attack_by(t, owner, "minecraft:wind_charge", Some(p)); // G5-F02d, G5-F04: player or mob
         }
     }
@@ -108,6 +96,7 @@ impl Server {
         let (radius, kb, sound) = burst_params(p.kind);
         let owner = self.proj_owner(p);
         self.prog.expl_cause_next = Some(p.kind.name()); // W8c: cause of the impact
+        self.proj.blast_silent_next = p.kept.silent;
         self.wind_burst(owner, center, radius, kb, sound);
         self.prog.expl_cause_next = None;
     }
@@ -180,6 +169,8 @@ impl Server {
         held: &mut [&mut super::super::mob::Mob],
     ) {
         self.game_event_src("minecraft:explode", center, src, None);
+        let silent = std::mem::take(&mut self.proj.blast_silent_next) || sound.is_empty();
+        let own_particle = self.proj.burst_particle_next.take();
         let paths = BlastPaths::current();
         // 1. Blocks hit, in the order first reached (shuffled below).
         let mut blast_cells = if paths.shared_walker {
@@ -209,10 +200,10 @@ impl Server {
             let exposure = f64::from(self.seen_percent(center, &bb));
             let res = self.mob_ref(id).map_or(0.0, |o| o.attrs.explosion_kb_resistance.value());
             let kp = (1.0 - dist) * exposure * kb_mult * (1.0 - res);
-            if let Some(o) = self.mobs.get_mut(id) {
-                o.vel = [o.vel[0] + dir[0] * kp, o.vel[1] + dir[1] * kp, o.vel[2] + dir[2] * kp];
-                o.needs_sync = true;
-            }
+            let Some(i) = self.mob_index(id) else { continue };
+            let Some(mut o) = self.mobs.list.take(i) else { continue };
+            self.blast_pushes_mob(&mut o, dir.map(|v| v * kp));
+            self.mobs.list.put(i, o);
         }
         // The current player, then the other players of the local network (the cause of the
         // burst is the explosion's, whoever is installed).
@@ -247,8 +238,7 @@ impl Server {
             let dir = crate::mobs::mth::normalize([o.pos()[0] - center[0], o.eye_y() - center[1], o.pos()[2] - center[2]]);
             let exposure = f64::from(self.seen_percent(center, &o.bbox()));
             let kp = (1.0 - dist) * exposure * kb_mult * (1.0 - o.attrs.explosion_kb_resistance.value());
-            o.vel = [o.vel[0] + dir[0] * kp, o.vel[1] + dir[1] * kp, o.vel[2] + dir[2] * kp];
-            o.needs_sync = true;
+            self.blast_pushes_mob(o, dir.map(|v| v * kp));
         }
         // Every projectile pushed (fireballs and other charges: the launcher becomes their
         // owner), displays, markers, interactions and clouds too.
@@ -262,27 +252,31 @@ impl Server {
         for p in blast_cells.iter().copied() {
             self.wind_trigger_block(p);
         }
-        // 4. Packet to each player within 64 blocks, with its own knockback.
+        // 4. Knockback of each player, then the packet to those within 64 blocks.
         // Radius of at least 2 with interaction (trigger): big burst, otherwise small.
         let emitter = if radius >= 2.0 { "minecraft:gust_emitter_large" } else { "minecraft:gust_emitter_small" };
+        let particle = own_particle.as_ref().map_or(Some(emitter), Option::as_deref);
+        let sound = if sound.contains('@') {
+            self.sound_ref(sound)
+        } else {
+            Some(SoundRef::Id(self.sound_event_id(sound, paths.lookups_once)))
+        };
         let ex = rc_client::extra::Explosion {
             center,
             radius,
             blocks: blast_cells.len() as i32,
-            knockback: None,
-            particle: self.blast_particle(emitter, paths.lookups_once),
-            sound: SoundRef::Id(self.sound_event_id(sound, paths.lookups_once)),
+            particle: particle.map(|name| self.blast_particle(name, paths.lookups_once)),
+            sound: sound.filter(|_| !silent),
             block_particles: Vec::new(),
-            play_sound: true,
         };
         self.send_explosion(ex, player_kb, &peers);
         for (who, kb) in peers {
             if let Some(kb) = kb {
-                self.as_player(who, |sv| sv.player_add_velocity(kb));
+                self.as_player(who, |sv| sv.player_push(kb));
             }
         }
         if let Some(kb) = player_kb {
-            self.player_add_velocity(kb);
+            self.player_push(kb);
         }
     }
 
@@ -330,8 +324,8 @@ impl Server {
     }
 
     /// The burst reaching the installed player (spectators, the dead and a player standing in
-    /// another world than the burst's excluded): impact point and cause, fall grace of a player's wind charge; its knockback, unless it flies in
-    /// creative mode (the packet then carries none).
+    /// another world than the burst's excluded): impact point and cause, fall grace of a player's wind
+    /// charge; its knockback, unless explosions do not push it.
     fn wind_burst_player(&mut self, center: [f64; 3], double: f64, kb_mult: f64, cause: Option<&'static str>) -> Option<[f64; 3]> {
         if self.game_mode == 3 || !self.ent_alive(Ent::Player) || !self.player_stands_here() {
             return None;
@@ -355,7 +349,7 @@ impl Server {
         let wind_charge = cause == Some("minecraft:wind_charge");
         let at = self.pos;
         self.life.vit.impulse_from_explosion(wind_charge, at);
-        (!(self.game_mode == 1 && self.flying)).then(|| dir.map(|v| v * kp))
+        self.pushed_by_explosions().then(|| dir.map(|v| v * kp))
     }
 
     /// The reaction to an explosion in "trigger" mode: levers, buttons, doors and trapdoors openable by

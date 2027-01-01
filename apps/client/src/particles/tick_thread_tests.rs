@@ -68,7 +68,7 @@ fn the_switch_brings_back_the_pool_and_the_forced_choice_wins() {
 /// the calling thread and on the pool: same particles to the bit in the same order, same sounds.
 #[test]
 fn both_ways_of_ticking_give_the_same_particles() {
-    let data = rc_data::load_cached("26.3").expect("26.3 data in cache (prepare, or RUSTCRAFT_CACHE)");
+    let data = rc_data::load_cached(rc_data::game::VERSION).expect("game data in cache (prepare, or RUSTCRAFT_CACHE)");
     let phys = rc_physics::Tables::new(&data);
     let grid = floor(&data);
     let w = TickWorld { grid: &grid, min_y: 0, height: 16, phys: &phys, player: None, scope: None };
@@ -128,7 +128,7 @@ fn both_ways_of_ticking_give_the_same_particles() {
 #[test]
 #[ignore = "micro-bench"]
 fn bench_tick_with_busy_pool() {
-    let data = rc_data::load_cached("26.3").expect("26.3 data in cache (prepare, or RUSTCRAFT_CACHE)");
+    let data = rc_data::load_cached(rc_data::game::VERSION).expect("game data in cache (prepare, or RUSTCRAFT_CACHE)");
     let phys = rc_physics::Tables::new(&data);
     let grid = floor(&data);
     let eye = [8.0, 8.0, 8.0];

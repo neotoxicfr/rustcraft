@@ -1,10 +1,10 @@
-//! Prepares (or reloads) the data of a version and prints a summary.
-//! `cargo run -p rc-data --example prepare --release -- 26.3`
+//! Prepares (or reloads) the data of a version, that of `rc_data::game` unless one is given, and prints a summary.
+//! `cargo run -p rc-data --example prepare --release`
 
 use std::time::Instant;
 
 fn main() {
-    let version = std::env::args().nth(1).unwrap_or_else(|| "26.3".into());
+    let version = std::env::args().nth(1).unwrap_or_else(|| rc_data::game::VERSION.into());
     let t = Instant::now();
     let d = match rc_data::load_or_prepare(&version, |step| eprintln!("[{:>6.2} s] {step}", t.elapsed().as_secs_f64()))
     {

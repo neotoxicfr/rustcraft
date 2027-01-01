@@ -920,11 +920,11 @@ mod tests {
 
     /// 26.3 game resources, `None` (test skipped with a message) without an installation.
     fn vanilla_assets() -> Option<rc_assets::Assets> {
-        let install = rc_testdata::need(rc_data::locate("26.3").ok(), "installed 26.3 game")?;
-        let index = rc_testdata::need(install.asset_index(), "26.3 sound files and fonts (asset index)")?;
+        let install = rc_testdata::need(rc_data::locate(rc_data::game::VERSION).ok(), "installed game")?;
+        let index = rc_testdata::need(install.asset_index(), "game sound files and fonts (asset index)")?;
         rc_testdata::need(
             rc_assets::Assets::for_install(&install.client_jar, &[], Some((index.0.as_path(), index.1.as_path()))).ok(),
-            "26.3 game resources",
+            "game resources",
         )
     }
 
@@ -1058,13 +1058,13 @@ mod tests {
     /// All the events of the 26.3 game's `sounds.json` × 10,000 seeds.
     #[test]
     fn indexed_pick_matches_recursive_pick_vanilla() {
-        let Some(install) = rc_testdata::need(rc_data::locate("26.3").ok(), "installed 26.3 game") else { return };
-        let Some(index) = rc_testdata::need(install.asset_index(), "26.3 sound files and fonts (asset index)") else { return };
+        let Some(install) = rc_testdata::need(rc_data::locate(rc_data::game::VERSION).ok(), "installed game") else { return };
+        let Some(index) = rc_testdata::need(install.asset_index(), "game sound files and fonts (asset index)") else { return };
         let index = Some(index);
         let Some(assets) = rc_testdata::need(
             rc_assets::Assets::for_install(&install.client_jar, &[], index.as_ref().map(|(i, o)| (i.as_path(), o.as_path())))
                 .ok(),
-            "26.3 game resources",
+            "game resources",
         ) else {
             return;
         };

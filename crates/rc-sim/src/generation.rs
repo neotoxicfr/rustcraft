@@ -44,10 +44,6 @@ use command_generators::{BuiltGenerator, ReleaseOnExit, ThreadGenerator};
 mod block_changes;
 use block_changes::{BlockChange, ChangesForGenerator, ServerChanges};
 
-#[path = "generation_mushroom_light.rs"]
-mod mushroom_light;
-use mushroom_light::LightZone;
-pub(crate) use mushroom_light::MushroomLightCounts;
 
 #[path = "generation_returned_chunks.rs"]
 mod returned_chunks;
@@ -711,7 +707,7 @@ pub(crate) struct Worker {
     map: HashMap<(i32, i32), Slot>,
     biomes: BiomeCache,
     out: Sender<Out>,
-    order: DecorOrder,
+    pub(crate) order: DecorOrder,
     /// Feature types encountered that are not reproduced (name → count).
     missing: std::collections::BTreeMap<String, u32>,
     /// Structure starts read from a "structure_starts" proto-chunk on disk (map
@@ -747,12 +743,6 @@ pub(crate) struct Worker {
     last_timing: Option<BatchTiming>,
     /// Block changes the server made in the full chunks this thread may still read.
     server_changes: ServerChanges,
-    /// Light of the marked mushrooms settled from the blocks when they are enough
-    /// (`RUSTCRAFT_OPT_MUSHROOM_LIGHT_DECISION`, default on; `0`: every target with one is lit).
-    mushroom_light_decision: bool,
-    /// The mushrooms the blocks alone do not settle are settled by a propagation over the cells
-    /// within two steps (`RUSTCRAFT_OPT_MUSHROOM_LIGHT_NEARBY_SEARCH`, default on; `0`: their chunk is lit).
-    mushroom_light_nearby_search: bool,
     /// Entities of a new full chunk handed over when it leaves instead of copied, and a chunk set
     /// aside rebuilt without first zeroing its blocks (`RUSTCRAFT_OPT_GENERATION_WITHOUT_COPIES`,
     /// default on).
@@ -773,17 +763,20 @@ pub(crate) struct Worker {
     /// takes them in two polls.
     #[cfg(test)]
     pause_between_light_and_chunks: std::time::Duration,
-    /// Tests: each settled mushroom light checked against the full light, each eviction against the
-    /// full scan and the full sort (off in the benches only).
+    /// Tests: each eviction checked against the full scan and the full sort (off in the benches only).
     #[cfg(test)]
     check_new_paths: bool,
+    /// Tests: the full chunks leave with their marks untouched, like a chunk of the game which
+    /// nothing has made active yet.
+    #[cfg(test)]
+    pub(crate) keep_marks: bool,
     /// Tests: chunks evicted as surrounded by full ones since the thread started.
     #[cfg(test)]
     evicted_surrounded: usize,
 }
 
 /// Decoration order of a batch (the result at the borders depends on it, as in the game).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum DecorOrder {
     /// Classes (cx mod 3, cz mod 3) increasing, regions of a class in parallel.
     #[default]
@@ -791,6 +784,9 @@ pub enum DecorOrder {
     ClassesReversed,
     /// One chunk at a time, list in reverse.
     Sequential,
+    /// One chunk at a time, as this list has them (the order another program decorated them in);
+    /// those it does not have come last.
+    Known(Vec<(i32, i32)>),
 }
 
 /// Generation data of a world: the game's, changed by its data packs.
@@ -881,7 +877,9 @@ impl Worker {
         Ok(Worker {
             states,
             light,
-            dim: Dimension::new(&s.world, &s.dimension, s.height).with_generator(Some(generator_type(&s.spec))),
+            dim: Dimension::new(&s.world, &s.dimension, s.height)
+                .with_generator(Some(generator_type(&s.spec)))
+                .with_seed(s.seed),
             height: s.height,
             data: s.data.clone(),
             dg,
@@ -908,8 +906,6 @@ impl Worker {
             timed,
             last_timing: None,
             server_changes: ServerChanges::default(),
-            mushroom_light_decision: rc_data::opt_switch!("RUSTCRAFT_OPT_MUSHROOM_LIGHT_DECISION"),
-            mushroom_light_nearby_search: rc_data::opt_switch!("RUSTCRAFT_OPT_MUSHROOM_LIGHT_NEARBY_SEARCH"),
             without_copies: rc_data::opt_switch!("RUSTCRAFT_OPT_GENERATION_WITHOUT_COPIES"),
             incremental_eviction: rc_data::opt_switch!("RUSTCRAFT_OPT_INCREMENTAL_EVICTION"),
             changed_since_eviction: Vec::new(),
@@ -919,6 +915,8 @@ impl Worker {
             pause_between_light_and_chunks: std::time::Duration::ZERO,
             #[cfg(test)]
             check_new_paths: true,
+            #[cfg(test)]
+            keep_marks: false,
             #[cfg(test)]
             evicted_surrounded: 0,
         })
@@ -1193,7 +1191,7 @@ impl Worker {
             }
             let mut c = std::mem::replace(&mut s.c, placeholder());
             // The marks it leaves (fluids to flow, shapes only the server knows) go with the chunk.
-            self.post_process_target(*p, &mut c, &mut clock);
+            self.post_process_target(&mut c);
             // Last write of its structure pieces before the chunk leaves as a full chunk.
             self.dg.refresh_placement_state(&mut c);
             if let Some(s) = self.map.get_mut(p) {
@@ -1327,11 +1325,12 @@ impl Worker {
         n
     }
 
-    /// Post-processing of target `p`, its chunk `c` taken out of the table. Its marked mushrooms read
-    /// the light of the chunk: settled from the blocks when they are enough
-    /// (`generation_mushroom_light.rs`), otherwise the full light of its 3 × 3 chunks on its blocks
-    /// before post-processing.
-    fn post_process_target(&mut self, p: (i32, i32), c: &mut DecoChunk, clock: &mut BatchClock) {
+    /// Post-processing of a target, its chunk `c` taken out of the table.
+    fn post_process_target(&self, c: &mut DecoChunk) {
+        #[cfg(test)]
+        if self.keep_marks {
+            return;
+        }
         let (map, b) = (&self.map, &self.dg.blocks);
         let outside = |q: [i32; 3]| -> u32 {
             match map.get(&(q[0] >> 4, q[2] >> 4)) {
@@ -1339,47 +1338,7 @@ impl Worker {
                 _ => b.default_state(b.k.air),
             }
         };
-        let mushrooms = mushroom_light::marked_mushrooms(c, b);
-        if mushrooms.is_empty() {
-            rc_worldgen::decor_region::post_process_full(c, b, &outside);
-            return;
-        }
-        let (x, z) = p;
-        let columns: rc_light::Columns = std::array::from_fn(|i| {
-            let q = (x + i as i32 % 3 - 1, z + i as i32 / 3 - 1);
-            if q == p { Some(&c.blocks[..]) } else { map.get(&q).map(|s| &s.c.blocks[..]) }
-        });
-        let height = self.height.sections as i32 * 16;
-        let zone = LightZone {
-            tables: &self.light,
-            columns,
-            height,
-            has_sky: self.has_sky,
-            search_nearby: self.mushroom_light_nearby_search,
-        };
-        let mut counts = MushroomLightCounts::default();
-        let settled = if self.mushroom_light_decision {
-            mushroom_light::settle_mushroom_light(&zone, b, c, &mushrooms, &mut counts)
-        } else {
-            counts.record(mushroom_light::MushroomLight::NeedsFullLight, mushrooms.len() as u64);
-            None
-        };
-        clock.mushrooms_settled(&counts);
-        let (min_y, has_sky) = (c.min_y, self.has_sky);
-        if let Some(levels) = settled {
-            #[cfg(test)]
-            if self.check_new_paths {
-                mushroom_light::check_against_full_light(&zone, c, b, &levels);
-            }
-            // Never missed: post-processing only reads the light of marks that held a mushroom before it.
-            let bright = |q: [i32; 3]| levels.iter().find(|(m, _)| *m == q).map_or(0, |&(_, level)| level);
-            rc_worldgen::decor_region::post_process_full_lit(c, b, &outside, Some(&bright));
-            return;
-        }
-        clock.mushroom_chunk();
-        let sheets = rc_light::light_chunk(zone.tables, zone.columns, height, has_sky);
-        let bright = |q: [i32; 3]| mushroom_light::raw_light_in(&sheets, min_y, has_sky, q);
-        rc_worldgen::decor_region::post_process_full_lit(c, b, &outside, Some(&bright));
+        rc_worldgen::decor_region::post_process_full(c, b, &outside);
     }
 
     /// Pieces just placed (`decorated`: the chunks decorated now) of starts born outside those
@@ -1772,11 +1731,17 @@ impl Worker {
 
     /// Decorates the given chunks (at status `terrain`, neighbours ready), class by class.
     fn decorate(&mut self, todo: &[(i32, i32)], clock: &mut BatchClock) {
-        let groups: Vec<Vec<(i32, i32)>> = match self.order {
+        let groups: Vec<Vec<(i32, i32)>> = match &self.order {
             DecorOrder::Sequential => todo.iter().rev().map(|&p| vec![p]).collect(),
+            DecorOrder::Known(list) => {
+                let ranks: HashMap<(i32, i32), usize> = list.iter().enumerate().map(|(i, &p)| (p, i)).collect();
+                let mut sorted = todo.to_vec();
+                sorted.sort_by_key(|p| ranks.get(p).copied().unwrap_or(usize::MAX));
+                sorted.into_iter().map(|p| vec![p]).collect()
+            }
             o => {
                 let mut classes: Vec<i32> = (0..9).collect();
-                if o == DecorOrder::ClassesReversed {
+                if *o == DecorOrder::ClassesReversed {
                     classes.reverse();
                 }
                 classes
@@ -2356,7 +2321,7 @@ fn read_for_generation(conv: &Conv<'_>, dim: &Dimension, pos: (i32, i32), raw: c
             return read;
         }
     };
-    match crate::chunk::upgrade(&mut root, &dim.name, dim.generator.as_deref()) {
+    match dim.upgrade_chunk(pos, &mut root) {
         Ok(converted) => {
             read.converted = converted;
             read.usable = conv.from_nbt(&root).filter(|(c, _, _)| (c.cx, c.cz) == pos);
@@ -2367,6 +2332,11 @@ fn read_for_generation(conv: &Conv<'_>, dim: &Dimension, pos: (i32, i32), raw: c
             }
         }
         Err(crate::chunk::Skip::Corrupt(why)) => read.failed = Some(why),
+        Err(crate::chunk::Skip::BesideUnread(why)) => {
+            read.too_old = Some(why.may_pass());
+            read.failed = Some(why.to_string());
+            return read;
+        }
         Err(_) => {
             read.too_old = Some(false);
             return read;
@@ -2388,8 +2358,8 @@ fn of_a_newer_version(root: &Nbt) -> bool {
 /// A proto saved at `structure_starts` itself has not run its reference step yet: its (empty)
 /// `References` are left out, for the generator to compute them as the game does.
 fn saved_starts_proto(root: &Nbt) -> Option<Nbt> {
-    let rank = crate::generation_nbt::status_rank(root.get("Status")?.as_str()?)?;
-    if !(1..RANK_TERRAIN).contains(&rank) || root.get("below_zero_retrogen").is_some() {
+    let rank = crate::generation_nbt::status_rank(root.get("status")?.as_str()?)?;
+    if !(1..RANK_TERRAIN).contains(&rank) || crate::generation_nbt::is_below_zero(root) {
         return None;
     }
     let mut s = root.get("structures").filter(|s| s.get("starts").is_some()).cloned()?;
@@ -2435,14 +2405,14 @@ mod saved_starts_tests {
 
     fn proto(status: &str, retro: bool) -> Nbt {
         let mut f = vec![
-            ("Status".to_owned(), Nbt::String(status.into())),
+            ("status".to_owned(), Nbt::String(status.into())),
             (
                 "structures".to_owned(),
                 Nbt::Compound(vec![("starts".into(), Nbt::Compound(vec![("a".into(), Nbt::Int(1))]))]),
             ),
         ];
         if retro {
-            f.push(("below_zero_retrogen".into(), Nbt::Compound(Vec::new())));
+            f.push(("retrogen".into(), crate::old_world_tests::below_zero_retrogen("minecraft:full")));
         }
         Nbt::Compound(f)
     }

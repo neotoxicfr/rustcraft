@@ -15,6 +15,9 @@ import tempfile
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+import game_version  # noqa: E402
+
 GUARD = 120  # anti-hang guard only (seconds)
 
 TRACE = 'tp 1.0000 2.0000 3.0000\n1 5.0 1 0.1 0.2 0 1\n1 5.2 1 0.1 -0.1 0 0\n'
@@ -92,12 +95,15 @@ class Scenario(unittest.TestCase):
         script(self.dir / 'client.py', CLIENT)
         for name in ('scenario.sh', 'trace.py'):
             shutil.copy(HERE / name, self.map / name)
+        for name in ('tools/game_version.py', 'crates/rc-data/src/game.rs'):
+            (self.dir / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(HERE.parents[1] / name, self.dir / name)
         script(self.map / 'scenarios' / 'one.txt', '# comment\n\nexecute if block 0 0 0 stone\nsleep 5\n')
         script(self.dir / 'target' / 'release' / 'rustcraft.exe', '#!/bin/sh\nexec "$FAKE_PYTHON" -I "$FAKE_DIR/client.py"\n')
         script(stubs / 'python', '#!/bin/sh\nexec "$FAKE_PYTHON" "$@"\n')
         script(stubs / 'sleep', '#!/bin/sh\n')
         script(stubs / 'taskkill', '#!/bin/sh\necho "$@" >> "$FAKE_DIR/taskkill.txt"\n')
-        script(self.dir / 'local' / 'rustcraft-re' / '26.3' / 'server-test' / 'console.log', 'old line\n')
+        script(self.dir / 'local' / 'rustcraft-re' / game_version.VERSION / 'server-test' / 'console.log', 'old line\n')
         self.trace = self.dir / 'rustcraft-scenario' / 'trace.txt'
         self.listener = socket.create_server(('127.0.0.1', 0))
         self.listener.settimeout(GUARD)
@@ -143,6 +149,9 @@ class Scenario(unittest.TestCase):
         self.assertIn('tp (1.0, 2.0, 3.0)  2 ticks', r.stdout)
 
     def test_missing_or_empty_scenario_starts_nothing(self):
+        for name in ('tools/game_version.py', 'crates/rc-data/src/game.rs'):
+            (self.dir / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(HERE.parents[1] / name, self.dir / name)
         script(self.map / 'scenarios' / 'empty.txt', '# nothing\n')
         for name in ('missing.txt', 'empty.txt'):
             r = self.replay('tools/testmap/scenarios/' + name, self.dir)

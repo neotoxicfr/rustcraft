@@ -1,0 +1,2 @@
+--seed 8675309 --preset minecraft:amplified --dimension minecraft:overworld --chunks 6248 -6252 6252 -6248
+order replayed

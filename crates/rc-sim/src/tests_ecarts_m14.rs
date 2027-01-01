@@ -6,7 +6,7 @@ use rc_client::{EntityEvent, Event};
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
 use rc_proto::varint::write_varint;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use crate::blocks::probe::Probe;
 use crate::mobs::effects::Effect;
@@ -400,6 +400,7 @@ fn hit_reach_follows_the_player_and_the_border() {
     let creative = mob(&mut p, Kind::HappyGhast, |m| m.set_pos([0.5, G, 10.0]));
     assert!(!struck(&mut p, creative, None), "seven and a half blocks in survival");
     p.s.game_mode = 1;
+    p.s.sync_attributes();
     assert!(struck(&mut p, creative, None), "seven and a half blocks in creative");
 }
 
@@ -533,7 +534,7 @@ fn a_mob_converted_in_its_sleep_keeps_the_bed() {
     assert!(p.s.villager_struck(&mut villager), "struck");
     let i = p.s.mobs.list.iter().position(|o| o.kind == Kind::Witch).expect("witch");
     let mut witch = p.s.mobs.list.take(i).expect("witch");
-    assert!((0.0..std::f32::consts::TAU).contains(&witch.head_yaw), "head at {}", witch.head_yaw);
+    assert!((0.0..360.0).contains(&witch.head_yaw) && witch.head_yaw != 120.0, "head at {}", witch.head_yaw);
     assert_eq!(witch.get(14), Some(&Meta::BlockPos(Some(bed))), "place in the bed");
     assert!(taken(&p), "bed freed by the conversion");
     witch.sync_data();

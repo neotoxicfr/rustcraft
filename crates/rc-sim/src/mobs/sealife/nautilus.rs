@@ -140,8 +140,10 @@ pub fn init(s: &Server, m: &mut Mob) {
 // ---------- NBT ----------
 
 pub fn load(m: &mut Mob, e: &Nbt) {
-    if m.kind == Kind::ZombieNautilus {
-        m.sea.variant_name = e.get("variant").and_then(Nbt::as_str).map(str::to_owned);
+    if m.kind == Kind::ZombieNautilus
+        && let Some(v) = e.get("variant").and_then(Nbt::as_str)
+    {
+        m.sea.variant_name = Some(crate::resource_id::full_id(v).into_owned());
     }
     m.owner = nbtio::uuid(e.get("Owner"));
     m.tame = m.owner.is_some();
@@ -561,13 +563,12 @@ impl Server {
             }
         }
         // 2: go to the walk target; tempting (idle; priority 1 for the zombie).
-        if !b.move_sink.running && b.walk.is_some() && !b.path && self.naut_move_start_ok(m, b) {
+        if !b.move_sink.running && b.walk.is_some() && !b.path && let Some(path) = self.naut_move_start(m, b) {
             b.move_sink.running = true;
             b.move_sink.end = t + self.naut_duration(150, 250);
             b.path = true;
             let sp = f64::from(b.move_speed);
-            let p = current_path(m);
-            self.move_to_path(m, p, sp);
+            self.move_to_path(m, Some(path), sp);
         }
         // Fixed-duration behaviors (60) still draw their duration at start.
         if !b.fight && !b.tempt && b.tempt_cd.is_none() && b.tempting && b.breed.is_none() && !b.panicking {
@@ -789,11 +790,12 @@ impl Server {
                 && let (Some(tb), Some(last)) = (track_block(self, w.target), b.move_last)
             {
                 let d = [tb[0] - last[0], tb[1] - last[1], tb[2] - last[2]];
-                if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > 4 && self.naut_compute_path(m, b, w) {
+                if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > 4
+                    && let Some(path) = self.naut_compute_path(m, b, w)
+                {
                     b.move_last = Some(tb);
                     let sp = f64::from(b.move_speed);
-                    let p = current_path(m);
-                    self.move_to_path(m, p, sp);
+                    self.move_to_path(m, Some(path), sp);
                 }
             }
         }
@@ -929,27 +931,27 @@ impl Server {
         }
     }
 
-    fn naut_move_start_ok(&mut self, m: &mut Mob, b: &mut Brain) -> bool {
+    fn naut_move_start(&mut self, m: &mut Mob, b: &mut Brain) -> Option<Path> {
         if b.move_cooldown > 0 {
             b.move_cooldown -= 1;
-            return false;
+            return None;
         }
-        let Some(w) = b.walk else { return false };
-        let Some(tb) = track_block(self, w.target) else { return false };
+        let w = b.walk?;
+        let tb = track_block(self, w.target)?;
         let reached = manhattan(tb, m.block_pos()) <= w.close;
-        if !reached && self.naut_compute_path(m, b, w) {
+        if !reached && let Some(path) = self.naut_compute_path(m, b, w) {
             b.move_last = Some(tb);
-            return true;
+            return Some(path);
         }
         b.walk = None;
         if reached {
             b.cant_reach = None;
         }
-        false
+        None
     }
 
-    fn naut_compute_path(&mut self, m: &mut Mob, b: &mut Brain, w: WalkTarget) -> bool {
-        let Some(tb) = track_block(self, w.target) else { return false };
+    fn naut_compute_path(&mut self, m: &mut Mob, b: &mut Brain, w: WalkTarget) -> Option<Path> {
+        let tb = track_block(self, w.target)?;
         let path = self.create_path(m, tb, 0);
         b.move_speed = w.speed;
         if manhattan(tb, m.block_pos()) <= w.close || path.as_ref().is_some_and(|p| p.reached) {
@@ -958,11 +960,7 @@ impl Server {
             b.cant_reach = Some(self.time);
         }
         b.move_has_path = path.is_some();
-        if let Some(p) = path {
-            m.nav.path = Some(p);
-            return true;
-        }
-        false
+        path
     }
 
     /// Baby nautilus born from two nautiluses, tamed if the parent is.
@@ -1161,17 +1159,11 @@ impl Server {
 }
 
 /// The nautilus skips its copies and dead work (default): the partner search copies three fields
-/// instead of the whole mob, the visible list is walked in place, a path restarted is moved
-/// instead of copied, and the second statistic call of a birth (which records nothing) is gone.
+/// instead of the whole mob, the visible list is walked in place, and the second statistic call of a
+/// birth (which records nothing) is gone.
 /// `RUSTCRAFT_OPT_NAUTILUSNOCLONE=0`: old path.
 fn skips_copies_and_dead_work() -> bool {
     rc_data::opt_switch!("RUSTCRAFT_OPT_NAUTILUSNOCLONE")
-}
-
-/// The current path handed to a path restart. The restart keeps its path when given an equal one,
-/// so moving the path out leaves the same navigation as copying it, without copying its nodes.
-fn current_path(m: &mut Mob) -> Option<Path> {
-    if skips_copies_and_dead_work() { m.nav.path.take() } else { m.nav.path.clone() }
 }
 
 /// Strength of a charge's extra knockback: (dash × movement speed) clamped, a quarter more per level

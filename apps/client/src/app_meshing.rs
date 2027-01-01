@@ -290,7 +290,6 @@ impl App {
             job.has_sky = self.env.has_sky;
             job.opts = self.video.mesh;
             job.plains_biome = self.env.plains();
-            (job.biome_zoom_seed, job.min_y) = (crate::environ::biome_zoom_seed(), self.world.min_y);
             let tx = self.meshes_tx.clone();
             self.in_flight += 1;
             let n = job.center.sections.len();
@@ -751,7 +750,7 @@ mod tests {
     #[test]
     fn light_touching_changes_keep_the_old_positions() {
         let Some(d) = rc_testdata::version_data() else {
-            eprintln!("26.3 data absent: test ignored");
+            eprintln!("game data absent: test ignored");
             return;
         };
         let t = light_engine::LightTables::new(&d);

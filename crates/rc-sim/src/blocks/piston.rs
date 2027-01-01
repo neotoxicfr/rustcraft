@@ -57,7 +57,8 @@ impl PistonTarget for MobTarget<'_> {
                 self.m.stuck = [0.0; 3];
                 self.m.vel = [0.0; 3];
             }
-            self.s.mob_move(self.m, d);
+            let moved = self.s.mob_move(self.m, d);
+            self.m.track.replay(moved);
         }
         self.s.mob_block_effects_along(self.m, from);
         self.s.contact.mob_push_moves = std::mem::replace(&mut self.m.inside, own_moves);

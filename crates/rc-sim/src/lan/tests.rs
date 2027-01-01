@@ -58,7 +58,7 @@ fn login_finished_ends_with_the_session_identifier() {
     let profile = super::auth::Profile {
         name: "Guest".into(),
         uuid: 0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10,
-        properties: vec![rc_proto_v777::players::Property {
+        properties: vec![rc_packets::players::Property {
             name: "textures".into(),
             value: "e30=".into(),
             signature: Some("sig".into()),
@@ -77,7 +77,8 @@ fn login_finished_ends_with_the_session_identifier() {
     assert!(bool::decode(&mut r).unwrap());
     assert_eq!(rc_proto::read_str(&mut r, 1024).unwrap(), "sig");
     assert_eq!(u128::decode(&mut r).unwrap(), session, "session identifier after the profile");
-    assert_eq!(r.remaining(), 0, "nothing after the session identifier");
+    assert_eq!(r.u8().unwrap(), 2, "compression from here on");
+    assert_eq!(r.remaining(), 0, "nothing after the options");
 }
 
 #[test]
@@ -112,8 +113,9 @@ fn guest_joins_and_leaves() {
     let cfg = rc_client::Config {
         host: "127.0.0.1".into(),
         port,
+        properties: Vec::new(),
         name: "Guest".into(),
-        info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+        info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
         transfer: false,
         lan: true,
         cookies: Default::default(),
@@ -132,7 +134,8 @@ fn guest_joins_and_leaves() {
     let Some(Event::Teleport(p)) = tp else { panic!("no teleport") };
     guest.link.send_accept_teleport(p.id, p.pos, p.yaw, p.pitch).unwrap();
     guest.link.send_player_loaded().unwrap();
-    // The guest receives chunks and sees the host (list and entity).
+    // The guest receives chunks and sees the host (list and entity), once it says where it is again
+    // with the host's chunk there, as every client does each second.
     // The host's own identifier, whoever the world was last played by.
     let host_uuid = rc_client::offline_uuid("AgentSolo");
     let (mut chunks, mut listed, mut entity) = (0, false, false);
@@ -140,9 +143,16 @@ fn guest_joins_and_leaves() {
     while clock.ticks() < 15 * 20 && !(chunks > 8 && listed && entity) {
         let Some(e) = clock.next(&guest) else { break };
         match e {
-            Event::Chunk(_) => chunks += 1,
+            Event::Chunk(_) => {
+                chunks += 1;
+                guest.link.send_move(rc_client::link::Move::Status, true, false).unwrap();
+            }
             Event::PlayerInfo(u) => listed |= u.entries.iter().any(|x| x.uuid == host_uuid),
-            Event::Entity(rc_client::EntityEvent::Add(a)) => entity |= a.uuid == host_uuid,
+            // The packets of a player who comes in sight are applied together.
+            Event::Bundle(all) => {
+                let host = |e: &Event| matches!(e, Event::Entity(rc_client::EntityEvent::Add(a)) if a.uuid == host_uuid);
+                entity |= all.iter().any(host);
+            }
             Event::Disconnected(r) => panic!("guest disconnected: {r}"),
             _ => {}
         }
@@ -247,7 +257,7 @@ fn status_like_the_game() {
         tags: Default::default(),
         stop: Default::default(),
         icon: Some("data:image/png;base64,AA==".into()),
-        keys: Default::default(),
+        authenticated: false,
         host: ("Agent".into(), 1),
         status: Default::default(),
         features: Vec::new(),
@@ -255,10 +265,14 @@ fn status_like_the_game() {
     };
     let names: Vec<(String, u128, bool)> = (0..14).map(|i| (format!("J{i}"), i as u128 + 1, i != 3)).collect();
     let mut rng = super::conn::Rng(0x1234_5678_9abc_def1);
-    let json = super::conn::status_json(&sh, "26.3", &names, &mut rng);
+    let json = super::conn::status_json(&sh, rc_data::game::VERSION, &names, &mut rng);
     assert!(json.starts_with("{\"description\":\"Agent - World\",\"players\":{\"max\":8,\"online\":14,\"sample\":["));
     assert!(
-        json.ends_with(",\"version\":{\"name\":\"26.3\",\"protocol\":777},\"favicon\":\"data:image/png;base64,AA==\"}")
+        json.ends_with(&format!(
+            r#","version":{{"name":"{}","protocol":{}}},"favicon":"data:image/png;base64,AA=="}}"#,
+            rc_data::game::VERSION,
+            rc_data::game::PROTOCOL
+        ))
     );
     let v: serde_json::Value = serde_json::from_str(&json).unwrap();
     let sample = v["players"]["sample"].as_array().unwrap();
@@ -278,7 +292,7 @@ fn status_like_the_game() {
     );
     assert!(!order.contains(&"J3"), "real name of a hidden player");
     assert!(!sample.iter().any(|p| p["id"] == crate::nbtio::uuid_text(4).as_str()), "real UUID of a hidden player");
-    let json = super::conn::status_json(&sh, "26.3", &[], &mut rng);
+    let json = super::conn::status_json(&sh, rc_data::game::VERSION, &[], &mut rng);
     assert!(!json.contains("sample"));
 }
 
@@ -286,8 +300,8 @@ fn status_like_the_game() {
 /// client's decoder.
 #[test]
 fn maps_and_trading_reread() {
-    use rc_proto_v777::item::ItemStack;
-    use rc_proto_v777::map::{MapDecoration, MapItemData, MapPatch};
+    use rc_packets::item::ItemStack;
+    use rc_packets::map::{MapDecoration, MapItemData, MapPatch};
     let m = MapItemData {
         id: 7,
         scale: 2,
@@ -298,14 +312,14 @@ fn maps_and_trading_reread() {
     let mut w = Vec::new();
     super::encode::map_item_data(&mut w, &m);
     let mut r = rc_proto::Reader::new(&w);
-    assert_eq!(rc_proto_v777::map::read_map_item_data(&mut r).unwrap(), m);
+    assert_eq!(rc_packets::map::read_map_item_data(&mut r).unwrap(), m);
     assert!(r.is_empty());
     let empty = MapItemData { id: 3, scale: 0, locked: true, decorations: None, patch: None };
     let mut w = Vec::new();
     super::encode::map_item_data(&mut w, &empty);
     assert_eq!(w, [3, 0, 1, 0, 0]);
     let st = |item, count| ItemStack { item, count, added: Vec::new(), removed: Vec::new() };
-    let offer = rc_proto_v777::special::Offer {
+    let offer = rc_packets::special::Offer {
         cost_a: st(1, 12),
         result: Some(st(2, 1)),
         cost_b: Some(st(3, 1)),
@@ -317,9 +331,9 @@ fn maps_and_trading_reread() {
         price_multiplier: 0.05,
         demand: 3,
     };
-    let mo = rc_proto_v777::special::MerchantOffers {
+    let mo = rc_packets::special::MerchantOffers {
         window: 4,
-        offers: vec![offer.clone(), rc_proto_v777::special::Offer { cost_b: None, ..offer }],
+        offers: vec![offer.clone(), rc_packets::special::Offer { cost_b: None, ..offer }],
         level: 2,
         xp: 30,
         show_progress: true,
@@ -327,9 +341,9 @@ fn maps_and_trading_reread() {
     };
     let mut w = Vec::new();
     super::encode::merchant_offers(&mut w, &mo);
-    let items = rc_proto_v777::item::ItemCodec::new(&[], &[]);
+    let items = rc_packets::item::ItemCodec::new(&[], &[]);
     let mut r = rc_proto::Reader::new(&w);
-    assert_eq!(rc_proto_v777::special::read_merchant_offers(&items, &mut r).unwrap(), mo);
+    assert_eq!(rc_packets::special::read_merchant_offers(&items, &mut r).unwrap(), mo);
     assert!(r.is_empty());
 }
 
@@ -347,8 +361,9 @@ fn demo_guest() {
     let cfg = rc_client::Config {
         host: "127.0.0.1".into(),
         port,
+        properties: Vec::new(),
         name: "Guest".into(),
-        info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+        info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
         transfer: false,
         lan: true,
         cookies: Default::default(),

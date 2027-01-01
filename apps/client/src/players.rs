@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use hashbrown::HashMap;
 
-use rc_proto_v777::players::{InfoUpdate, Property};
+use rc_packets::players::{InfoUpdate, Property};
 
 /// Stamp of a content state, for the caches built from it: changes on every modification.
 /// Stamps come from one counter for the whole process, so two lists (the one of a previous
@@ -132,7 +132,7 @@ impl PlayerList {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rc_proto_v777::players::InfoEntry;
+    use rc_packets::players::InfoEntry;
 
     fn update(entries: Vec<InfoEntry>) -> InfoUpdate {
         InfoUpdate { actions: 0xff, entries }

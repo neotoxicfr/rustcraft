@@ -443,10 +443,11 @@ pub fn travel(s: &mut Server, m: &mut Mob) {
     s.move_relative_pub(m, speed);
     let v = m.vel;
     s.mob_move(m, v);
-    let k = if m.in_water {
-        f64::from(0.8f32)
-    } else if m.lava_height > 0.0 {
+    // In two fluids, the one that slows the most.
+    let k = if m.lava_height > 0.0 {
         0.5
+    } else if m.in_water {
+        f64::from(0.8f32)
     } else {
         f64::from(0.91f32)
     };

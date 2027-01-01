@@ -105,7 +105,7 @@ pub fn post_ai_step(s: &mut Server, m: &mut Mob) {
         let p = m.block_pos();
         if on_sand(s, p) {
             let below = s.st([p[0], p[1] - 1, p[2]]);
-            s.level_event(2001, p, below as i32);
+            s.mob_breaks(m, p, below);
             s.mob_game_event(m, "minecraft:entity_action");
         }
     }
@@ -133,9 +133,11 @@ pub fn breed(s: &mut Server, m: &mut Mob, partner: i32) {
 /// here (the goal checks it every other tick) and the egg is gone even if the block is refused.
 pub fn lay_egg(s: &mut Server, m: &mut Mob, sand: [i32; 3]) {
     let tp = m.block_pos();
-    let pitch = 0.9 + s.mobs.rng.next_float() * 0.2;
-    let c = [f64::from(tp[0]) + 0.5, f64::from(tp[1]) + 0.5, f64::from(tp[2]) + 0.5];
-    s.world_sound("minecraft:entity.turtle.lay_egg", 4, c, 0.3, pitch);
+    if !m.x.silent {
+        let pitch = 0.9 + s.mobs.rng.next_float() * 0.2;
+        let c = [f64::from(tp[0]) + 0.5, f64::from(tp[1]) + 0.5, f64::from(tp[2]) + 0.5];
+        s.world_sound("minecraft:entity.turtle.lay_egg", 4, c, 0.3, pitch);
+    }
     let egg_pos = [sand[0], sand[1] + 1, sand[2]];
     let eggs = m.rng.next_int_bound(4) + 1;
     let st = s.default_state("minecraft:turtle_egg");

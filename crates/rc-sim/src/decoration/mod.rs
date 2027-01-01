@@ -32,7 +32,7 @@ use hashbrown::HashSet;
 use rc_client::{EntityEvent, Event};
 use rc_physics::Aabb;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use crate::blocks::{Dir, P};
 use crate::mobs::brains::InteractSwing;
@@ -225,6 +225,8 @@ struct Live {
     tick_count: i32,
     /// Touched water at its last fluid check (a splash on entering, no fall counted in it).
     was_in_water: bool,
+    /// In lava when its fluids were last read.
+    in_lava: bool,
     /// Its next movement's scale after a cobweb or a berry bush (zero: free), like the game's.
     stuck: [f64; 3],
     /// In powder snow at its last crossed-block pass (its freezing does not thaw).
@@ -259,6 +261,7 @@ impl Live {
             clock: 0,
             tick_count: 0,
             was_in_water: false,
+            in_lava: false,
             stuck: [0.0; 3],
             in_powder_snow: false,
             last_known: None,
@@ -755,7 +758,7 @@ impl Server {
             pos = block_pos_of(e).map(f64::from);
             data = 0;
         }
-        let add = rc_proto_v777::entity::AddEntity {
+        let add = rc_packets::entity::AddEntity {
             id,
             uuid: nbtio::uuid(e.get("UUID")).unwrap_or(0),
             kind: kind as i32,
@@ -856,13 +859,20 @@ impl Server {
         self.world_sound(name, category, pos, volume, pitch);
     }
 
-    /// Item dropped by a hung entity: shifted by 0.15 towards the face.
+    /// Item dropped by a hung entity: shifted by 0.15 towards the face, 0.25 down from a ceiling.
+    /// A stack worn to its end is lost.
     fn deco_drop_at(&mut self, e: &Nbt, d: Option<Dir>, s: Stack) {
+        if self.life.items.broken(&s) {
+            return;
+        }
         let mut pos = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
         if let Some(d) = d {
             let st = step(d);
             pos[0] += st[0] * f64::from(0.15f32);
             pos[2] += st[2] * f64::from(0.15f32);
+            if d == Dir::Down {
+                pos[1] -= 0.25;
+            }
         }
         self.spawn_item_random(pos, s, 10);
     }
@@ -876,8 +886,8 @@ impl Server {
         else {
             return;
         };
-        let p = rc_proto_v777::entity::LevelParticles {
-            particle: rc_proto_v777::entity::Particle {
+        let p = rc_packets::entity::LevelParticles {
+            particle: rc_packets::entity::Particle {
                 kind: kind as i32,
                 color: 0,
                 state: state as i32,
@@ -1225,9 +1235,9 @@ impl Server {
             match effect {
                 DecoBlastEffect::HurtMannequin { damage, knockback } => {
                     self.mannequin_hurt(id, ty, damage, by, Some(center));
-                    self.deco_push_at(i, knockback);
+                    self.deco_blast_pushes(i, knockback);
                 }
-                DecoBlastEffect::Push(knockback) => self.deco_push_at(i, knockback),
+                DecoBlastEffect::Push(knockback) => self.deco_blast_pushes(i, knockback),
                 DecoBlastEffect::BreakStand(compound) => {
                     let pos = nbtio::f64s::<3>(compound.get("Pos")).unwrap_or_default();
                     self.stand_broken(&compound, pos.map(|v| v.floor() as i32));
@@ -1544,7 +1554,7 @@ impl Server {
             let kp = (1.0 - reach.dist) * exposure * mult * (1.0 - res);
             let kb = crate::mobs::mth::normalize(to_eye).map(|v| v * kp);
             if living {
-                self.deco_push_at(i, kb);
+                self.deco_blast_pushes(i, kb);
             } else if kb.iter().any(|&v| v != 0.0) && !(k.frame() && flag(e, "Fixed")) {
                 let e = e.clone();
                 self.attached_kill_by(id, &e, None);
@@ -1615,6 +1625,13 @@ impl Server {
         }
         if v.iter().all(|x| x.is_finite()) && !self.deco.live[i].removed {
             self.push_live_entry(i, v);
+        }
+    }
+
+    /// A blast's push on registry entry `i`: none while it rides something.
+    fn deco_blast_pushes(&mut self, i: usize, v: [f64; 3]) {
+        if self.rides.vehicle_of(self.deco.live[i].id).is_none() {
+            self.deco_push_at(i, v);
         }
     }
 

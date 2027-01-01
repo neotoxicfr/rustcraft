@@ -21,7 +21,9 @@ serde = "1.0.229"
 hashbrown = { version = "0.17.1", features = ["rayon"] }
 # Fixed-seed hashing of the client's cache keys (the hasher hashbrown already uses).
 foldhash = { version = "0.2.0", default-features = false }
-ureq = "3.4.2"
+# ring instead of the default aws-lc: smaller, and no path of the build machine in the executable (`rc_data::tls`).
+ureq = { version = "3.6.1", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 ring = "0.17.14"
 getrandom = { version = "0.4.3", features = ["sys_rng"] }
 rand_core = "0.10.1"
@@ -44,7 +46,7 @@ mimalloc = { version = "0.1.52", default-features = false }
 smallvec = { version = "1.16.3", features = ["union"] }
 # Only the backends the client can pick (`gpu_backend.rs`: Vulkan, DX12; Metal kept for macOS):
 # the default OpenGL (gles: glow, EGL, GLSL output) and WebGPU backends are dead code here.
-wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "dx12", "vulkan", "metal", "wgsl"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "dx12", "vulkan", "metal", "wgsl"] }
 winit = "0.30.13"
 glam = { version = "0.34.1", features = ["bytemuck"] }
 bytemuck = { version = "1.25.2", features = ["derive"] }
@@ -56,15 +58,15 @@ rc-testdata = { path = "crates/rc-testdata" }
 rc-physics = { path = "crates/rc-physics" }
 png = "0.18.1"
 # The game's own shader compiler, judge of the shaders of packs (`rc-pack-shaders`); already in the tree through wgpu.
-libloading = "0.8.9"
+libloading = "0.9.1"
 # Reads the shaders of packs for our cards (`rc-pack-shaders`). Always the version `wgpu` draws with: it takes the modules.
-naga = { version = "30.0.2", default-features = false, features = ["spv-in"] }
+naga = { version = "31.0.1", default-features = false, features = ["spv-in"] }
 zip = { version = "9.0.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 rc-data = { path = "crates/rc-data" }
 rc-world = { path = "crates/rc-world" }
 rc-env = { path = "crates/rc-env" }
 rc-text = { path = "crates/rc-text" }
-rc-proto-v777 = { path = "crates/rc-proto-v777" }
+rc-packets = { path = "crates/rc-packets" }
 rc-audio = { path = "crates/rc-audio" }
 rc-commands = { path = "crates/rc-commands" }
 rc-datafix = { path = "crates/rc-datafix" }

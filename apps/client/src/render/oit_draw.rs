@@ -27,12 +27,9 @@ impl Renderer {
         oit.copies_of_packs = packs.map_or_else(Default::default, |packs| {
             let copy = |copy, image: &_| packs.bound(copy, &self.device, image);
             let [first, last] = oit.coefficients();
-            // Only two of the four are used, like in the game.
-            let gathered = [first, last, first, last, oit.bounds(), oit.accumulation()];
+            let gathered = [first, last, oit.bounds(), oit.accumulation()];
             crate::oit::CopiesOfPacks {
                 bounds: copy(FullScreen::Bounds, oit.bounds()),
-                cloud_depth: copy(FullScreen::CloudDepth, &self.depth),
-                water_depth: copy(FullScreen::WaterDepth, &self.depth),
                 cull: copy(FullScreen::Cull, oit.bounds()),
                 composite: packs.bound_to(FullScreen::Composite, &self.device, &gathered),
             }
@@ -44,11 +41,12 @@ impl Renderer {
                 &oit.layouts,
                 &self.terrain_res.layout,
                 &self.column_layout,
+                &self.backdrop.layout,
                 self.formats.entries().0,
                 self.shader_opts,
             ));
         }
-        self.sky.ensure_oit(&self.device, &oit.layouts);
+        self.backdrop.ensure_oit(&self.device, &oit.layouts);
         self.particles.ensure_oit(&self.device, &oit.layouts);
         self.weather.ensure_oit(&self.device, &oit.layouts);
         if let Some(e) = &mut self.entities {
@@ -82,32 +80,27 @@ impl Renderer {
 
     /// Stages of the improved transparency then composition (after the solids pass).
     /// Terrain in the terrain depth (boats' water mask included), elements in the
-    /// main depth, clouds in theirs; bounds culling after the first stage.
+    /// main depth, the clouds with them; bounds culling after the first stage.
     pub(super) fn draw_oit(&self, enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
         use crate::oit::Stage;
         let Some(oit) = &self.oit else { return };
-        let of_packs = self.pack_shaders.as_ref().map_or(0, |p| p.draws.len(Family::Entities, Layer::Last));
-        let mask = of_packs > 0 || self.entities.as_ref().is_some_and(|e| e.has_water_mask());
+        let mask = self.hides_water();
         let ts = |name| self.stamp(name, Role::Inner);
         let water_mask = |enc: &mut wgpu::CommandEncoder| {
             let mut pass = oit.begin_water_mask(enc, ts("transparency: water mask"));
-            pass.set_bind_group(0, &self.bind, &[]);
-            self.pack_draws(Family::Entities, Layer::Last, &mut pass);
-            if let Some(e) = &self.entities {
-                e.draw_water_mask(&mut pass);
-            }
+            self.draw_water_mask(&mut pass);
         };
         if mask {
             water_mask(enc);
         }
         let terrain_depth = if mask { oit.terrain_depth() } else { &self.depth };
-        let clouds = self.sky.has_clouds();
         for stage in Stage::ALL {
             let f = oit.frame(stage);
-            let [terrain, features, cloud_pass] = stage.pass_names();
+            let [terrain, features] = stage.pass_names();
             {
                 let mut pass = oit.begin(enc, stage, terrain_depth, true, terrain, ts(terrain));
                 pass.set_bind_group(0, &self.bind, &[]);
+                pass.set_bind_group(2, &self.backdrop.bind, &[]);
                 self.draw_translucent_terrain(&mut pass, stage, f);
             }
             {
@@ -118,12 +111,6 @@ impl Renderer {
             if stage == Stage::Bounds {
                 oit.cull(enc, &self.depth, ts("transparency: bounds culling"));
             }
-            if clouds {
-                let mut pass = oit.begin_clouds(enc, stage, ts(cloud_pass));
-                if !self.pack_draws(Family::Clouds, Layer::Stage(stage), &mut pass) {
-                    self.sky.draw_clouds_oit(&mut pass, f);
-                }
-            }
             // Main depth changed by the culling: water mask redone on it.
             if stage == Stage::Bounds && mask {
                 water_mask(enc);
@@ -133,7 +120,7 @@ impl Renderer {
     }
 
     /// Translucent elements (stage `f`): shadows, models, labels, texts, outlines, items,
-    /// cracks, particles, debug, then border and weather; group 0 (camera) bound. Their order shows nothing.
+    /// cracks, particles, debug, then border, weather and clouds; group 0 (camera) bound. Their order shows nothing.
     fn draw_translucent_features(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
@@ -175,6 +162,9 @@ impl Renderer {
         if !by_packs(Family::Weather, pass) {
             self.weather.draw_oit(pass, f);
         }
+        if !by_packs(Family::Clouds, pass) {
+            self.backdrop.draw_clouds_oit(pass, f);
+        }
     }
 }
 
@@ -185,6 +175,7 @@ fn terrain_oit_sets(
     layouts: &crate::oit::Layouts,
     camera: &wgpu::BindGroupLayout,
     column: &wgpu::BindGroupLayout,
+    backdrop: &wgpu::BindGroupLayout,
     vs_sorted: &str,
     opts: crate::terrain_shader::ShaderOpts,
 ) -> [crate::oit::Set; 2] {
@@ -194,7 +185,7 @@ fn terrain_oit_sets(
         &crate::terrain_shader::terrain(opts),
         include_str!("../terrain_oit.wgsl"),
     );
-    let groups = [Some(camera), Some(column)];
+    let groups = [Some(camera), Some(column), Some(backdrop)];
     let face_vs = opts.face_entry();
     let faces = [Some(instance_layout(face_vs))];
     let sorted = [Some(instance_layout(vs_sorted))];

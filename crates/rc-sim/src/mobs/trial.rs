@@ -9,12 +9,13 @@ use hashbrown::HashMap;
 use rc_data::PropKey;
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::{AddEntity, Meta};
+use rc_packets::entity::{AddEntity, Meta};
 
 use super::mob::{Ent, f64_of};
 use super::recent::vibration::Src;
 use super::spawn::{Group, Reason, SpawnPaths};
 use super::species::Kind;
+use crate::commands::loose_ents::Loose;
 use crate::nbtio;
 use crate::player::Stack;
 use crate::projectiles::{PKind, Pickup, Proj};
@@ -25,6 +26,7 @@ type P = [i32; 3];
 const CAGE: &str = "minecraft:mob_spawner";
 const TRIAL: &str = "minecraft:trial_spawner";
 const VAULT: &str = "minecraft:vault";
+const OMINOUS_ITEM_SPAWNER: &str = "minecraft:ominous_item_spawner";
 
 /// Block entity identifier of a spawner block (monster spawner, trial spawner, vault).
 pub(crate) fn spawner_block_id(be: Option<&Nbt>) -> Option<&str> {
@@ -61,7 +63,11 @@ pub(crate) struct OminousItem {
     pub(crate) id: i32,
     pub(crate) uuid: u128,
     pub(crate) pos: [f64; 3],
-    pub(crate) item: Stack,
+    /// Speed and turn a compound or a command gave it: it keeps them without ever moving.
+    pub(crate) vel: [f64; 3],
+    pub(crate) rot: [f32; 2],
+    /// What it releases; `None`: nothing, it only leaves.
+    pub(crate) item: Option<Stack>,
     pub(crate) after: i64,
     age: i64,
     /// Rank in the entity walk (`walk::next_rank`); released (removed after the walk).
@@ -70,6 +76,37 @@ pub(crate) struct OminousItem {
     pub(crate) kept: crate::common_fields::Kept,
     /// Clients holding it.
     pub(crate) observers: super::track::Observers,
+}
+
+impl OminousItem {
+    fn new(id: i32, uuid: u128, pos: [f64; 3], item: Option<Stack>, after: i64) -> OminousItem {
+        OminousItem {
+            id,
+            uuid,
+            pos,
+            vel: [0.0; 3],
+            rot: [0.0; 2],
+            item,
+            after,
+            age: 0,
+            rank: crate::walk::next_rank(),
+            removed: false,
+            kept: Default::default(),
+            observers: Default::default(),
+        }
+    }
+
+    /// The time already waited is not saved: read back, it waits its whole delay again.
+    fn load(id: i32, e: &Nbt) -> OminousItem {
+        let uuid = nbtio::uuid(e.get("UUID")).unwrap_or(0);
+        let item = e.get("item").and_then(Stack::from_nbt);
+        let after = nbtio::int(e, "spawn_item_after_ticks").unwrap_or(0);
+        let mut o = OminousItem::new(id, uuid, nbtio::entity_pos(e), item, after);
+        o.vel = nbtio::motion(e.get("Motion")).unwrap_or_default();
+        o.rot = nbtio::entity_rot(e);
+        o.kept = crate::common_fields::Kept::read(e);
+        o
+    }
 }
 
 /// Loot tables ejected by a configuration that names none (weight 1 each).
@@ -1251,9 +1288,7 @@ impl Server {
         let id = self.next_entity;
         let mut rng = super::jrand::JRand::from_time(i64::from(id));
         let uuid = (rng.next_long() as u128) << 64 | rng.next_long() as u64 as u128;
-        let rank = crate::walk::next_rank();
-        let (kept, observers) = Default::default();
-        let mut o = OminousItem { id, uuid, pos, item, after, age: 0, rank, removed: false, kept, observers };
+        let mut o = OminousItem::new(id, uuid, pos, Some(item), after);
         self.ominous_item_show(&mut o);
         self.mobs.spawners.blocks.items.push(o);
     }
@@ -1272,23 +1307,69 @@ impl Server {
         self.mobs.spawners.blocks.items = list;
     }
 
+    /// Ominous item spawner summoned from its compound. Without a delay nor an item, as `summon`
+    /// alone makes it, its first tick makes it leave.
+    pub(crate) fn ominous_item_summon(&mut self, e: &Nbt) -> i32 {
+        self.next_entity += 1;
+        let id = self.next_entity;
+        self.load_portal_cooldown(id, e);
+        let mut o = OminousItem::load(id, e);
+        // Drawn even when the compound has one, as by the game.
+        let drawn = self.end_uuid();
+        if e.get("UUID").is_none() {
+            o.uuid = drawn;
+        }
+        self.ominous_item_show(&mut o);
+        self.mobs.spawners.blocks.items.push(o);
+        id
+    }
+
+    /// Ominous item spawners read with the chunks `loaded` made live.
+    pub(crate) fn ominous_items_adopt(&mut self, loaded: &[(i32, i32)]) {
+        for c in loaded {
+            let Some(list) = self.entities.get_mut(c) else { continue };
+            let read: Vec<(i32, Nbt)> =
+                list.extract_if(.., |(_, e)| e.get("id").and_then(Nbt::as_str) == Some(OMINOUS_ITEM_SPAWNER)).collect();
+            if !read.is_empty() {
+                self.life.drop_chunks.insert(*c); // rewritten: they are gone in the meantime
+            }
+            for (id, e) in &read {
+                self.load_portal_cooldown(*id, e);
+                self.mobs.spawners.blocks.items.push(OminousItem::load(*id, e));
+                self.passengers_to_read(*id, nbtio::list(e.get("Passengers")));
+            }
+        }
+    }
+
+    /// Ominous item spawners to write into the entity chunks.
+    pub(crate) fn ominous_items_into_chunks(&self, by_chunk: &mut std::collections::BTreeMap<(i32, i32), Vec<Nbt>>) {
+        for o in self.mobs.spawners.blocks.items.iter().filter(|o| !o.removed && !self.rides.carried(o.id)) {
+            let b = block_of(o.pos);
+            by_chunk.entry((b[0] >> 4, b[2] >> 4)).or_default().push(self.loose_nbt(Loose::Ominous(o)));
+        }
+    }
+
+    /// Announces the ominous item spawner to the client, with the item it holds.
     fn ominous_item_pair(&self, o: &OminousItem) {
-        let id = o.id;
         let add = AddEntity {
-            id,
+            id: o.id,
             uuid: o.uuid,
-            kind: self.entity_kind_id("minecraft:ominous_item_spawner"),
+            kind: self.entity_kind_id(OMINOUS_ITEM_SPAWNER),
             pos: o.pos,
-            velocity: [0.0; 3],
-            pitch: 0.0,
-            yaw: 0.0,
+            velocity: super::track::lp_quantize(o.vel),
+            pitch: o.rot[1],
+            yaw: o.rot[0],
             head_yaw: 0.0,
             data: 0,
         };
         let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Add(Box::new(add))));
         let mut values = o.kept.announced_data(o.kept.shared_flags(0));
-        values.push((8, Meta::Item(self.net(Some(&o.item)))));
-        let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Data { id, values }));
+        if o.item.is_some() {
+            values.push((8, Meta::Item(self.net(o.item.as_ref()))));
+        }
+        if !values.is_empty() {
+            let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Data { id: o.id, values }));
+        }
     }
 
     /// The ominous item spawners as their own walk (tests).
@@ -1326,13 +1407,16 @@ impl Server {
             let ticking = self.entity_ticks_at(o.pos);
             if self.meet(&mut o.rank, ticking, crate::walk::Fam::Ominous) == crate::walk::Meet::Tick {
                 o.age += 1;
-                if o.age == o.after - 36 {
+                if o.age == o.after.wrapping_sub(36) {
                     let at = center(block_of(o.pos));
                     self.world_sound("minecraft:block.trial_spawner.about_to_spawn_item", 6, at, 1.0, 1.0);
                 }
                 if o.age >= o.after {
-                    self.ominous_item_release(o);
+                    if let Some(item) = o.item.take() {
+                        self.ominous_item_release(o, item);
+                    }
                     o.removed = true;
+                    self.game_event_src("minecraft:entity_die", o.pos, Some(Src::Other), None);
                 }
             }
         }
@@ -1350,70 +1434,56 @@ impl Server {
         self.tell_gone(&gone.iter().map(|o| (o.id, o.observers)).collect::<Vec<_>>());
     }
 
-    /// Item dropped (item entity) or shot downward (arrows, lingering potions, charges).
-    fn ominous_item_release(&mut self, o: &OminousItem) {
-        let short = o.item.id.trim_start_matches("minecraft:").to_owned();
-        let one = o.item.clone();
+    /// Whole stack dropped (item entity), or one item of it shot downward (arrows, potions, charges,
+    /// rockets, trident).
+    fn ominous_item_release(&mut self, o: &OminousItem, stack: Stack) {
         let bp = block_of(o.pos);
-        let projectile = matches!(
-            short.as_str(),
-            "arrow"
-                | "tipped_arrow"
-                | "spectral_arrow"
-                | "snowball"
-                | "egg"
-                | "splash_potion"
-                | "lingering_potion"
-                | "experience_bottle"
-                | "trident"
-                | "fire_charge"
-                | "wind_charge"
-        );
-        if !projectile {
-            self.spawn_item(o.pos, [0.0; 3], one, 0);
-        } else {
-            let (kind, pow, unc, ev) = match short.as_str() {
-                "arrow" | "tipped_arrow" => (PKind::Arrow, 1.1f32, 6.0f32, None),
-                "spectral_arrow" => (PKind::SpectralArrow, 1.1, 6.0, None),
-                "snowball" => (PKind::Snowball, 1.1, 6.0, None),
-                "egg" => (PKind::Egg, 1.1, 6.0, None),
-                "splash_potion" => (PKind::SplashPotion, 1.1 * 1.25, 6.0 * 0.5, None),
-                "lingering_potion" => (PKind::LingeringPotion, 1.1 * 1.25, 6.0 * 0.5, None),
-                "experience_bottle" => (PKind::XpBottle, 1.1 * 1.25, 6.0 * 0.5, None),
-                "trident" => (PKind::Trident, 1.1, 6.0, None),
-                "fire_charge" => (PKind::SmallFireball, 1.0, 6.666_666_5, Some(1018)),
-                _ => (PKind::WindCharge, 1.0, 6.666_666_5, Some(1051)),
-            };
-            if let Some(e) = ev {
-                self.level_event(e, bp, 0);
+        if let Some(kind) = crate::projectiles::dispense::projectile_of(&stack.id) {
+            // Shot like a dispenser would, with the first shot among the item's behaviours; without
+            // one, the usual shot and no sound.
+            use crate::projectiles::dispense::Shot;
+            let list = self.dispense_list(&stack);
+            let of_item = list.as_deref().and_then(serde_json::Value::as_array).and_then(|l| {
+                l.iter().find(|b| b["type"].as_str().is_some_and(|t| crate::resource_id::id_eq(t, "minecraft:shoot_projectile")))
+            });
+            let shot = of_item.map_or(Shot::DEFAULT, Shot::read);
+            if let Some(sound) = of_item.and_then(|b| b.get("sound"))
+                && let Some(name) = crate::sound_word::sound_word(&sound["sound"])
+            {
+                let rng = &mut self.mobs.rng;
+                let volume = crate::ench_fx::sample(&sound["volume"], rng);
+                let pitch = crate::ench_fx::sample(&sound["pitch"], rng);
+                self.play_sound(&name, 6, o.pos, volume, pitch);
             }
-            let id = self.proj_new_id();
-            let mut pr = Proj::new(kind, id, o.pos, one.clone());
+            let one = Stack { count: 1, ..stack };
+            let mut pr = match kind {
+                PKind::Arrow | PKind::SpectralArrow => self.new_arrow(o.pos, &one, None),
+                PKind::Trident => self.new_trident(o.pos, &one),
+                PKind::Firework => self.new_firework(o.pos, one.clone(), None, true),
+                _ => {
+                    let id = self.proj_new_id();
+                    Proj::new(kind, id, o.pos, one.clone())
+                }
+            };
             pr.owner = Some(o.uuid);
+            // An arrow or a trident whose author is an ominous item spawner is never picked up,
+            // not even in creative.
+            pr.pickup = Pickup::Disallowed;
             if matches!(kind, PKind::SmallFireball | PKind::WindCharge) {
                 // Noisy direction (triangular 0.11485) before the shot.
                 let r = &mut self.mobs.rng;
                 let _ = (r.triangle(0.0, 0.114_85), r.triangle(-1.0, 0.114_85), r.triangle(0.0, 0.114_85));
-                if kind == PKind::WindCharge {
-                    pr.accel = 0.0;
-                }
             }
-            if kind.arrow_like() {
-                pr.pickup = Pickup::Allowed;
-                if kind == PKind::Arrow {
-                    let color = if crate::items::component(&one, "minecraft:potion_contents").is_some() {
-                        crate::projectiles::hits::potion_color(&one)
-                    } else {
-                        -1
-                    };
-                    pr.set_meta(11, Meta::Int(color));
-                }
-            } else {
+            if kind == PKind::WindCharge {
+                pr.accel = 0.0; // and it has no item data
+            } else if !kind.arrow_like() {
                 let net = self.net(Some(&one));
                 pr.set_meta(8, Meta::Item(net));
             }
-            pr.shoot([0.0, -1.0, 0.0], pow, unc);
-            self.proj_add(pr);
+            pr.shoot([0.0, -1.0, 0.0], shot.power, shot.uncertainty);
+            self.proj_spawn(pr, &one);
+        } else {
+            self.spawn_item_random(o.pos, stack, 0);
         }
         self.level_event(3021, bp, 1);
         self.game_event_src("minecraft:entity_place", o.pos, None, None);
@@ -1907,18 +1977,7 @@ mod tests {
     fn ominous_arrow_first_tick_on_next_server_tick() {
         let Some((mut p, dir)) = probe("g4f07b-ominous") else { return };
         let item = Stack { id: "minecraft:arrow".into(), count: 1, components: None };
-        let o = OminousItem {
-            id: 9_000_100,
-            uuid: 9_000_100,
-            pos: [216.5, -55.0, 214.5],
-            item,
-            after: 1,
-            age: 0,
-            rank: crate::walk::next_rank(),
-            removed: false,
-            observers: Default::default(),
-            kept: Default::default(),
-        };
+        let o = OminousItem::new(9_000_100, 9_000_100, [216.5, -55.0, 214.5], Some(item), 1);
         p.s.mobs.spawners.blocks.items.push(o);
         p.s.game_tick();
         p.s.tick += 1;

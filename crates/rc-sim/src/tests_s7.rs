@@ -5,7 +5,7 @@
 use std::sync::{Arc, OnceLock};
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::container::FingerprintedStack;
+use rc_packets::container::FingerprintedStack;
 
 use crate::datapack::DataPack;
 use crate::effects::Inst;
@@ -126,6 +126,19 @@ fn brewing_recipes() {
     assert_eq!(stations::brew_output(r).id, "minecraft:splash_potion");
     let r = w.st.brew(&w.items, &water, &st("blaze_powder", 1)).expect("water + blaze powder");
     assert_eq!(crate::potions::potion_of(&stations::brew_output(r)).as_deref(), Some("minecraft:mundane"));
+    // An ice ball gives the freezing potion, redstone the long one (since 26.4.1).
+    let mut cold = awk.clone();
+    for (reagent, id, name) in [
+        ("ice_ball", "minecraft:potion", "minecraft:freezing"),
+        ("redstone", "minecraft:potion", "minecraft:long_freezing"),
+        ("gunpowder", "minecraft:splash_potion", "minecraft:long_freezing"),
+        ("dragon_breath", "minecraft:lingering_potion", "minecraft:long_freezing"),
+    ] {
+        cold = stations::brew_output(w.st.brew(&w.items, &cold, &st(reagent, 1)).unwrap_or_else(|| panic!("{reagent}")));
+        assert_eq!((cold.id.as_str(), crate::potions::potion_of(&cold).as_deref()), (id, Some(name)), "{reagent}");
+    }
+    let r = w.st.brew(&w.items, &water, &st("ice_ball", 1)).expect("water + ice ball");
+    assert_eq!(crate::potions::potion_of(&stations::brew_output(r)).as_deref(), Some("minecraft:mundane"));
     assert!(w.st.brew(&w.items, &awk, &st("nether_wart", 1)).is_none());
     assert!(w.st.is_reagent(&w.items, &st("nether_wart", 3)));
     assert!(w.st.is_potion_input(&w.items, &st("glass_bottle", 1)));
@@ -145,6 +158,28 @@ fn effect_update_keeps_hidden() {
     assert!(!a.update(&Inst::new("minecraft:speed", 10, 0)));
     let n = a.to_nbt();
     assert_eq!(Inst::from_nbt(&n), Some(a));
+}
+
+/// Every potion of the registry acts, but the four that have no effect; the freezing ones last 45
+/// and 90 seconds.
+#[test]
+fn every_potion_of_the_registry_has_its_effects() {
+    let Some(data) = rc_testdata::version_data() else { return };
+    let potions = data.registry("minecraft:potion").expect("potions").shared();
+    let idle: Vec<&str> =
+        potions.iter().map(|p| &**p).filter(|p| crate::potions::potion_effects(p).is_empty()).collect();
+    assert_eq!(idle, ["minecraft:water", "minecraft:mundane", "minecraft:thick", "minecraft:awkward"]);
+    // The same as those the client shows, taken from the game.
+    let effects = data.registry("minecraft:mob_effect").expect("effects").shared();
+    for (id, shown) in potions.iter().zip(&data.potions) {
+        let shown: Vec<_> =
+            shown.iter().map(|e| (&*effects[usize::from(e.effect)], e.duration, i32::from(e.amplifier))).collect();
+        assert_eq!(crate::potions::potion_effects(id), shown, "{id}");
+    }
+    assert_eq!(data.potions.len(), potions.len());
+    let one = |id: &str| crate::potions::potion_effects(id).to_vec();
+    assert_eq!(one("minecraft:freezing"), [("minecraft:freezing", 900, 0)]);
+    assert_eq!(one("minecraft:long_freezing"), [("minecraft:freezing", 1800, 0)]);
 }
 
 #[test]

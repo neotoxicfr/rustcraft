@@ -75,7 +75,7 @@ fn write_pack(world: &std::path::Path) {
     for d in ["data/gt/test_instance", "data/gt/structure"] {
         std::fs::create_dir_all(pack.join(d)).expect("pack folders");
     }
-    std::fs::write(pack.join("pack.mcmeta"), r#"{"pack":{"pack_format":121,"description":"gt"}}"#).expect("meta");
+    std::fs::write(pack.join("pack.mcmeta"), r#"{"pack":{"pack_format":129,"description":"gt"}}"#).expect("meta");
     let tests = [
         ("accept", r#"{"type":"block_based","environment":"minecraft:default","structure":"gt:accept","max_ticks":20}"#),
         (
@@ -83,6 +83,10 @@ fn write_pack(world: &std::path::Path) {
             r#"{"type":"block_based","environment":{"type":"game_rules","rules":{"advance_time":false}},"structure":"gt:fail","max_ticks":20}"#,
         ),
         ("nofn", r#"{"type":"function","function":"gt:nope","environment":"minecraft:default","structure":"minecraft:empty","max_ticks":5}"#),
+        (
+            "byhand",
+            r#"{"type":"block_based","environment":"minecraft:default","structure":"gt:accept","max_ticks":20,"manual_only":true}"#,
+        ),
     ];
     for (name, body) in tests {
         std::fs::write(pack.join(format!("data/gt/test_instance/{name}.json")), body).expect("test instance");
@@ -94,8 +98,8 @@ fn write_pack(world: &std::path::Path) {
 }
 
 fn world(tag: &str) -> W {
-    let data = Arc::new(rc_testdata::version_data().expect("G3-F06: 26.3 data cache missing"));
-    assert!(crate::registries::client_jar(&data).is_some(), "G3-F06: 26.3 client jar missing");
+    let data = Arc::new(rc_testdata::version_data().expect("G3-F06: game data cache missing"));
+    assert!(crate::registries::client_jar(&data).is_some(), "G3-F06: client jar missing");
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-g3f06-{tag}-{}", std::process::id())));
     let mut nw = crate::newworld::NewWorld::new(tag);
     nw.seed = 7;
@@ -160,7 +164,7 @@ impl W {
 
     fn action(&mut self, at: [i32; 3], action: i32, test: Option<&str>) -> Vec<Event> {
         let mut w = Vec::new();
-        rc_proto_v777::special::write_test_instance_action(&mut w, BlockPos::new(at[0], at[1], at[2]), action, test, [1, 1, 1], 0, false);
+        rc_packets::special::write_test_instance_action(&mut w, BlockPos::new(at[0], at[1], at[2]), action, test, [1, 1, 1], 0, false);
         let id = self.p.s.peer.ids().test_instance_block_action;
         assert!(self.p.s.tech_packet(id, &mut Reader::new(&w)), "packet not consumed");
         self.p.take_events()
@@ -206,6 +210,19 @@ fn run_always_pass_lays_out_ticks_and_reports() {
     assert_eq!(w.data(FIRST).status, 2, "finished");
     assert_eq!(w.name(wall), "minecraft:air", "barriers removed after the pass");
     assert!(w.p.s.cmd.tests.runner.as_ref().is_none_or(|r| r.ticked_len() == 0), "nothing left to tick");
+}
+
+/// A test meant for a run by hand stays out as soon as another one is asked for, and runs when it is
+/// alone. Before: it ran with the others.
+#[test]
+fn a_manual_test_only_runs_when_alone() {
+    let mut w = world("manual");
+    for (pattern, count) in [("gt:byhand", "1"), ("gt:*", "3"), ("gt:?yhand", "1")] {
+        assert!(w.cmd(&format!("test run {pattern}")), "{pattern}");
+        let chats = w.chats();
+        let running = chats.iter().find(|c| key(c).as_deref() == Some("commands.test.run.running")).expect("running");
+        assert!(plain(running).contains(count), "{pattern}: {}", plain(running));
+    }
 }
 
 /// Block-based test from a data pack (its template read from the pack): the start block powers

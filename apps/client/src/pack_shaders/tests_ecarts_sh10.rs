@@ -228,6 +228,7 @@ fn picture(
             format,
             usage,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
     };
     let drawn = wgpu::TextureUsages::RENDER_ATTACHMENT;
@@ -409,7 +410,9 @@ fn faces_have_the_corners_and_the_colours_of_the_game() {
         g.fill(40.0, 25.0, 10.0, 20.0, 0xff00_0001);
         g.fill_gradient(1.0, 2.0, 5.0, 8.0, 0x4011_2233, 0x80aa_bbcc);
     });
-    let [("gui", None, face)] = found.as_slice() else { panic!("one draw for all that follows and looks alike") };
+    let [("gui_default", None, face)] = found.as_slice() else {
+        panic!("one draw for all that follows and looks alike")
+    };
     assert_eq!(face.len(), 12);
     let from_the_bottom = [[40.0, 25.0], [40.0, 20.0], [10.0, 20.0], [10.0, 25.0]];
     assert_eq!(corners(&face[..4]), from_the_bottom);
@@ -422,7 +425,7 @@ fn faces_have_the_corners_and_the_colours_of_the_game() {
 
     // 0.3 is 76.5 of 255.
     let found = screen.faces(|g| g.vignette_rgb([0.3, 0.0, 1.0]));
-    let [("vignette", None, face)] = found.as_slice() else { panic!("{found:?}") };
+    let [("gui_vignette", None, face)] = found.as_slice() else { panic!("{found:?}") };
     assert_eq!(face[0].color, [76, 0, 255, 255]);
     assert_eq!(corners(face), around([0.0, 0.0, 800.0, 450.0]));
     assert_eq!([0, 1, 2, 3].map(|i| face[i].uv), part(WHOLE, WHOLE));
@@ -435,9 +438,9 @@ fn faces_have_the_corners_and_the_colours_of_the_game() {
         g.text_highlight(0.0, 0.0, 9.0, 9.0, true);
     });
     let expected = [
-        "crosshair",
+        "gui_crosshair",
         "gui_nausea_overlay",
-        "mojang_logo",
+        "gui_mojang_logo",
         "gui_opaque_textured_background",
         "gui_textured",
         "gui_invert",
@@ -642,6 +645,7 @@ fn overlays_are_drawn_like_ours_in_their_place() {
             format: FORMAT,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let sheet = sheet.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
@@ -687,10 +691,10 @@ fn overlays_are_drawn_like_ours_in_their_place() {
                 gui.game_overlays(queue, 0, &[GuiOverlay::Nausea(0.5), GuiOverlay::Portal(0.5)]);
             })
         };
-        assert_eq!(order(true, false), ["vignette", "gui_nausea_overlay", "gui_textured", "gui"]);
-        assert_eq!(order(true, true), ["vignette", "gui_nausea_overlay", "gui_textured", "gui"]);
-        assert_eq!(order(false, false), ["vignette", "gui"], "a screen alone");
-        assert_eq!(order(false, true), ["vignette", "gui"], "a screen alone, blurred");
+        assert_eq!(order(true, false), ["gui_vignette", "gui_nausea_overlay", "gui_textured", "gui_default"]);
+        assert_eq!(order(true, true), ["gui_vignette", "gui_nausea_overlay", "gui_textured", "gui_default"]);
+        assert_eq!(order(false, false), ["gui_vignette", "gui_default"], "a screen alone");
+        assert_eq!(order(false, true), ["gui_vignette", "gui_default"], "a screen alone, blurred");
     }
 }
 
@@ -741,6 +745,7 @@ fn the_veil_of_the_portal_follows_its_file() {
             format: FORMAT,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = sheet.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
@@ -867,7 +872,7 @@ fn the_panorama_is_drawn_like_ours() {
                 gui.fill(0.0, 0.0, 10.0, 10.0, 0);
                 gui.game_panorama_veil();
             });
-            assert_eq!(names, ["gui_textured", "gui"]);
+            assert_eq!(names, ["gui_textured", "gui_default"]);
             let Screen { gui, packs, up, .. } = &mut screen;
             let values = FrameValues { size: (W, H), ..Default::default() };
             packs.begin(&values, None);
@@ -918,7 +923,7 @@ fn the_sky_of_the_end_goes_to_the_portals() {
         sky(&mut screen.gui);
         let (found, _) = screen.draw();
         let names: Vec<&str> = screen.gui.recorded_faces().iter().map(|(name, ..)| *name).collect();
-        assert_eq!(names, ["end_portal", "gui"]);
+        assert_eq!(names, ["end_portal_gui", "gui_default"]);
         check(card.0, &found, expected);
 
         // Of the shapes, only the sky is the pack's: no atlas.
@@ -1158,7 +1163,7 @@ fn models_are_seen_through_an_image() {
             let faces = theirs.gui.recorded_faces();
             assert_eq!(
                 faces.iter().map(|face| face.0).collect::<Vec<_>>(),
-                ["gui", "gui_textured_premultiplied_alpha", "gui"]
+                ["gui_default", "gui_textured_premultiplied_alpha", "gui_default"]
             );
             assert_eq!(corners(&faces[1].2), around([30.0, 40.0, 49.0, 70.0]));
             assert!(faces[1].2.iter().all(|vertex| vertex.color == WHITE));
@@ -1276,7 +1281,7 @@ fn the_pie_chart_and_the_banner_are_images_too() {
                 let (found, _) = theirs.draw();
                 let names: Vec<_> = theirs.gui.recorded_faces().iter().map(|face| face.0).collect();
                 let image = "gui_textured_premultiplied_alpha";
-                assert_eq!(names, ["gui", image, "gui", image], "{what}");
+                assert_eq!(names, ["gui_default", image, "gui_default", image], "{what}");
                 let k = ours.scale;
                 let over = |x: u32, y: u32| (140 * k..160 * k).contains(&x) && (150 * k..170 * k).contains(&y);
                 assert_eq!(texel(&found, 150 * k, 160 * k), GREEN, "{what}: what comes next is over the chart");

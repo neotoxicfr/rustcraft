@@ -19,7 +19,7 @@ use crate::player::Stack;
 use crate::progress::pred::{Ctx as PCtx, Who};
 
 fn world(tag: &str) -> crate::blocks::probe::Probe {
-    let data = Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-g6f17-{tag}-{}", std::process::id())));
     let mut w = crate::newworld::NewWorld::new(tag);
     w.preset = crate::newworld::Preset::Flat;
@@ -458,7 +458,7 @@ fn loot_entries_and_providers() {
         }
     }
     // Arithmetic fixed by G3-F08, kept: divisor read first (zero: NaN, the dividend not drawn),
-    // ceiling through a saturated integer, 32-bit division wrapping, binomial refusing NaN.
+    // ceiling through a saturated integer, 32-bit division refusing to overflow, binomial refusing NaN.
     let mut a = crate::mobs::jrand::JRand::new(3);
     let b = crate::mobs::jrand::JRand::new(3);
     let m = json!({"type": "minecraft:mod", "left": {"type": "minecraft:uniform", "min": 0, "max": 1}, "right": 0});
@@ -469,8 +469,16 @@ fn loot_entries_and_providers() {
     if loot.float(&json!({"type": "minecraft:ceil", "input": 3.0e9}), &ctx, &mut a) != 2_147_483_647.0 {
         fails.push("ceil saturated".into());
     }
-    if loot.int(&json!({"type": "minecraft:div", "left": i32::MIN, "right": -1}), &ctx, &mut a) != i32::MIN {
-        fails.push("int division wrapping".into());
+    if loot.int_checked(&json!({"type": "minecraft:div", "left": i32::MIN, "right": -1}), &ctx, &mut a).is_ok() {
+        fails.push("int division overflowing".into());
+    }
+    // Bounds the wrong way round: the lower one wins.
+    for (limit, want) in [(json!({"min": 5, "max": 2}), 5), (json!({"min": 2, "max": 5}), 5), (json!({"max": 3}), 3), (json!({"min": 9}), 9)] {
+        let f = json!({"type": "minecraft:limit_count", "limit": limit});
+        let got = loot.apply(&f, stack("minecraft:stone", 7), &ctx, &mut a).count;
+        if got != want {
+            fails.push(format!("limit_count {limit}: {got}, expected {want}"));
+        }
     }
     let bin = json!({"type": "minecraft:binomial", "n": 3, "p": {"type": "minecraft:div", "left": 0, "right": 0}});
     if loot.int_checked(&bin, &ctx, &mut a).is_ok() {

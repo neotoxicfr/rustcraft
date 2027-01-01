@@ -25,8 +25,8 @@
                                 hover_event: {
                                     components: {
                                         "minecraft:tooltip_display": {
-                                            hide_tooltip: 0b,
-                                            hidden_components: ["minecraft:dyed_color"]
+                                            hidden_components: ["minecraft:dyed_color"],
+                                            hide_tooltip: 0b
                                         },
                                         "minecraft:dyed_color": 1b
                                     },

@@ -46,7 +46,6 @@
                         }
                     }
                 ],
-                "minecraft:can_place_on": {predicates: [{blocks: "minecraft:chain"}, {blocks: 5}]},
                 "minecraft:container": [
                     {
                         item: {
@@ -57,9 +56,11 @@
                         slot: 0
                     }
                 ],
+                "minecraft:can_place_on": {predicates: [{blocks: "minecraft:chain"}, {blocks: 5}]},
                 "minecraft:can_break": {
                     predicates: [{blocks: "minecraft:chain"}, {blocks: ["minecraft:chain", "#minecraft:logs"]}]
                 },
+                "minecraft:consumable": {consume_seconds: 1.6f, on_consume_effects: []},
                 "minecraft:charged_projectiles": [
                     {
                         count: 8,
@@ -67,7 +68,6 @@
                         id: "minecraft:chain"
                     }
                 ],
-                "minecraft:consumable": {consume_seconds: 1.6f, on_consume_effects: []},
                 "minecraft:entity_data": {
                     Type: "birch",
                     attributes: [{id: "minecraft:luck"}],

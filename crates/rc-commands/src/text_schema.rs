@@ -370,7 +370,7 @@ fn action(v: &Nbt, of: impl FnOnce(&str, &[(String, Nbt)], &mut Gathered) -> boo
     };
     let mut all = Gathered::default();
     all.fields.push(("action".to_owned(), Nbt::String(name.clone())));
-    if of(name, map, &mut all) { all.finish() } else { Read::err(format!("Unknown element name:{name}")) }
+    if of(name, map, &mut all) { all.finish() } else { Read::err(format!("Unknown element name: {name}")) }
 }
 
 fn click_event(v: &Nbt, d: Known<'_>) -> Read {

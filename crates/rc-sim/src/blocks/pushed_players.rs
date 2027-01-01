@@ -76,9 +76,12 @@ impl Server {
     fn move_installed_player(&mut self, d: [f64; 3]) {
         let room = self.room_for_player();
         let step = self.player_attribute("minecraft:step_height");
-        let moved = collide::resolve(&self.world_for_room(room), &self.player_aabb(), d, self.on_ground, step);
+        let room = self.world_for_room(room);
+        let world = self.met_by_player(&room, self.pos);
+        let moved = collide::resolve(&world, &self.player_aabb(), d, self.on_ground, step);
         self.pos = std::array::from_fn(|k| self.pos[k] + moved[k]);
         self.last_good = self.pos;
+        self.life.attrs.motion.replay(moved);
     }
 
     /// The push of a piston: at most 0.51 block per axis and per tick, its collisions, then the effects

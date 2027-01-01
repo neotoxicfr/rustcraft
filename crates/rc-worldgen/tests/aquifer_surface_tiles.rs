@@ -147,8 +147,8 @@ fn sharing_guard_refuses_levels_that_depend_on_how_they_are_read() {
     const PRODUCT_OF_NOISES: &str = r#"{"type":"minecraft:mul",
         "left":{"type":"minecraft:noise","noise":"minecraft:erosion","xz_scale":0.25,"y_scale":0.0},
         "right":{"type":"minecraft:noise","noise":"minecraft:ridge","xz_scale":0.25,"y_scale":0.0}}"#;
-    const CACHE_OVER_INTERPOLATION: &str = r#"{"type":"minecraft:cache","input":{"type":"minecraft:interpolated",
-        "cell_size_xz":4,"cell_size_y":8,"input":{"type":"minecraft:noise","noise":"minecraft:cave_cheese",
+    const CACHE_OVER_INTERPOLATION: &str = r#"{"type":"minecraft:cache","input":{"type":"minecraft:upscale",
+        "x":{"mode":"interpolate_linear","cell_size":4},"y":{"mode":"interpolate_linear","cell_size":8},"z":{"mode":"interpolate_linear","cell_size":4},"input":{"type":"minecraft:noise","noise":"minecraft:cave_cheese",
         "xz_scale":1.0,"y_scale":0.6666666666666666}}}"#;
     let top_surface = |density: &str, upper_bound: &str| {
         format!(

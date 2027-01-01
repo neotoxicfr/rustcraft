@@ -1,5 +1,4 @@
 {
-    Status: "minecraft:terrain",
     zPos: 0,
     entities: [
         {
@@ -30,8 +29,7 @@
                                             drop_chances: {saddle: 2.0f},
                                             equipment: {saddle: {count: 1, id: "minecraft:saddle"}},
                                             id: "minecraft:donkey",
-                                            saddle: {count: 1, id: "minecraft:saddle"},
-                                            Saddle: 1b
+                                            saddle: {count: 1, id: "minecraft:saddle"}
                                         }
                                     },
                                     id: "minecraft:donkey_spawn_egg"
@@ -82,7 +80,7 @@
                                             VillagerProfession: 3,
                                             Xp: 0,
                                             VillagerData: {
-                                                profession: "minecraft:cleric",
+                                                profession: "minecraft:armorer",
                                                 level: 1,
                                                 type: "minecraft:plains"
                                             },
@@ -135,10 +133,12 @@
             id: "minecraft:chest_minecart"
         }
     ],
+    retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:terrain"},
     hasLegacyStructureData: 1b,
     block_ticks: [],
     DataVersion: 99,
     xPos: 0,
     CarvingMasks: {},
-    fluid_ticks: []
+    fluid_ticks: [],
+    status: "minecraft:noise_biomes"
 }

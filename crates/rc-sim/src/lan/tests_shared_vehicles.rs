@@ -208,7 +208,7 @@ fn passengers_told(p: &Probe, packets: &Receiver<Vec<u8>>, vehicle: i32) -> Vec<
         .filter(|b| super::tests_g3f05::id_of(b) == id)
         .filter_map(|b| {
             let (v, riders) =
-                rc_proto_v777::entity::read_passengers(&mut rc_proto::Reader::new(super::tests_g3f05::body(&b)))
+                rc_packets::entity::read_passengers(&mut rc_proto::Reader::new(super::tests_g3f05::body(&b)))
                     .expect("passengers read back");
             (v == vehicle).then_some(riders)
         })

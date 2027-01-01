@@ -1,0 +1,8 @@
+# A fishing rod: how long a bite takes, what is caught, the experience, the wear.
+before = "../../before/items.txt"
+
+# A stronger lure.
+[fault]
+scene = "rod"
+replace = 'lure:1'
+by = 'lure:2'

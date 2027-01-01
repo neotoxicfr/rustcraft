@@ -308,13 +308,13 @@ impl Server {
         let (name, value) = self.compute_eval(s, p, seg, &ctx_kind, float)?;
         let invalid = |v: String| {
             Fail(match &name {
-                Some(id) => tr!("command.compute.result.named.invalid", id.clone(), v),
-                None => tr!("command.compute.result.unnamed.invalid", v),
+                Some(id) => tr!("commands.compute.result.named.invalid", id.clone(), v),
+                None => tr!("commands.compute.result.unnamed.invalid", v),
             })
         };
         let exact = |result: i32| match &name {
-            Some(id) => tr!("command.compute.result.named.exact", id.clone(), result),
-            None => tr!("command.compute.result.unnamed.exact", result),
+            Some(id) => tr!("commands.compute.result.named.exact", id.clone(), result),
+            None => tr!("commands.compute.result.unnamed.exact", result),
         };
         if !float {
             let result = value.map_err(invalid)? as i32;
@@ -331,8 +331,8 @@ impl Server {
             exact(result)
         } else {
             match &name {
-                Some(id) => tr!("command.compute.result.named.rounded", id.clone(), jf(original), result),
-                None => tr!("command.compute.result.unnamed.rounded", jf(original), result),
+                Some(id) => tr!("commands.compute.result.named.rounded", id.clone(), jf(original), result),
+                None => tr!("commands.compute.result.unnamed.rounded", jf(original), result),
             }
         };
         self.ok(s, msg);

@@ -103,7 +103,7 @@ fn water_poured_on_lit_candles_puts_them_out() {
     assert_eq!(name_at(&p, at), "minecraft:candle[candles=3,lit=false,waterlogged=true]");
     let put_out = p.s.data.registry_id("minecraft:sound_event", "minecraft:block.candle.extinguish").expect("sound") as i32;
     let heard = p.take_events().iter().any(|e| match e {
-        rc_client::Event::Sound(s) => s.sound == rc_proto_v777::play::SoundRef::Id(put_out),
+        rc_client::Event::Sound(s) => s.sound == rc_packets::play::SoundRef::Id(put_out),
         _ => false,
     });
     assert!(heard, "candle put-out sound");
@@ -328,13 +328,11 @@ fn break_stand(p: &mut Probe, id: i32) {
     assert!(p.s.deco_nbt(id).is_none(), "stand still standing");
 }
 
-/// A level 10 player breaks an armor stand 3 blocks from a catalyst. The game names the player
-/// as the dead, so the catalyst takes the player's 70 points as charges at the stand; a second
-/// stand broken next to another catalyst then blooms nothing, and the player's own death, far
-/// from both, drops no orb. Before, the first catalyst bloomed with nothing and the death
-/// dropped the orbs.
+/// A level 10 player breaks an armor stand 3 blocks from a catalyst: the stand is its own dead, the
+/// catalyst blooms with nothing to give and the player keeps its experience, dropped at its own
+/// death. Until 26.3, the game named the player as the dead: the catalyst took its 70 points.
 #[test]
-fn a_stand_broken_by_the_player_gives_the_players_experience_to_a_catalyst() {
+fn a_stand_broken_by_the_player_leaves_the_player_its_experience() {
     let Some((mut p, _dir)) = probe("catalyst-stand-player") else { return };
     let (first, second) = ([110, -59, 110], [120, -59, 110]);
     p.run("setblock 110 -59 110 minecraft:sculk_catalyst\nsetblock 120 -59 110 minecraft:sculk_catalyst\n");
@@ -344,67 +342,40 @@ fn a_stand_broken_by_the_player_gives_the_players_experience_to_a_catalyst() {
     p.s.pos = [113.5, -59.0, 112.5];
     break_stand(&mut p, near_first);
     assert_eq!(name_at(&p, first), "minecraft:sculk_catalyst[bloom=true]");
-    let cursors = p.s.be_get(first).and_then(|be| be.get("cursors").cloned());
-    let charge = Nbt::Compound(vec![("pos".into(), Nbt::IntArray(vec![113, -59, 110])), ("charge".into(), Nbt::Int(70))]);
-    assert_eq!(cursors, Some(Nbt::List(vec![charge])), "the player's 70 points, at the stand");
+    assert!(catalyst_charges(&p, first).is_empty(), "nothing to give");
     p.s.pos = [122.5, -59.0, 112.5];
     break_stand(&mut p, near_second);
-    assert_eq!(name_at(&p, second), "minecraft:sculk_catalyst[bloom=false]", "the experience is already taken");
-    assert!(catalyst_charges(&p, second).is_empty());
+    assert_eq!(name_at(&p, second), "minecraft:sculk_catalyst[bloom=true]", "each stand is its own dead");
     p.s.pos = [102.5, -59.0, 129.5];
     p.s.life.orbs.clear();
     let src = p.s.server_source();
     assert!(p.s.perform(src, "kill @p").0, "kill refused");
     assert!(p.s.life.vit.dead, "the player did not die");
-    assert!(p.s.life.orbs.is_empty(), "the player's experience went to the catalyst: no orb");
+    assert!(!p.s.life.orbs.is_empty(), "the player's experience is still its own");
 }
 
-/// A blast's author is the dead the catalysts hear for the decorations it destroys. Without an
-/// author, an item frame is not heard and an armor stand blooms the catalyst with nothing to
-/// give. The player's blast gives the player's 70 points; a creeper's blast gives its 5 points,
-/// and its own death later drops no orb. Before, no blast ever reached a catalyst.
+/// Whoever is behind a blast, a catalyst does not hear the item frame it destroys and blooms with
+/// nothing to give for an armor stand. Until 26.3, it took the experience of the blast's author.
 #[test]
-fn a_blast_gives_its_authors_experience_for_the_decorations_it_destroys() {
+fn a_blast_gives_a_catalyst_nothing_for_the_decorations_it_destroys() {
     let Some((mut p, _dir)) = probe("catalyst-blast-author") else { return };
     let catalyst = [110, -59, 110];
     p.run("setblock 110 -59 110 minecraft:sculk_catalyst\n");
     crate::nbtio::set(&mut p.s.rules, "minecraft:mob_drops", Nbt::Byte(1));
+    p.s.life.vit.xp_level = 10;
     let (at, center) = ([107.5, -59.0, 110.5], [108.5, -59.0, 110.5]);
     let frame = "{Facing:1b,block_pos:[I;107,-59,110]}";
     let blast = |p: &mut Probe, ty: &str, by: Option<Ent>| p.s.deco_explosion(center, 4.0, ty, by, false, true);
-
-    summon(&mut p, "minecraft:item_frame", at, frame);
-    blast(&mut p, "minecraft:explosion", None);
-    assert_eq!(name_at(&p, catalyst), "minecraft:sculk_catalyst[bloom=false]", "a frame without author is not heard");
-
-    summon(&mut p, "minecraft:armor_stand", at, "{}");
-    blast(&mut p, "minecraft:explosion", None);
-    assert_eq!(name_at(&p, catalyst), "minecraft:sculk_catalyst[bloom=true]", "a stand without author is its own dead");
-    assert!(catalyst_charges(&p, catalyst).is_empty(), "nothing to give");
-    p.run("tick 9\n");
-
-    p.s.life.vit.xp_level = 10;
-    summon(&mut p, "minecraft:item_frame", at, frame);
-    blast(&mut p, "minecraft:player_explosion", Some(Ent::Player));
-    assert_eq!(name_at(&p, catalyst), "minecraft:sculk_catalyst[bloom=true]");
-    assert_eq!(catalyst_charges(&p, catalyst), [70], "the player's points for the frame");
-
-    let src = p.s.player_source();
-    let creeper = match p.s.summon_entity(&src, "minecraft:creeper", [125.5, -59.0, 125.5], None) {
-        Ok(crate::commands::ents::E::Mob(id)) => id,
-        r => panic!("summon creeper: {r:?}"),
-    };
-    summon(&mut p, "minecraft:armor_stand", at, "{}");
-    blast(&mut p, "minecraft:player_explosion", Some(Ent::Mob(creeper)));
-    assert_eq!(catalyst_charges(&p, catalyst), [70, 5], "the creeper's points for the stand");
-    let i = p.s.mob_index(creeper).expect("creeper");
-    let mut dying = p.s.mobs.list.take(i).expect("creeper");
-    dying.last_hurt_by_player = 100;
-    dying.health = 0.0;
-    p.s.life.orbs.clear();
-    p.s.mob_die(&mut dying, "minecraft:player_attack", Some(Ent::Player));
-    p.s.mobs.list.put(i, dying);
-    assert!(p.s.life.orbs.is_empty(), "the creeper's experience went to the catalyst: no orb");
+    for (ty, by) in [("minecraft:explosion", None), ("minecraft:player_explosion", Some(Ent::Player))] {
+        summon(&mut p, "minecraft:item_frame", at, frame);
+        blast(&mut p, ty, by);
+        assert_eq!(name_at(&p, catalyst), "minecraft:sculk_catalyst[bloom=false]", "a frame is not heard ({ty})");
+        summon(&mut p, "minecraft:armor_stand", at, "{}");
+        blast(&mut p, ty, by);
+        assert_eq!(name_at(&p, catalyst), "minecraft:sculk_catalyst[bloom=true]", "a stand is its own dead ({ty})");
+        assert!(catalyst_charges(&p, catalyst).is_empty(), "nothing to give ({ty})");
+        p.run("tick 9\n");
+    }
 }
 
 // ---------- The dimension type decides ----------

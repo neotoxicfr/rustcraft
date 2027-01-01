@@ -178,7 +178,8 @@ fn ridden_horse_slides_along_honey() {
     assert!(free.vel[1] < -0.5 && free.fall_distance > 5.0);
     let held = fall((7..13).map(|y| ([1, y, 0], HONEY)).collect());
     assert!(near(held.vel[1], (-0.05 - 0.08) * f(0.98)), "speed {}", held.vel[1]);
-    assert_eq!(held.fall_distance, 0.0);
+    // Forgotten by the honey, then the descent of the tick itself.
+    assert_eq!(held.fall_distance, 0.5);
 }
 
 #[test]

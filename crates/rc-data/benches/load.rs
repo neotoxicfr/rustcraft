@@ -8,7 +8,7 @@ static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 /// Measures loading of the real cache of version 26.3 (prepared beforehand), on one
 /// thread then in parallel sections.
 fn load(c: &mut Criterion) {
-    let path = rc_data::cache_root().join("26.3").join("data.bin");
+    let path = rc_data::cache_root().join(rc_data::game::VERSION).join("data.bin");
     let Ok(bytes) = std::fs::read(&path) else {
         eprintln!("{} absent: run the preparation first", path.display());
         return;
@@ -24,7 +24,7 @@ fn load(c: &mut Criterion) {
 /// Lookups by name: registry, entry of `minecraft:sound_event` (the biggest list
 /// consulted at each sound) and block, index against linear search (`RUSTCRAFT_OPT_NAMEINDEX`).
 fn names(c: &mut Criterion) {
-    let path = rc_data::cache_root().join("26.3").join("data.bin");
+    let path = rc_data::cache_root().join(rc_data::game::VERSION).join("data.bin");
     let Ok(bytes) = std::fs::read(&path) else { return };
     let tag = u64::from_le_bytes(bytes[12..20].try_into().unwrap());
     let d = rc_data::decode(&bytes, tag).unwrap();

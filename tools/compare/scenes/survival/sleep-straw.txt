@@ -1,0 +1,9 @@
+# A straw bed: gone in the morning, and no point to come back to.
+region 4 -61 4 12 -54 14
+setblock 8 -60 10 minecraft:straw_bed[part=foot,facing=south]
+setblock 8 -60 11 minecraft:straw_bed[part=head,facing=south]
+gamerule advance_time true
+time set 14000
+tick 2
+client click 8 -60 11 up main
+tick 130

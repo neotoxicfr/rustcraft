@@ -365,12 +365,6 @@ impl DebugScreen {
             );
             label(gui, q, "500 ms", x + 1.0, h - 60.0 + 1.0);
         }
-        if self.chart(Chart::Lightmap) {
-            self.draw_lightmap(gui, l, h);
-        }
-        if let Some(map) = &self.chunk_map {
-            crate::debug_render::server_chunks::draw_map(gui, l, h, map);
-        }
         if self.chart(Chart::Profiler) && self.logs.pie_ready {
             // Block placed above the bottom graphs (full height of a graph: 69).
             let offset = if self.chart(Chart::Fps) || network { 69.0 } else { 10.0 };
@@ -421,24 +415,6 @@ impl DebugScreen {
             text(gui, &local, right - 50.0 - width_of(gui, &local), y, color);
             let g = pct_text(f.global);
             text(gui, &g, right - width_of(gui, &g), y, color);
-        }
-    }
-
-    /// Light map (F3+4): 16 × 16 texels enlarged to 64 × 64 nearest, black frame
-    /// of one pixel, bottom right, flipped (sky 15 at the top).
-    fn draw_lightmap(&self, gui: &mut Gui, l: f32, h: f32) {
-        let (x, y) = (l - 64.0 - 2.0, h - 64.0 - 2.0);
-        gui.fill(x - 1.0, y - 1.0, x + 65.0, y + 65.0, 0xFF00_0000);
-        let Some(lm) = self.logs.lightmap.as_deref() else { return };
-        for row in 0..16 {
-            let sky = 15 - row;
-            for block in 0..16 {
-                let i = (sky * 16 + block) * 4;
-                let Some(px) = lm.get(i..i + 4) else { return };
-                let c = 0xFF00_0000 | u32::from(px[0]) << 16 | u32::from(px[1]) << 8 | u32::from(px[2]);
-                let (cx, cy) = (x + 4.0 * block as f32, y + 4.0 * row as f32);
-                gui.fill(cx, cy, cx + 4.0, cy + 4.0, c);
-            }
         }
     }
 
@@ -556,6 +532,21 @@ impl crate::App {
         if want != self.debug.logs.subscribed {
             self.debug.logs.subscribed = want;
             let _ = self.session.link.send_debug_subscriptions(if want { &[0] } else { &[] });
+        }
+    }
+}
+
+/// Light map of the F3 screen, top left corner at (x, y): 16 × 16 texels enlarged to 64 × 64 nearest,
+/// flipped (sky 15 at the top).
+pub(crate) fn draw_lightmap(gui: &mut Gui, x: i32, y: i32, texels: Option<&[u8]>) {
+    let Some(texels) = texels else { return };
+    for row in 0..16 {
+        for block in 0..16 {
+            let i = ((15 - row) * 16 + block) * 4;
+            let Some(px) = texels.get(i..i + 4) else { return };
+            let c = 0xFF00_0000 | u32::from(px[0]) << 16 | u32::from(px[1]) << 8 | u32::from(px[2]);
+            let (cx, cy) = (x as f32 + 4.0 * block as f32, y as f32 + 4.0 * row as f32);
+            gui.fill(cx, cy, cx + 4.0, cy + 4.0, c);
         }
     }
 }

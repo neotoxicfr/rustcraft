@@ -6,8 +6,8 @@
     key_f: "key.mouse",
     key_e: "key.keyboard.",
     key_d: "key.keyboard.unknown",
-    key_h: "key.keyboard.keyboard.a",
     keyx: "1",
+    key_h: "key.keyboard.keyboard.a",
     lang: "fr_fr",
     version: "1445",
     key: "ab"

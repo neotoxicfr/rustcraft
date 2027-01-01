@@ -135,6 +135,7 @@ pub fn malus(kind: Kind, t: PathType) -> f32 {
         (k, t) if super::brainy::malus(k, t).is_some() => super::brainy::malus(k, t).unwrap_or(0.0),
         (Kind::Chicken, Water) => 0.0,
         (Kind::Wolf, PowderSnow | OnTopOfPowderSnow) => -1.0,
+        (Kind::Frostbite, PowderSnow | OnTopOfPowderSnow) => 0.0,
         (Kind::Enderman, Water) => -1.0,
         // Turtle: water costs nothing, no passable door.
         (Kind::Turtle, Water) => 0.0,
@@ -253,7 +254,7 @@ pub struct Nav {
     pub path: Option<Path>,
     pub speed_mod: f64,
     pub tick: i32,
-    last_stuck_check: i32,
+    pub(super) last_stuck_check: i32,
     last_stuck_pos: [f64; 3],
     timeout_node: [i32; 3],
     timeout_timer: i64,
@@ -668,39 +669,33 @@ impl<'a> NodeEvaluator<'a> {
         self.type_of_state(st)
     }
 
-    /// Path type of state `st`: rules of the state (from the table, or applied now), then the tags.
+    /// Path type of state `st`: its `pathfinding/*` tags, then the rules of the state (from the
+    /// table, or applied now), the fence and wall tags last.
     fn type_of_state(&self, st: u32) -> PathType {
         let s = self.s;
+        let block = s.data.state(st).map_or(u32::MAX, |i| u32::from(i.block));
+        let tagged = if self.opts.type_rules == TypeRules::Table {
+            s.tag_bits.path_type(block)
+        } else {
+            path_states::tagged_type(|tag| s.tag_id_u32(tag, block, self.tag_mode))
+        };
+        if let Some(t) = tagged {
+            return t;
+        }
         let table = if self.opts.type_rules == TypeRules::Table { s.mob_states.path_rules.get(st) } else { None };
         let rule = table.unwrap_or_else(|| {
             path_states::state_rule(&s.data, &s.bs.t.fluid_mob, st, |st| s.land_ok(st, super::env::mob_states_on()))
         });
-        let block = s.data.state(st).map_or(u32::MAX, |i| u32::from(i.block));
         rule.resolve(|tag| s.tag_id_u32(tag, block, self.tag_mode))
     }
 
     /// Old rules: block names compared, the block read again for each fact.
     fn type_from_state_by_name(&self, p: [i32; 3]) -> PathType {
         let s = self.s;
-        if s.is_air(p) {
-            return PathType::Open;
+        if let Some(t) = path_states::tagged_type(|tag| s.btag_id(p, tag)) {
+            return t;
         }
         let name = s.bname(p).trim_start_matches("minecraft:");
-        if name.ends_with("_trapdoor") || name == "lily_pad" || name == "big_dripleaf" {
-            return PathType::Trapdoor;
-        }
-        match name {
-            "powder_snow" => return PathType::PowderSnow,
-            "cactus" | "sweet_berry_bush" => return PathType::Damaging,
-            "honey_block" => return PathType::StickyHoney,
-            "cocoa" => return PathType::Cocoa,
-            "wither_rose" => return PathType::DamageCautious,
-            _ => {}
-        }
-        // Stalactites and sulfur spikes (speleothem tag).
-        if s.btag_id(p, crate::tag_bits::TagId::Speleothems) {
-            return PathType::DamageCautious;
-        }
         let fluid = s.mob_fluid(p);
         if fluid == Fluid::Lava {
             return PathType::Lava;
@@ -724,12 +719,6 @@ impl<'a> NodeEvaluator<'a> {
             } else {
                 PathType::DoorWoodClosed
             };
-        }
-        if name.ends_with("rail") {
-            return PathType::Rail;
-        }
-        if name.ends_with("_leaves") {
-            return PathType::Leaves;
         }
         let gate_closed =
             name.ends_with("_fence_gate") && !s.view().get_bool(s.st(p), PropKey::Open);
@@ -1754,11 +1743,12 @@ impl Server {
         if !same {
             m.nav.path = Some(p);
         }
-        self.start_current_path(m, speed)
+        self.start_current_path(m, speed, !same)
     }
 
-    /// Movement along the current path (just set, or kept).
-    fn start_current_path(&self, m: &mut super::mob::Mob, speed: f64) -> bool {
+    /// Movement along the current path, just set (`changed`) or kept: only a new one gives the mob
+    /// its time to move again.
+    fn start_current_path(&self, m: &mut super::mob::Mob, speed: f64, changed: bool) -> bool {
         if m.nav.is_done() {
             return false;
         }
@@ -1767,14 +1757,21 @@ impl Server {
             return false;
         }
         m.nav.speed_mod = speed;
+        if changed {
+            self.moves_on(m);
+        }
+        true
+    }
+
+    /// The mob has 100 ticks from now, and from here, to move.
+    fn moves_on(&self, m: &mut super::mob::Mob) {
         m.nav.last_stuck_check = m.nav.tick;
         m.nav.last_stuck_pos = self.walker_temp_pos(self.path_walker(m), &m.nav);
-        true
     }
 
     pub(crate) fn move_to_pos(&self, m: &mut super::mob::Mob, p: [f64; 3], speed: f64) -> bool {
         match self.plan_path_for_move(m, super::mth::block_of(p), 1) {
-            PathPlan::KeepCurrent => self.start_current_path(m, speed),
+            PathPlan::KeepCurrent => self.start_current_path(m, speed, false),
             PathPlan::New(path) => self.move_to_path(m, path, speed),
         }
     }
@@ -1782,7 +1779,7 @@ impl Server {
     pub(crate) fn move_to_entity(&self, m: &mut super::mob::Mob, target: [f64; 3], speed: f64) -> bool {
         let reach = if m.nav.climber { 0 } else { 1 };
         match self.plan_path_for_move(m, super::mth::block_of(target), reach) {
-            PathPlan::KeepCurrent => self.start_current_path(m, speed),
+            PathPlan::KeepCurrent => self.start_current_path(m, speed, false),
             PathPlan::New(Some(p)) => self.move_to_path(m, Some(p), speed),
             PathPlan::New(None) if m.nav.climber => {
                 m.nav.path_to = Some(super::mth::block_of(target));
@@ -1895,6 +1892,7 @@ impl Server {
             let np = p.entity_pos_at(w, p.next);
             if mp[1] > np[1] && !ground && mp[0].floor() == np[0].floor() && mp[2].floor() == np[2].floor() {
                 p.next += 1;
+                self.moves_on(m);
             }
         }
         if let Some(p) = &m.nav.path
@@ -1942,6 +1940,7 @@ impl Server {
             && let Some(p) = m.nav.path.as_mut()
         {
             p.next += 1;
+            self.moves_on(m);
         }
         self.stuck_detection(m, mob_pos);
     }

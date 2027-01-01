@@ -67,7 +67,7 @@ use std::sync::Arc;
 
 use rc_client::Event;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::advancements as adv;
+use rc_packets::advancements as adv;
 use serde_json::Value;
 
 use crate::player::Stack;
@@ -728,6 +728,11 @@ fn json_str(s: &str) -> String {
 }
 
 pub fn now_ms() -> i64 {
+    // The date of the scene compared with the official game, if one plays on this thread.
+    #[cfg(test)]
+    if let Some(ms) = crate::compare_probe::date() {
+        return ms;
+    }
     std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as i64)
 }
 
@@ -841,7 +846,7 @@ impl Server {
             d.icon.get("count").and_then(Value::as_i64).unwrap_or(1) as i32,
             &d.icon["components"],
         );
-        let icon = self.net(Some(&icon_stack)).unwrap_or(rc_proto_v777::item::ItemStack {
+        let icon = self.net(Some(&icon_stack)).unwrap_or(rc_packets::item::ItemStack {
             item: 0,
             count: 1,
             added: Vec::new(),
@@ -1061,8 +1066,8 @@ fn decorated_name(adv: &Adv) -> rc_text::Component {
     out
 }
 
-/// Data pack format of 26.3 (`pack.mcmeta` of `datapack create`).
-pub const DATA_PACK_FORMAT: i32 = 121;
+/// Major data pack format (`pack.mcmeta` of `datapack create`).
+pub const DATA_PACK_FORMAT: i32 = rc_data::game::DATA_PACK.0;
 
 /// JSON text component → NBT (plain string if simple text).
 pub fn text_nbt(v: &Value) -> Nbt {

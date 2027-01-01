@@ -7,8 +7,8 @@
 //! given a transmit range shows on the locator bar like any living entity.
 
 use rc_client::{EntityEvent, Event};
-use rc_proto_v777::entity::{Delta, Meta, PositionPath, delta_unit};
-use rc_proto_v777::waypoint::{WaypointId, WaypointOp, WaypointPos};
+use rc_packets::entity::{Delta, Meta, PositionPath, delta_unit};
+use rc_packets::waypoint::{WaypointId, WaypointOp, WaypointPos};
 
 use super::tests_g3f05::{
     G, T, Told, body, drain, guest_packets, guest_told, host_told, id_of, ids, join, open, publish, server_tick,
@@ -143,11 +143,12 @@ fn a_dead_player_leaves_and_comes_back_as_a_new_entity() {
 
     // Respawn before the end of the death animation (immediate respawn): old out, new in.
     t.s.loaded = true;
-    // The respawned host sees the guest again once the guest's chunk has reached it.
+    // The respawned host sees the guest again as it moves, once the guest's chunk has reached it.
     let guest = t.s.lan.as_ref().unwrap().guests[0].ctx.as_ref().unwrap().player_id;
     let host_told = |t: &T| super::tests_g3f05::host_told(t, guest);
     assert_eq!(host_told(&t), vec![Told::Removed], "the removed host stopped seeing the guest");
     t.s.sent.insert((0, 0));
+    t.s.note_movement();
     t.s.lan_tick();
     assert_eq!(host_told(&t).first(), Some(&Told::Added), "the host sees the guest again");
     assert!(t.s.hurt("minecraft:generic_kill", 1000.0));
@@ -259,6 +260,7 @@ fn a_low_ceiling_forces_a_crouch_then_a_crawl() {
     t.s.update_player_pose();
     assert_eq!(t.s.player_pose(), PlayerPose::Crouching);
     assert_eq!(t.s.player_dims().1, 1.5);
+    t.s.update_player_pose(); // the next tick
     assert_eq!(range(&t), 0.0, "a forced crouch hides from the bar too");
     t.s.lan_tick();
     assert_eq!(last_value(&guest_told(&t, &g, host), 6), Some(Meta::Pose(5)));
@@ -414,7 +416,7 @@ fn an_armor_stand_with_a_range_shows_on_the_locator_bar() {
     assert!(run(&mut t, "attribute @e[type=armor_stand,limit=1] minecraft:waypoint_transmit_range base set 100"));
     let (id, uuid) = t.s.deco_living().into_iter().map(|d| (d.id, d.uuid)).next().expect("the armor stand");
     let _ = drain(&t);
-    t.s.waypoints.note_movement_packet(t.s.player_id);
+    t.s.note_movement();
     t.s.waypoints_sync();
     let waypoints_about_stand = |t: &T| -> Vec<(WaypointOp, WaypointPos)> {
         drain(t)
@@ -428,7 +430,7 @@ fn an_armor_stand_with_a_range_shows_on_the_locator_bar() {
     t.s.game_tick();
     t.s.tick += 1;
     let _ = drain(&t);
-    t.s.waypoints.note_movement_packet(t.s.player_id);
+    t.s.note_movement();
     t.s.waypoints_sync();
     let block = WaypointPos::Block([6, FLOOR + 1, 0]);
     assert_eq!(waypoints_about_stand(&t), vec![(WaypointOp::Track, block)], "stand {id} on the bar");
@@ -454,7 +456,7 @@ fn attribute_packets(t: &T, g: &G, entity: i32, name: &str) -> Vec<Option<f64>> 
     guest_packets(g)
         .iter()
         .filter(|p| id_of(p) == packet_id)
-        .filter_map(|p| rc_proto_v777::play::read_update_attributes(&mut rc_proto::Reader::new(body(p))).ok())
+        .filter_map(|p| rc_packets::play::read_update_attributes(&mut rc_proto::Reader::new(body(p))).ok())
         .filter(|(id, _)| *id == entity)
         .map(|(_, attributes)| attributes.iter().find(|a| a.id == wanted).map(|a| a.base))
         .collect()
@@ -476,14 +478,20 @@ fn a_players_attributes_reach_the_other_players() {
     for _ in 0..3 {
         t.s.lan_tick();
     }
-    assert_eq!(attribute_packets(&t, &g, host, "minecraft:scale"), vec![Some(2.0)], "told at pairing");
+    // Never told to anyone before: by the pairing, then with the changes of the same pass.
+    assert_eq!(attribute_packets(&t, &g, host, "minecraft:scale"), vec![Some(2.0); 2], "told at pairing");
     assert!(run(&mut t, "attribute @s minecraft:scale base set 0.5"));
     t.s.sync_attributes();
     assert!(attribute_packets(&t, &g, host, "minecraft:scale").is_empty(), "nothing before the tracking pass");
-    t.s.lan_tick();
+    // A pass every two ticks.
+    for _ in 0..2 {
+        t.s.lan_tick();
+    }
     assert_eq!(attribute_packets(&t, &g, host, "minecraft:scale"), vec![Some(0.5)], "the change, once");
     t.s.sync_attributes();
-    t.s.lan_tick();
+    for _ in 0..2 {
+        t.s.lan_tick();
+    }
     assert!(attribute_packets(&t, &g, host, "minecraft:scale").is_empty(), "unchanged: nothing more");
 }
 
@@ -644,7 +652,7 @@ fn block_updates(t: &T, ps: &[Vec<u8>]) -> Vec<([i32; 3], u32)> {
     ps.iter()
         .filter(|p| id_of(p) == id)
         .map(|p| {
-            let (pos, state) = rc_proto_v777::play::read_block_update(&mut rc_proto::Reader::new(body(p)))
+            let (pos, state) = rc_packets::play::read_block_update(&mut rc_proto::Reader::new(body(p)))
                 .expect("block update read back");
             ([pos.x, pos.y, pos.z], state)
         })
@@ -693,7 +701,7 @@ fn host_position_steps(events: &[Event], entity: i32) -> Vec<PositionStep> {
 
 /// The position steps about `entity` among a guest's packets, read back by the client's decoders.
 fn guest_position_steps(t: &T, packets: &[Vec<u8>], entity: i32) -> Vec<PositionStep> {
-    use rc_proto_v777::entity::{read_add_entity, read_move_pos, read_position_sync, read_remove_entities};
+    use rc_packets::entity::{read_add_entity, read_move_pos, read_position_sync, read_remove_entities};
     let ids = ids(t);
     let step = |p: &Vec<u8>| {
         let (packet, r) = (id_of(p), &mut rc_proto::Reader::new(body(p)));

@@ -107,7 +107,7 @@ fn main() {
         eprintln!("usage: pack_mock <port> <scenario> <url> <sha1>");
         std::process::exit(2);
     };
-    let data = rc_data::load_or_prepare("26.3", |s| eprintln!("{s}")).expect("data");
+    let data = rc_data::load_or_prepare(rc_data::game::VERSION, |s| eprintln!("{s}")).expect("data");
     let ids = Ids::resolve(&data).expect("identifiers");
     let listener = TcpListener::bind(("127.0.0.1", port.parse::<u16>().expect("port"))).expect("listen");
     println!("server: listening on {port}, scenario {scenario}");
@@ -119,7 +119,7 @@ fn main() {
         let mut r = Reader::new(&hs);
         let _ = read_varint(&mut r);
         let _protocol = read_varint(&mut r);
-        let _host = rc_proto::read_str(&mut r, 255);
+        let _host = rc_proto::read_str(&mut r, 1024);
         let _port = r.take(2);
         if read_varint(&mut r).ok() == Some(1) {
             println!("server: status request ignored");
@@ -135,6 +135,7 @@ fn main() {
     rc_proto::write_str(&mut fin, "AgentPacks");
     write_varint(&mut fin, 0);
     fin.extend_from_slice(&0x5678u128.to_be_bytes()); // session identifier
+    fin.push(0); // no option
     send(&mut s, &mut enc, ids.login_finished, &fin);
     // Acknowledgement, brand, client information.
     let ack = read_packet(&mut s, &mut dec).expect("acknowledgement");

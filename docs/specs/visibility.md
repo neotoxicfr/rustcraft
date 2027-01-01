@@ -98,7 +98,7 @@ the order down, up, north, south, west, east.
     the Nether does not stop the cull.
 - Improved transparency: a fog-coloured translucent fragment that a hidden section used to cover
   (it belongs to a farther section that is not hidden whole) enters the depth bounds and the
-  wavelet transmittance of its pixel, which then weighs the nearer translucent fragments by a
+  transmittance of its pixel, which then weighs the nearer translucent fragments by a
   slightly different approximation. Every section is drawn under that option;
   `RUSTCRAFT_OPT_FOG_CULL_UNDER_IMPROVED_TRANSPARENCY=1` (off) lets the paths that are on cull
   there too, to be settled by screenshots.
@@ -109,7 +109,7 @@ the order down, up, north, south, west, east.
   fog-coloured, so two more paths stay off until a screenshot comparison settles them:
   `RUSTCRAFT_OPT_FOG_CULL_BELOW_SKY_RIM=1` leaves out the sections that stay under the slope where
   the sky dome itself is plain fog colour (slope 16 × 496 / (512 × (sky fog end − 16)): 1.8° at
-  render distance 32, 11° under water at full vision), not when the dark disc or the End sky is
+  render distance 32, 11° under water at full vision), not when the End sky is
   drawn; the sun, the moon, the stars, the sunrise glow and low clouds can then show where such a
   section hid them. `RUSTCRAFT_OPT_FOG_CULL_AGAINST_SKY=1` leaves out every hidden section: the
   fog-coloured outline of far relief against the sky goes away too.

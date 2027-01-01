@@ -53,6 +53,16 @@ pub(crate) fn refuse_before_anvil(data: &Nbt) -> Result<(), Error> {
     Ok(())
 }
 
+/// Refuses a world of a version whose conversion is not written: opened as it is, or converted by
+/// halves, it would lose what the last versions of the game renamed.
+pub(crate) fn refuse_unconverted(version: i32) -> Result<(), Error> {
+    if rc_datafix::converts(version) {
+        return Ok(());
+    }
+    let game = rc_data::game::VERSION;
+    Err(Error::Refused(format!("world with data version {version}: open it first with the official game {game}")))
+}
+
 /// Commands allowed in the world; one that does not say (from before the setting) allows them when
 /// it is in creative mode, like in the game.
 pub fn allows_commands(data: &Nbt, game_type: i32) -> bool {

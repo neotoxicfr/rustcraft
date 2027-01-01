@@ -152,10 +152,9 @@ pub fn ore(cx: &mut Ctx, o: &Ore, rng: &mut DecoRng, p: [i32; 3]) -> bool {
     let ys = p[1] - 2 - max_r;
     let zs = p[2] - sc - max_r;
     let sxz = 2 * (sc + max_r);
-    let sy = 2 * (2 + max_r);
     let mut ok = false;
-    'probe: for x in xs..=xs + sxz {
-        for z in zs..=zs + sxz {
+    'probe: for x in xs..xs + sxz {
+        for z in zs..zs + sxz {
             if ys <= r.height_at(Hm::OceanFloorWg, x, z) {
                 ok = true;
                 break 'probe;
@@ -170,6 +169,7 @@ pub fn ore(cx: &mut Ctx, o: &Ore, rng: &mut DecoRng, p: [i32; 3]) -> bool {
     let mut data = std::mem::take(&mut cx.tree.ore_data);
     data.clear();
     data.resize(n * 4, 0.0);
+    let mut widest = 0.0f64;
     for i in 0..n {
         let step = i as f32 / size as f32;
         let st = f64::from(step);
@@ -182,119 +182,98 @@ pub fn ore(cx: &mut Ctx, o: &Ore, rng: &mut DecoRng, p: [i32; 3]) -> bool {
         data[i * 4 + 1] = yy;
         data[i * 4 + 2] = zz;
         data[i * 4 + 3] = rad;
+        widest = widest.max(rad);
     }
-    for i1 in 0..n.saturating_sub(1) {
-        if data[i1 * 4 + 3] <= 0.0 {
+    // A sphere hidden inside another one is dropped. The centres are evenly spaced: the distance of
+    // two of them follows from their ranks, and past the widest radius no sphere can hide another.
+    let (lx, ly, lz) = (x1 - x0, y1 - y0, z1 - z0);
+    let spacing = (lx * lx + ly * ly + lz * lz).sqrt() / f64::from(size);
+    for i in 0..n.saturating_sub(1) {
+        let rad = data[i * 4 + 3];
+        if rad <= 0.0 {
             continue;
         }
-        for i2 in i1 + 1..n {
-            if data[i2 * 4 + 3] <= 0.0 {
+        for j in i + 1..n {
+            let other = data[j * 4 + 3];
+            if other <= 0.0 {
                 continue;
             }
-            let dx = data[i1 * 4] - data[i2 * 4];
-            let dy = data[i1 * 4 + 1] - data[i2 * 4 + 1];
-            let dz = data[i1 * 4 + 2] - data[i2 * 4 + 2];
-            let dr = data[i1 * 4 + 3] - data[i2 * 4 + 3];
-            if dr * dr > dx * dx + dy * dy + dz * dz {
+            let dist = (j - i) as f64 * spacing;
+            let dr = rad - other;
+            if dr * dr > dist * dist {
                 if dr > 0.0 {
-                    data[i2 * 4 + 3] = -1.0;
+                    data[j * 4 + 3] = -1.0;
                 } else {
-                    data[i1 * 4 + 3] = -1.0;
+                    data[i * 4 + 3] = -1.0;
+                    break;
                 }
+            }
+            if dist > widest {
+                break;
             }
         }
     }
-    let mut tested = std::mem::take(&mut cx.tree.ore_tested);
-    tested.clear();
-    tested.resize(((sxz * sy * sxz) as usize).div_ceil(64) + 1, 0);
+    // Heights each column covers, all spheres together: what lies between two spheres of a column
+    // belongs to the vein.
     let r = &mut *cx.r;
-    // Heights written to: those of the world and, around a converted chunk, of its band alone. A
-    // refused cell is skipped before its targets are tested, like the game: neither counted nor
-    // drawing anything.
-    let (mut y_first, mut y_last) = (r.min_y, r.max_y());
-    if let Some((bottom, top)) = r.write_band {
-        y_first = y_first.max(bottom);
-        y_last = y_last.min(top - 1);
-    }
-    let mut placed = 0;
-    for i in 0..n {
-        let rad = data[i * 4 + 3];
+    let mut spans = std::mem::take(&mut cx.tree.ore_spans);
+    spans.clear();
+    spans.resize((sxz * sxz) as usize, (i32::MAX, i32::MIN));
+    let (y_first, y_last) = (r.min_y, r.max_y());
+    let (x_end, z_end) = (xs + sxz - 1, zs + sxz - 1);
+    for s in data.as_chunks::<4>().0 {
+        let [xx, yy, zz, rad] = *s;
         if rad < 0.0 {
             continue;
         }
-        let (xx, yy, zz) = (data[i * 4], data[i * 4 + 1], data[i * 4 + 2]);
         let x_min = ((xx - rad).floor() as i32).max(xs);
-        let y_min = ((yy - rad).floor() as i32).max(ys);
         let z_min = ((zz - rad).floor() as i32).max(zs);
-        let x_max = ((xx + rad).floor() as i32).max(x_min);
-        let y_max = ((yy + rad).floor() as i32).max(y_min);
-        let z_max = ((zz + rad).floor() as i32).max(z_min);
-        // Chunk of each column resolved once per x (`RUSTCRAFT_OPT_ORE_COL`); 255 = outside the region.
-        let col = crate::opt::ore_col() && z_max - z_min < 32;
-        let mut cols = [255u8; 32];
-        for x in x_min..=x_max {
-            let xd = (f64::from(x) + 0.5 - xx) / rad;
-            if xd * xd >= 1.0 {
+        for x in x_min..=((xx + rad).floor() as i32).min(x_end) {
+            let dx = f64::from(x) + 0.5 - xx;
+            let left_x = rad * rad - dx * dx;
+            if left_x <= 0.0 {
                 continue;
             }
-            if col {
-                for z in z_min..=z_max {
-                    cols[(z - z_min) as usize] = r.column_chunk(x, z).map_or(255, |c| c as u8);
-                }
-            }
-            for y in y_min.max(y_first)..=y_max.min(y_last) {
-                let yd = (f64::from(y) + 0.5 - yy) / rad;
-                if xd * xd + yd * yd >= 1.0 {
+            for z in z_min..=((zz + rad).floor() as i32).min(z_end) {
+                let dz = f64::from(z) + 0.5 - zz;
+                let left = left_x - dz * dz;
+                if left <= 0.0 {
                     continue;
                 }
-                for z in z_min..=z_max {
-                    let zd = (f64::from(z) + 0.5 - zz) / rad;
-                    if xd * xd + yd * yd + zd * zd >= 1.0 {
-                        continue;
-                    }
-                    let bit = (x - xs + (y - ys) * sxz + (z - zs) * sxz * sy) as usize;
-                    let w = &mut tested[bit >> 6];
-                    if *w >> (bit & 63) & 1 != 0 {
-                        continue;
-                    }
-                    *w |= 1 << (bit & 63);
-                    if col {
-                        let ci = cols[(z - z_min) as usize];
-                        if ci == 255 {
-                            continue;
-                        }
-                        let ci = usize::from(ci);
-                        let cur = r.get_in(ci, x, y, z);
-                        for t in &o.targets {
-                            if t.rule.test(b, cur, y, rng)
-                                && (skip_air_check(rng, o.discard) || !adjacent_to_air(r, [x, y, z]))
-                            {
-                                r.set_direct_in(ci, x, y, z, t.state);
-                                placed += 1;
-                                break;
-                            }
-                        }
-                        continue;
-                    }
-                    if !r.in_write_zone(x, z) {
-                        continue;
-                    }
-                    let cur = r.get(x, y, z);
-                    for t in &o.targets {
-                        if t.rule.test(b, cur, y, rng)
-                            && (skip_air_check(rng, o.discard) || !adjacent_to_air(r, [x, y, z]))
-                        {
-                            r.set_direct(x, y, z, t.state);
-                            placed += 1;
-                            break;
-                        }
-                    }
+                let half = left.sqrt();
+                let low = ((yy - 0.5 - half).floor() as i32 + 1).max(y_first);
+                let high = ((yy - 0.5 + half).ceil() as i32 - 1).min(y_last);
+                if low <= high {
+                    let span = &mut spans[((x - xs) * sxz + z - zs) as usize];
+                    *span = (span.0.min(low), span.1.max(high));
                 }
+            }
+        }
+    }
+    // Heights written to: those of the world and, around a converted chunk, of its band alone. A
+    // refused cell is skipped before its targets are tested, like the game: neither counted nor
+    // drawing anything.
+    let (bottom, top) = r.write_band.map_or((y_first, y_last), |(bottom, top)| (bottom, top - 1));
+    let mut placed = 0;
+    for (i, &(low, high)) in spans.iter().enumerate() {
+        if low > high {
+            continue;
+        }
+        let (x, z) = (xs + i as i32 / sxz, zs + i as i32 % sxz);
+        let Some(ci) = r.column_chunk(x, z) else { continue };
+        for y in low.max(bottom)..=high.min(top) {
+            let cur = r.get_in(ci, x, y, z);
+            // The first target that accepts the block decides alone, exposed to the air or not.
+            if let Some(t) = o.targets.iter().find(|t| t.rule.test(b, cur, y, rng))
+                && (skip_air_check(rng, o.discard) || !adjacent_to_air(r, [x, y, z]))
+            {
+                r.set_direct_in(ci, x, y, z, t.state);
+                placed += 1;
             }
         }
     }
     cx.tree.ore_data = data;
-    cx.tree.ore_tested = tested;
+    cx.tree.ore_spans = spans;
     placed > 0
 }
 
@@ -313,11 +292,10 @@ pub fn scattered_ore(cx: &mut Ctx, o: &Ore, rng: &mut DecoRng, p: [i32; 3]) -> b
         }
         let q = [p[0] + off[0], p[1] + off[1], p[2] + off[2]];
         let cur = r.get_p(q);
-        for t in &o.targets {
-            if t.rule.test(b, cur, q[1], rng) && (skip_air_check(rng, o.discard) || !adjacent_to_air(r, q)) {
-                r.set_p(q, t.state, 2);
-                break;
-            }
+        if let Some(t) = o.targets.iter().find(|t| t.rule.test(b, cur, q[1], rng))
+            && (skip_air_check(rng, o.discard) || !adjacent_to_air(r, q))
+        {
+            r.set_p(q, t.state, 2);
         }
     }
     true

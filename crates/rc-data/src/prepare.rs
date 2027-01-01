@@ -441,7 +441,8 @@ fn ensure_server_jar(install: &Install, path: &Path, progress: &mut impl FnMut(&
         return Ok(());
     }
     progress("downloading the official server jar");
-    let mut resp = ureq::get(url).call().map_err(|e| Error::Download(format!("{url} : {e}")))?;
+    let agent: ureq::Agent = ureq::Agent::config_builder().tls_config(crate::tls::config()).build().into();
+    let mut resp = agent.get(url).call().map_err(|e| Error::Download(format!("{url} : {e}")))?;
     let mut bytes = Vec::new();
     resp.body_mut()
         .as_reader()
@@ -689,7 +690,8 @@ fn track_modifiers(key: &str) -> Option<&'static [&'static str]> {
         | "gameplay/creaking_active"
         | "gameplay/bees_stay_in_hive"
         | "gameplay/monsters_burn"
-        | "gameplay/can_pillager_patrol_spawn" => BOOLEAN,
+        | "gameplay/can_pillager_patrol_spawn"
+        | "visual/has_sky_occluder" => BOOLEAN,
         "visual/ambient_particles" => &["append"],
         "gameplay/natural_mob_spawns" => &["overlay"],
         "visual/moon_phase"
@@ -1175,12 +1177,12 @@ mod tests {
     /// the 26.3 installation or its Java (runs the whole preparation: a few seconds).
     #[test]
     fn prepares_into_a_relative_folder() {
-        let Ok(install) = crate::locate("26.3") else {
-            eprintln!("26.3 installation not found: test skipped");
+        let Ok(install) = crate::locate(crate::game::VERSION) else {
+            eprintln!("game installation not found: test skipped");
             return;
         };
         if install.java.is_none() {
-            eprintln!("Java of the 26.3 installation not found: test skipped");
+            eprintln!("Java of the game installation not found: test skipped");
             return;
         }
         let root = Path::new("../../target").join(format!("rc-data-prep-{}", std::process::id()));
@@ -1188,21 +1190,24 @@ mod tests {
         // Deep enough that a path read again from inside the folder leads elsewhere.
         let dir = root.join("a").join("cache");
         let d = prepare(&install, &dir, &mut |_| {}).expect("preparation");
-        assert_eq!(d.version, "26.3");
+        assert_eq!(d.version, crate::game::VERSION);
         assert!(dir.join("commands.bin").is_file() && dir.join("generated").join("reports").is_dir());
         assert!(!d.entity_models.is_empty() && !d.creative.tabs.is_empty());
         // Only asked for when a resource pack replaces shaders, when a world from before 1.13 opens.
         assert!(!dir.join("shader_pipelines.bin").exists() && !dir.join("datafix_tables.bin").exists());
     }
 
-    /// `/version` identity read from the 26.3 jar: values of the file (fails if the jar is missing).
+    /// `/version` identity read from the game's jar: values of the file (fails if the jar is missing).
     #[test]
-    fn jar_identity_26_3() {
-        let jar = crate::locate("26.3").map(|i| i.client_jar).expect("26.3 installation not found");
+    fn jar_identity() {
+        let jar = crate::locate(crate::game::VERSION).map(|i| i.client_jar).expect("game installation not found");
         let b = build_info(&jar).expect("version.json");
-        assert_eq!((b.id.as_str(), b.name.as_str(), b.world_version, b.series.as_str()), ("26.3", "26.3", 5023, "main"));
-        assert_eq!((b.protocol, b.resource_pack, b.data_pack, b.stable), (777, (97, 1), (121, 0), true));
-        assert_eq!(b.build_time, "2026-09-15T11:20:48+00:00");
+        use crate::game;
+        assert_eq!((b.id.as_str(), b.name.as_str(), b.world_version, b.series.as_str()), (game::VERSION, game::VERSION, game::DATA_VERSION, "main"));
+        let wide = |(major, minor): (i32, i32)| (i64::from(major), i64::from(minor));
+        assert_eq!((b.resource_pack, b.data_pack), (wide(game::RESOURCE_PACK), wide(game::DATA_PACK)));
+        assert_eq!((b.protocol, b.stable), (game::PROTOCOL, true));
+        assert_eq!(b.build_time, "2026-12-17T14:34:37+00:00");
         // Series absent: `main`; required field absent: error.
         let v: Value = serde_json::from_str(
             r#"{"id":"x","name":"x","world_version":1,"protocol_version":2,"build_time":"t","stable":false,
@@ -1219,8 +1224,8 @@ mod tests {
     /// per folder, down to the JSON, stored fingerprint. Explicit failure if the 26.3 jar is missing.
     #[test]
     fn single_pass_matches_the_old_one() {
-        let jar = crate::locate("26.3").map(|i| i.client_jar).expect("26.3 installation not found");
-        assert!(jar.is_file(), "jar client 26.3 absent");
+        let jar = crate::locate(crate::game::VERSION).map(|i| i.client_jar).expect("game installation not found");
+        assert!(jar.is_file(), "client jar absent");
         let mut h = Sha1::new();
         for folder in ["tags/timeline", "dimension_type", "timeline", "worldgen/biome"] {
             let old = data_jsons_with(&jar, folder, false).unwrap();
@@ -1239,5 +1244,6 @@ mod tests {
         assert_eq!(got, EXPECTED_JSONS, "fingerprint of the base pack JSONs");
     }
 
-    const EXPECTED_JSONS: &str = "46669f559a6c0d16e0656d09d5549fe0c641a4b5";
+    /// 26.4.1; the 26.3 code gives the same on that jar (measured).
+    const EXPECTED_JSONS: &str = "4f0a8daa07acd1e516e06fa707d4e84e416df5b0";
 }

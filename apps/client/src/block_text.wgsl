@@ -117,7 +117,7 @@ fn place(
     var o: Out;
     o.pos = cam.view_proj * vec4<f32>(pos, 1.0);
     o.uv = vec2<f32>(select(uvr.x, uvr.z, right), select(uvr.y, uvr.w, bottom));
-    let luv = clamp(vec2<f32>(f32(light & 0xffu), f32((light >> 8u) & 0xffu)) / 256.0 + 1.0 / 32.0, vec2<f32>(1.0 / 32.0), vec2<f32>(31.0 / 32.0));
+    let luv = clamp(vec2<f32>(f32(light & 0xffu), f32((light >> 8u) & 0xffu)) / 255.0 + 1.0 / 32.0, vec2<f32>(1.0 / 32.0), vec2<f32>(31.0 / 32.0));
     o.color = vec4<f32>(color.rgb * textureSampleLevel(lightmap, lightmap_sampler, luv, 0.0).rgb, color.a);
     o.mode = mode;
     let d = pos - cam.eye.xyz;

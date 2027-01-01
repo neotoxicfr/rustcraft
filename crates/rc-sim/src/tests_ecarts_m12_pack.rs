@@ -4,7 +4,7 @@
 
 use rc_client::Event;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::play::SoundRef;
 use serde_json::{Value, json};
 
 use crate::blocks::probe::Probe;
@@ -30,7 +30,7 @@ pub(crate) fn world(tag: &str, enchantments: &[(&str, Value)], files: &[(&str, &
         std::fs::create_dir_all(file.parent().expect("folder")).expect("pack folder");
         std::fs::write(file, text).expect("pack file");
     };
-    write("pack.mcmeta", r#"{"pack":{"description":"test","min_format":121,"max_format":121}}"#);
+    write("pack.mcmeta", r#"{"pack":{"description":"test","min_format":129,"max_format":129}}"#);
     for (name, effects) in enchantments {
         let definition = json!({
             "description": "test", "supported_items": "#minecraft:enchantable/durability", "weight": 1, "max_level": 3,
@@ -196,7 +196,7 @@ fn a_creatures_quick_crossbow_has_its_sounds() {
             .into_iter()
             .filter_map(|e| match e {
                 Event::Sound(s) => match s.sound {
-                    SoundRef::Named(name) => panic!("{name} sent by its name"),
+                    SoundRef::Named(name, _) => panic!("{name} sent by its name"),
                     SoundRef::Id(id) => ids.iter().position(|&i| i == id).map(|k| known[k]),
                 },
                 _ => None,

@@ -12,7 +12,8 @@ struct Camera {
     // GPU appear fade (`FADEGPU`): frame instant (µs modulo 2^32), duration (µs).
     fade_now: u32,
     fade_len: f32,
-    // Eye in the vertex frame (x, z relative to the integer origin, y absolute).
+    // Eye in the vertex frame (x, z relative to the integer origin, y absolute); w: what the terrain reads
+    // at its pixel (`backdrop.rs`).
     eye: vec4<f32>,
     // Fog (docs/specs/environment.md § 7): color; environmental start and end,
     // render-distance start and end; end of the sky fog.
@@ -64,6 +65,12 @@ struct Column {
 @group(0) @binding(10) var<storage, read> lightmap_colors: array<u32, 256>;
 //#endif
 @group(1) @binding(0) var<uniform> col: Column;
+// What the terrain reads at its own pixel (`render/backdrop.rs`), as told by the flags in `cam.eye.w`: the sky behind it
+// (1), the clouds and their depth (2), the inside of the boats, that hides the water (4).
+@group(2) @binding(0) var sky_behind: texture_2d<f32>;
+@group(2) @binding(1) var clouds_behind: texture_2d<f32>;
+@group(2) @binding(2) var clouds_depth: texture_depth_2d;
+@group(2) @binding(3) var boats_depth: texture_depth_2d;
 
 // Fluid or translucent quad in the old format (128 bytes), read by index for the sorted order.
 struct FluidQuad {
@@ -78,9 +85,9 @@ struct FluidQuad {
 //#if LIGHTMAPBUFFER
 fn light_color(l: u32) -> vec3<f32> {
     // Bilinear filter of the sampler done by hand. The texture coordinate of the old path, in
-    // texels from the first center, is l / 16 clamped to [0, 15]: its fraction is a multiple of
-    // 1/16, which every sampler represents exactly, so only the blend arithmetic can differ.
-    let t = min(vec2<f32>(f32(l & 0xffu), f32(l >> 8u)) / 16.0, vec2<f32>(15.0));
+    // texels from the first center, is l * 16 / 255 clamped to [0, 15], a little past the texel of
+    // the level (14.05 for level 14), and samplers round its fraction to 1/256.
+    let t = min(vec2<f32>(f32(l & 0xffu), f32(l >> 8u)) * (16.0 / 255.0), vec2<f32>(15.0));
     let lo = vec2<u32>(t);
     let hi = min(lo + 1u, vec2<u32>(15u));
     let f = t - vec2<f32>(lo);
@@ -95,7 +102,7 @@ fn lightmap_texel(block: u32, sky: u32) -> vec3<f32> {
 }
 //#else
 fn light_color(l: u32) -> vec3<f32> {
-    let uv = clamp(vec2<f32>(f32(l & 0xffu), f32(l >> 8u)) / 256.0 + 1.0 / 32.0, vec2<f32>(1.0 / 32.0), vec2<f32>(31.0 / 32.0));
+    let uv = clamp(vec2<f32>(f32(l & 0xffu), f32(l >> 8u)) / 255.0 + 1.0 / 32.0, vec2<f32>(1.0 / 32.0), vec2<f32>(31.0 / 32.0));
     return textureSampleLevel(lightmap, lightmap_sampler, uv, 0.0).rgb;
 }
 //#endif
@@ -508,7 +515,7 @@ fn fs_solid(o: Out) -> @location(0) vec4<f32> {
 //#else
     let i = frag(o);
     let c = texel(i);
-    return vec4<f32>(apply_fog(appeared(c.rgb * i.tint, i.vis), i.fogd), 1.0);
+    return vec4<f32>(fogged(c.rgb * i.tint, i), 1.0);
 //#endif
 }
 
@@ -516,6 +523,41 @@ fn fs_solid(o: Out) -> @location(0) vec4<f32> {
 fn appeared(c: vec3<f32>, vis: f32) -> vec3<f32> {
     // Blend always done, like the game (roundings included when the visibility is 1).
     return mix(cam.fog_color.rgb, c, vis);
+}
+
+// Colour with the fog and the appearance of the section. Improved fog: the end of the fog, and a section that
+// appears, let through what is behind the terrain instead of the fog colour.
+fn fogged(c: vec3<f32>, i: Frag) -> vec3<f32> {
+    let reads = u32(cam.eye.w);
+    if (reads & 1u) == 0u {
+        return apply_fog(appeared(c, i.vis), i.fogd);
+    }
+    let environment = linear_fog(i.fogd.x, cam.fog.x, cam.fog.y);
+    let distance = linear_fog(i.fogd.y, cam.fog.z, cam.fog.w);
+    let v = max(environment, distance);
+    let through = max(smoothstep(0.9, 1.0, environment), distance);
+    if through <= 0.0 && i.vis >= 1.0 {
+        return mix(c, cam.fog_color.rgb, v);
+    }
+    let behind = backdrop(i.pos, reads);
+    return mix(behind, mix(c, mix(cam.fog_color.rgb, behind, through), v), i.vis);
+}
+
+// The sky at this pixel, and over it the clouds that are farther than the fragment.
+fn backdrop(frag: vec4<f32>, reads: u32) -> vec3<f32> {
+    let at = vec2<i32>(frag.xy);
+    let sky = textureLoad(sky_behind, at, 0).rgb;
+    if (reads & 2u) == 0u {
+        return sky;
+    }
+    let cloud = textureLoad(clouds_behind, at, 0);
+    let farther = step(textureLoad(clouds_depth, at, 0), frag.z);
+    return mix(sky, cloud.rgb / select(1.0, cloud.a, cloud.a > 0.0), cloud.a * farther);
+}
+
+// The water of a pixel is hidden from the inside of a boat on.
+fn inside_a_boat(frag: vec4<f32>) -> bool {
+    return (u32(cam.eye.w) & 4u) != 0u && frag.z <= textureLoad(boats_depth, vec2<i32>(frag.xy), 0);
 }
 
 @fragment
@@ -528,7 +570,7 @@ fn fs_cutout(o: Out) -> @location(0) vec4<f32> {
     if c.a < 0.5 {
         discard;
     }
-    return vec4<f32>(apply_fog(appeared(c.rgb * i.tint, i.vis), i.fogd), 1.0);
+    return vec4<f32>(fogged(c.rgb * i.tint, i), 1.0);
 //#endif
 }
 
@@ -540,16 +582,15 @@ fn fs_translucent(o: Out) -> @location(0) vec4<f32> {
     let i = frag(o);
     let c = texel(i);
     // Cutout threshold of the game's translucent layer.
-    if c.a < 0.1 {
+    if c.a < 0.1 || inside_a_boat(i.pos) {
         discard;
     }
-    return vec4<f32>(apply_fog(appeared(c.rgb * i.tint, i.vis), i.fogd), c.a);
+    return vec4<f32>(fogged(c.rgb * i.tint, i), c.a);
 //#endif
 }
 
-// Plain sky: fans of 10 vertices in a view frame without translation (§ 8). Instance 0: dome
-// (y = 16, sky color); instance 1: dark disk (y = −16, opposite x, black, offset by
-// +12 in y for display only). Eight triangles (center, a, a + 45°).
+// Plain sky: dome, a fan of 10 vertices in a view frame without translation (§ 8), at y = 16.
+// Eight triangles (center, a, a + 45°).
 struct SkyOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) @interpolate(flat) color: vec3<f32>,
@@ -557,7 +598,7 @@ struct SkyOut {
 };
 
 @vertex
-fn vs_sky(@builtin(vertex_index) v: u32, @builtin(instance_index) inst: u32) -> SkyOut {
+fn vs_sky(@builtin(vertex_index) v: u32) -> SkyOut {
     let tri = v / 3u;
     let k = v % 3u;
     var p = vec3<f32>(0.0, 16.0, 0.0);
@@ -565,16 +606,9 @@ fn vs_sky(@builtin(vertex_index) v: u32, @builtin(instance_index) inst: u32) -> 
         let a = radians(-180.0 + 45.0 * f32(tri + k - 1u));
         p = vec3<f32>(512.0 * cos(a), 16.0, 512.0 * sin(a));
     }
-    var color = cam.sky_color.rgb;
-    var shown = p;
-    if inst == 1u {
-        p = vec3<f32>(-p.x, -16.0, p.z);
-        color = vec3<f32>(0.0);
-        shown = p + vec3<f32>(0.0, 12.0, 0.0);
-    }
     var o: SkyOut;
-    o.pos = cam.sky_view_proj * vec4<f32>(shown, 1.0);
-    o.color = color;
+    o.pos = cam.sky_view_proj * vec4<f32>(p, 1.0);
+    o.color = cam.sky_color.rgb;
     o.fogd = fog_distances(p);
     return o;
 }
@@ -584,6 +618,18 @@ fn fs_sky(i: SkyOut) -> @location(0) vec4<f32> {
     let e = cam.fog_sky.x;
     let v = max(linear_fog(i.fogd.x, 0.0, e), linear_fog(i.fogd.y, e, e));
     return vec4<f32>(mix(i.color, cam.fog_color.rgb, v), 1.0);
+}
+
+// The image of the sky, put behind the opaque terrain (improved fog): one triangle over the screen, at the
+// farthest depth.
+@vertex
+fn vs_backdrop(@builtin(vertex_index) v: u32) -> @builtin(position) vec4<f32> {
+    return vec4<f32>(vec2<f32>(f32((v << 1u) & 2u), f32(v & 2u)) * 2.0 - 1.0, 0.0, 1.0);
+}
+
+@fragment
+fn fs_backdrop(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    return textureLoad(sky_behind, vec2<i32>(frag.xy), 0);
 }
 
 // Fluid faces: explicit geometry (variable heights), one instance per face.

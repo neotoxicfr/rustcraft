@@ -1,0 +1,55 @@
+# A guest watches another one come beside it, walk, sprint, turn, crouch, jump, and leave; the first player stands near.
+gamerule advance_weather false
+gamerule spawn_mobs false
+gamerule random_tick_speed 0
+gamerule spawn_wandering_traders false
+gamerule respawn_radius 2
+time set noon
+distance 4
+tp AgentS6 4.5 -60 4.5 0 0
+load 0 0 4 4
+region 0 -61 0 0 -61 0
+seed 1000
+nextid 100
+guest Watcher join
+tick 40
+guest Walker join
+tick 40
+guest Walker look 90 10
+tick 5
+guest Walker look -90 0
+guest Walker keys 1
+guest Walker walk 0.2 0 0
+tick 30
+# Eleven ticks: the end falls on the other parity of the tracker.
+guest Walker sprint 1
+tick 11
+guest Walker sprint 0
+tick 5
+guest Walker walk 0 0 0
+guest Walker keys 32
+tick 10
+# Two jumps nine ticks apart: one on each parity of the tracker.
+guest Walker keys 16
+guest Walker ground 0
+guest Walker walk 0 0.4 0
+tick 3
+guest Walker walk 0 -0.4 0
+tick 2
+guest Walker ground 1
+tick 1
+guest Walker walk 0 0 0
+tick 3
+guest Walker ground 0
+guest Walker walk 0 0.4 0
+tick 3
+guest Walker walk 0 -0.4 0
+tick 2
+guest Walker ground 1
+tick 1
+guest Walker walk 0 0 0
+guest Walker keys 0
+# Longer than a minute of the tracker: a player at rest is told again.
+tick 70
+guest Walker leave
+tick 5

@@ -4,7 +4,7 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::play::SoundRef;
 
 use super::goals::Goal;
 use super::mob::{Ent, Mob};
@@ -70,7 +70,7 @@ fn sounds(p: &Probe, events: &[Event]) -> Vec<String> {
         .filter_map(|e| match e {
             Event::Sound(s) => Some(match &s.sound {
                 SoundRef::Id(i) => reg.entries.get(*i as usize).cloned().unwrap_or_default(),
-                SoundRef::Named(n) => n.clone(),
+                SoundRef::Named(n, _) => n.clone(),
             }),
             _ => None,
         })
@@ -321,7 +321,7 @@ fn creative_throw_counts() {
 }
 
 /// Spawn point: on a block with a full face within the radius; world in adventure: height only
-/// corrected, at the centre of the point.
+/// corrected, at the centre of the point; in spectator: the point itself.
 #[test]
 fn spawn_point() {
     let Some((mut p, dir)) = probe("g5f03-spawn") else { return };
@@ -333,6 +333,8 @@ fn spawn_point() {
     let b = [pos[0].floor() as i32, pos[1] as i32 - 1, pos[2].floor() as i32];
     assert!(p.s.face_full_up(p.s.get(b)), "not on a full face: {pos:?}");
     assert_eq!(pos[1] as i32, p.s.surface_y(b[0], b[2], 4), "not at the top of the column");
+    p.s.level.game_type = 3;
+    assert_eq!(p.s.world_spawn_point().0, [216.5, -50.0, 216.5]);
     p.s.level.game_type = 2;
     let (pos, _, _) = p.s.world_spawn_point();
     assert_eq!(pos, [216.5, -59.0, 216.5]);
@@ -382,7 +384,7 @@ fn fire_reset_and_lightning() {
 /// sheared mooshroom) shows flames without any fire until its first tick.
 #[test]
 fn mob_on_fire_flag_is_set_at_the_base_tick() {
-    use rc_proto_v777::entity::Meta;
+    use rc_packets::entity::Meta;
     let Some((mut p, dir)) = probe("mob-fire-flag") else { return };
     let cow = spawn(&mut p, Kind::Cow, [216.5, -59.0, 208.5]);
     let (i, mut m) = take(&mut p, cow);
@@ -466,7 +468,7 @@ fn sheared_mooshroom_hands_over_the_conversion_state_but_not_the_hit_delay() {
     cow.temporary_invulnerability_ticks = 0;
     let _ = p.take_events();
     assert!(p.s.mob_hurt(&mut cow, "minecraft:generic", 1.0, Some(Ent::Player), None), "hit refused");
-    let hurt_sent = p.take_events().iter().any(|e| matches!(e, Event::Entity(EntityEvent::Hurt { id, .. }) if *id == cow_id));
+    let hurt_sent = p.take_events().iter().any(|e| matches!(e, Event::Entity(EntityEvent::Damage(rc_packets::entity::DamageEvent { id, .. })) if *id == cow_id));
     assert!(hurt_sent, "the hit after the shearing must land in full (hurt event)");
     p.s.mobs.list.put(i, cow);
     cleanup(p, dir);
@@ -476,7 +478,7 @@ fn sheared_mooshroom_hands_over_the_conversion_state_but_not_the_hit_delay() {
 /// glowing through the flag (bit 6); ocelot: sprint and invisibility in the same byte.
 #[test]
 fn synced_flags() {
-    use rc_proto_v777::entity::Meta;
+    use rc_packets::entity::Meta;
     let mut m = Mob::new(Kind::Cow, 1, 1, [0.0; 3], 0.0, super::jrand::JRand::new(1));
     m.define_data();
     m.x.name_visible = true;

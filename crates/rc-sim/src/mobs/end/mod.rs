@@ -29,7 +29,7 @@ mod reuse_tests;
 mod world_tests;
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::mob::Mob;
 use super::species::{Category, Info, Kind, info as base_info};
@@ -539,6 +539,9 @@ impl Server {
         }
         if ty == "minecraft:evoker_fangs" {
             return Some(self.fangs_summon(&e));
+        }
+        if ty == "minecraft:ominous_item_spawner" {
+            return Some(self.ominous_item_summon(&e));
         }
         if ty != "minecraft:end_crystal" {
             return None;

@@ -1,0 +1,7 @@
+{
+    DataVersion: 5023,
+    blending_data: {max_section: 20, min_section: -4},
+    retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:full"},
+    sections: [{biomes: {palette: ["plains"]}, Y: 0b}, 5],
+    status: "minecraft:noise_biomes"
+}

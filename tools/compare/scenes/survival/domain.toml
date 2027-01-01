@@ -1,0 +1,8 @@
+# The player alone: falls, water, fire, frost, hunger, food, death and sleep. Every tick of its health, its food, its air...
+before = "../before/survival.txt"
+
+# A fall of one more block, which costs a point.
+[fault]
+scene = "fall-low"
+replace = "tp AgentS6 8.5 -56.0 8.5"
+by = "tp AgentS6 8.5 -55.0 8.5"

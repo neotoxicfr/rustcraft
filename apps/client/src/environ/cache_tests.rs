@@ -1,6 +1,6 @@
 //! Equivalence proof of `RUSTCRAFT_OPT_ENVIRONCACHE`: a camera trajectory (entering and
 //! leaving water, lava, powder snow, biome and column changes, blocks placed and
-//! removed under the camera, column replaced then removed, seed changed) replayed with and without
+//! removed under the camera, column replaced then removed) replayed with and without
 //! cache; `FrameEnv` identical field by field on every frame.
 
 use std::sync::Arc;
@@ -39,7 +39,7 @@ fn enter_overworld(e: &mut EnvState, d: &rc_data::VersionData, biomes: &[String]
 }
 
 /// Test terrain: stone floor up to y = 62, water pool, lava pool, pile of powder snow,
-/// and four biomes in a checkerboard of quarts.
+/// and four biomes in a checkerboard ([`biome`]).
 fn block(s: &States, x: i32, y: i32, z: i32) -> u32 {
     if y <= 62 {
         return s.stone;
@@ -68,15 +68,12 @@ pub(super) fn column(s: &States, cx: i32, cz: i32, shift: u32) -> Column {
                     }
                 }
             }
-            let mut b = vec![0u32; 64];
-            for (i, e) in b.iter_mut().enumerate() {
-                let (qx, qz) = (cx * 4 + (i & 3) as i32, cz * 4 + ((i >> 2) & 3) as i32);
-                *e = ((qx + 2 * qz).rem_euclid(4) as u32 + shift) % 4;
-            }
+            let b: Vec<u32> =
+                (0..4096).map(|i| biome(cx * 16 + (i & 15), cz * 16 + ((i >> 4) & 15), shift)).collect();
             Section {
                 non_empty: v.iter().filter(|&&x| x != 0).count() as i16,
                 blocks: Container::pack(&v, 4, 8, s.direct_bits),
-                biomes: Container::pack(&b, 1, 3, 6),
+                biomes: Container::pack(&b, 1, 8, 6),
             }
         })
         .collect();
@@ -89,6 +86,11 @@ pub(super) fn column(s: &States, cx: i32, cz: i32, shift: u32) -> Column {
         block_light: vec![Some(Arc::new([0x77; rc_world::LIGHT_BYTES])); n].into_boxed_slice(),
         heightmaps: Vec::new(),
     }
+}
+
+/// Biome of the test terrain at (x, z), at every height: tiles of 3 blocks, not of 4.
+pub(super) fn biome(x: i32, z: i32, shift: u32) -> u32 {
+    ((x.div_euclid(3) + 2 * z.div_euclid(3)).rem_euclid(4) as u32 + shift) % 4
 }
 
 /// Places `state` at block (x, y, z) of the grid.
@@ -123,6 +125,39 @@ fn near_plane_follows_the_fov_option() {
         e.set_fov_option(fov);
         assert_eq!(kind(&e), expected, "fov {fov}");
     }
+}
+
+/// What hides the bottom of the sky, in the dimensions that ask for it: just under the horizon, over it in water and
+/// under the world, nothing in lava, where there is no sky. Under the world is where the player's eyes are, not the
+/// camera.
+#[test]
+fn the_bottom_of_the_sky_is_hidden_by_where_the_eye_is() {
+    let Some(d) = rc_testdata::version_data() else { return };
+    let t = rc_physics::Tables::new(&d);
+    let s = states(&d);
+    let mut grid = ChunkGrid::new(4);
+    for cx in 0..=1 {
+        for cz in 0..=1 {
+            grid.insert(column(&s, cx, cz, 0));
+        }
+    }
+    let w = WorldView { grid: &grid, min_y: MIN_Y, height: HEIGHT };
+    let seen = |dimension: &str, eye: [f64; 3], player_eye_y: f64| {
+        let mut e = EnvState::default();
+        let rank = d.dimension_types.iter().position(|t| t.name == dimension).expect("dimension type") as i32;
+        e.join(&d, &d.world_types(), rank, dimension, &["minecraft:plains".to_owned()], false);
+        e.player_eye_y = player_eye_y;
+        e.frame(&w, &t, &d, eye, 0.0, 0.0, 16.0 / 9.0, 0.0, 0.016, 12, false).occluder
+    };
+    let angles = |dimension: &str, eye: [f64; 3]| seen(dimension, eye, eye[1]);
+    let overworld = "minecraft:overworld";
+    assert_eq!(angles(overworld, [10.5, 90.0, 10.5]), Some([-1.0, -8.0]));
+    assert_eq!(angles(overworld, [3.5, 64.2, 3.5]), Some([40.0, 20.0]));
+    assert_eq!(angles(overworld, [10.5, -70.0, 10.5]), Some([15.0, 10.0]));
+    assert_eq!(seen(overworld, [10.5, -70.0, 10.5], -63.0), Some([-1.0, -8.0]));
+    assert_eq!(seen(overworld, [10.5, 90.0, 10.5], -64.1), Some([15.0, 10.0]));
+    assert_eq!(angles(overworld, [16.5, 63.3, 16.5]), None);
+    assert_eq!(angles("minecraft:the_end", [10.5, 90.0, 10.5]), None);
 }
 
 /// Micro-bench (loaded machine): `cargo test --release -p rc-app --bin rustcraft bench_near_half --
@@ -179,7 +214,6 @@ fn frame_env_identical_with_and_without_cache() {
         // Rain: the biome at the eye's block (precipitation) matters for the fog.
         e.env.weather.event(7, 1.0);
     }
-    set_biome_zoom_seed(0x5eed_1234_abcd);
     // Trajectory: (start, end, step); eyes at varying height.
     let legs: [([f64; 3], [f64; 3]); 6] = [
         ([-12.3, 66.6, 0.4], [3.2, 63.9, 2.7]),  // powder snow then dive into the pool
@@ -232,7 +266,7 @@ fn frame_env_identical_with_and_without_cache() {
             run(&grid, eye, &mut frame_no);
         }
     }
-    // Column replaced (other biomes), then removed, then seed changed.
+    // Column replaced (other biomes), then removed.
     let eye = [-24.2, 70.6, 9.5];
     run(&grid, eye, &mut frame_no);
     grid.insert(column(&s, -2, 0, 1));
@@ -241,15 +275,4 @@ fn frame_env_identical_with_and_without_cache() {
     run(&grid, eye, &mut frame_no);
     grid.insert(column(&s, -2, 0, 2));
     run(&grid, eye, &mut frame_no);
-    // Seed changed under a motionless eye, block after block (the desert, without precipitation,
-    // changes the rain fog, which persists from one frame to the next).
-    for i in 0..64 {
-        let eye = [-30.5 + f64::from(i) * 0.75, 70.6, -20.5 + f64::from(i) * 0.5];
-        set_biome_zoom_seed(0x5eed_1234_abcd);
-        run(&grid, eye, &mut frame_no);
-        set_biome_zoom_seed(-77 - i64::from(i));
-        for _ in 0..3 {
-            run(&grid, eye, &mut frame_no);
-        }
-    }
 }

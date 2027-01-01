@@ -51,7 +51,7 @@ fn open(tag: &str) -> T {
         world: dir.clone(),
         name: HOST_NAME.into(),
         uuid,
-        info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+        info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 12,
         packs: Default::default(),
     };
@@ -125,7 +125,7 @@ struct Guest {
 fn join(t: &mut T, name: &str) -> Guest {
     let (out, from) = crossbeam_channel::unbounded();
     let (to, inp) = crossbeam_channel::unbounded();
-    let info = rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() };
+    let info = rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() };
     let j = super::conn::Joined {
         name: name.into(),
         uuid: rc_client::offline_uuid(name),
@@ -227,7 +227,7 @@ fn playsound_direct_sound() {
         _ => None,
     });
     assert!(
-        matches!(named, Some(rc_proto_v777::play::SoundRef::Named(ref n)) if n == "minecraft:block.note_block.harp"),
+        matches!(named, Some(rc_packets::play::SoundRef::Named(ref n, _)) if n == "minecraft:block.note_block.harp"),
         "{named:?}"
     );
     assert!(!run(&mut t, "execute in minecraft:the_nether run playsound minecraft:block.note_block.harp master @s").0);
@@ -271,7 +271,10 @@ fn version_values_from_the_jar() {
     let dump = format!("{ev:?}");
     // The build date shows in the machine's time zone: its calendar day is left to `date_java`,
     // which is given an explicit offset.
-    for v in ["5023", "\"main\"", "0x309", "97.1", "121.0", "Sep ", "2026"] {
+    use rc_data::game::{DATA_PACK, DATA_VERSION, PROTOCOL, RESOURCE_PACK};
+    let format = |(major, minor): (i32, i32)| format!("{major}.{minor}");
+    let numbers = [DATA_VERSION.to_string(), format!("{PROTOCOL:#x}"), format(RESOURCE_PACK), format(DATA_PACK)];
+    for v in numbers.iter().map(String::as_str).chain(["\"main\"", "Dec ", "2026"]) {
         assert!(dump.contains(v), "{v} missing: {dump}");
     }
     // Launched by the player then passed to a mob: the original output (the player) still
@@ -316,8 +319,8 @@ fn server_source() {
     assert_eq!(t.s.server_source().dim, "minecraft:overworld");
 }
 
-/// Debug world: peaceful locked, spectator, weather frozen, noon (chosen rules
-/// kept).
+/// Debug world: normal locked, spectator, noon; neither weather, time, traders nor explosions of TNT
+/// (the other chosen rules kept).
 #[test]
 fn debug_world_settings() {
     let data = data();
@@ -333,9 +336,11 @@ fn debug_world_settings() {
     let rules = rd("game_rules.dat");
     let clocks = rd("world_clocks.dat");
     let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!((lv.difficulty.as_str(), lv.difficulty_locked, lv.game_type), ("peaceful", true, 3));
+    assert_eq!((lv.difficulty.as_str(), lv.difficulty_locked, lv.game_type), ("normal", true, 3));
     let r = rules.get("data").unwrap();
-    assert_eq!(r.get("minecraft:advance_weather"), Some(&Nbt::Byte(0)));
+    for rule in ["advance_weather", "advance_time", "spawn_wandering_traders", "tnt_explodes"] {
+        assert_eq!(r.get(&format!("minecraft:{rule}")), Some(&Nbt::Byte(0)), "{rule}");
+    }
     assert_eq!(r.get("minecraft:keep_inventory"), Some(&Nbt::Byte(1)));
     let c = clocks.get("data").and_then(|d| d.get("minecraft:overworld")).and_then(|c| c.get("total_ticks"));
     assert_eq!(c, Some(&Nbt::Long(6000)));

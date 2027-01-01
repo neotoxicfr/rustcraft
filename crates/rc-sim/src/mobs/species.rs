@@ -28,6 +28,8 @@ pub enum Kind {
     Silverfish,
     Endermite,
     Phantom,
+    /// The cold zombie, which throws ice balls (`frostbite.rs`).
+    Frostbite,
     // Simple surface animals (F02, `surface/`).
     Rabbit,
     Mooshroom,
@@ -416,6 +418,21 @@ static HUSK: Info = {
     i
 };
 
+static FROSTBITE: Info = {
+    let mut i = monster("minecraft:frostbite", 0.6, 1.95, 1.74);
+    i.health = 24.0;
+    i.speed = 0.21f32 as f64; // single-precision literal widened, like the game
+    i.attack = 3.0;
+    i.follow = 35.0;
+    i.armor = 2.0;
+    i.ambient = Some("minecraft:entity.frostbite.ambient");
+    i.hurt = "minecraft:entity.frostbite.hurt";
+    i.death = "minecraft:entity.frostbite.death";
+    i.step_sound = Some("minecraft:entity.frostbite.step");
+    i.burns = true;
+    i
+};
+
 static ZOMBIE_VILLAGER: Info = {
     let mut i = monster("minecraft:zombie_villager", 0.6, 1.95, 1.74);
     i.speed = 0.23f32 as f64; // single-precision literal widened, like the game
@@ -524,7 +541,6 @@ static ENDERMITE: Info = {
 /// Phantom: flying mob (not "Monster" in the game's sense but monster category).
 static PHANTOM: Info = {
     let mut i = monster("minecraft:phantom", 0.9, 0.5, 0.175);
-    i.attack = 6.0;
     i.hurt = "minecraft:entity.phantom.hurt";
     i.death = "minecraft:entity.phantom.death";
     i.ambient = Some("minecraft:entity.phantom.ambient");
@@ -550,6 +566,7 @@ static MAGMA_CUBE: Info = {
     i.hurt = "minecraft:entity.magma_cube.hurt";
     i.death = "minecraft:entity.magma_cube.death";
     i.spawn_scale = 4.0;
+    i.tracking = 10;
     i.fire_immune = true;
     // `#fall_damage_immune`.
     i.fall_immune = true;
@@ -565,7 +582,7 @@ static SULFUR_CUBE: Info = {
 };
 
 impl Kind {
-    pub const ALL: [Kind; 90] = [
+    pub const ALL: [Kind; 91] = [
         Kind::Warden,
         Kind::Breeze,
         Kind::Creaking,
@@ -619,6 +636,7 @@ impl Kind {
         Kind::Silverfish,
         Kind::Endermite,
         Kind::Phantom,
+        Kind::Frostbite,
         Kind::Slime,
         Kind::MagmaCube,
         Kind::SulfurCube,
@@ -661,7 +679,7 @@ impl Kind {
     /// Base species whose behavior the variant inherits (zombie, skeleton, spider).
     pub fn base(self) -> Kind {
         match self {
-            Kind::Husk | Kind::ZombieVillager | Kind::Drowned => Kind::Zombie,
+            Kind::Husk | Kind::ZombieVillager | Kind::Drowned | Kind::Frostbite => Kind::Zombie,
             Kind::Stray | Kind::Bogged | Kind::Parched | Kind::WitherSkeleton => Kind::Skeleton,
             Kind::CaveSpider => Kind::Spider,
             k => k,
@@ -694,6 +712,7 @@ impl Kind {
             Kind::Wolf => &WOLF,
             Kind::Cat => &CAT,
             Kind::Husk => &HUSK,
+            Kind::Frostbite => &FROSTBITE,
             Kind::Stray => &STRAY,
             Kind::Bogged => &BOGGED,
             Kind::Parched => &PARCHED,
@@ -810,6 +829,7 @@ impl Kind {
                 | Kind::Stray
                 | Kind::Zombie
                 | Kind::Husk
+                | Kind::Frostbite
                 | Kind::Spider
                 | Kind::CaveSpider
                 | Kind::Slime
@@ -833,12 +853,22 @@ impl Kind {
 
     /// `#powder_snow_walkable_mobs`.
     pub fn powder_snow_walkable(self) -> bool {
-        matches!(self, Kind::Rabbit | Kind::Fox | Kind::Silverfish | Kind::Endermite)
+        matches!(self, Kind::Rabbit | Kind::Fox | Kind::Silverfish | Kind::Endermite | Kind::Frostbite)
     }
 
-    /// `#freeze_immune_entity_types`.
+    /// `#immune_to_freezing`.
     pub fn freeze_immune(self) -> bool {
-        matches!(self, Kind::Stray | Kind::PolarBear | Kind::SnowGolem | Kind::Wither)
+        self.undead() || matches!(self, Kind::PolarBear | Kind::SnowGolem)
+    }
+
+    /// `#immune_to_poison`.
+    pub fn immune_to_poison(self) -> bool {
+        self.undead() || super::sealife::is_nautilus(self) || matches!(self, Kind::Spider | Kind::CaveSpider)
+    }
+
+    /// `#immune_to_wither`.
+    pub fn immune_to_wither(self) -> bool {
+        matches!(self, Kind::Wither | Kind::WitherSkeleton)
     }
 
     /// `#not_affected_by_geysers`: never launched by an active sulfur geyser.
@@ -920,7 +950,7 @@ pub fn dims(kind: Kind, baby: bool) -> (f32, f32, f32) {
     }
     match kind {
         Kind::Villager => (0.49, 0.98, 0.63),
-        Kind::Zombie | Kind::Drowned => (0.49, 0.98, 0.775),
+        Kind::Zombie | Kind::Drowned | Kind::Frostbite => (0.49, 0.98, 0.775),
         Kind::Husk => (0.49, 0.98, 0.825),
         Kind::ZombieVillager => (0.49, 0.98, 0.67),
         Kind::Cat => (0.3, 0.35, 0.343_75),

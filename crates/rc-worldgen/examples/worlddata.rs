@@ -180,9 +180,9 @@ fn bench_defs_load(pack: &DataPack, reps: usize) {
 fn main() {
     let reps: usize = std::env::args().nth(1).and_then(|r| r.parse().ok()).unwrap_or(5);
     assert!(reps > 0, "repetitions must be a positive integer");
-    let jar = rc_data::locate("26.3").expect("jar 26.3").client_jar;
-    let v = rc_data::load_cached("26.3").expect("data 26.3");
-    let reports = rc_data::cache_root().join("26.3").join("generated").join("reports");
+    let jar = rc_data::locate(rc_data::game::VERSION).expect("client jar").client_jar;
+    let v = rc_data::load_cached(rc_data::game::VERSION).expect("version data");
+    let reports = rc_data::cache_root().join(rc_data::game::VERSION).join("generated").join("reports");
     let reports = reports.is_dir().then_some(reports.as_path());
     let fresh_pack = || {
         let mut pack = DataPack::from_jar(&jar).unwrap();

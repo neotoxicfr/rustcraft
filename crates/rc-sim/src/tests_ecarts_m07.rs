@@ -136,7 +136,7 @@ fn every_component_is_sent_and_read_back() {
 /// position.
 #[test]
 fn item_arguments_are_refused_like_the_game() {
-    use rc_proto_v777::commands::ArgType;
+    use rc_packets::commands::ArgType;
     let (p, _dir) = crate::tests_g3f13::open("m07-arguments");
     let source = rc_commands::parse::Source { restricted: true, selectors: true };
     let mut wrong = Vec::new();
@@ -218,7 +218,7 @@ fn loot_components_take_the_game_form() {
 /// a hole in them.
 #[test]
 fn command_texts_are_checked_when_read() {
-    use rc_proto_v777::commands::ArgType;
+    use rc_packets::commands::ArgType;
     let (mut p, _dir) = crate::tests_g3f13::open("m07-texts");
     let source = rc_commands::parse::Source { restricted: true, selectors: true };
     let read = |kind: &ArgType, text: &str| {
@@ -337,7 +337,7 @@ fn sign_written_in_a_loaded_world_is_resolved() {
     let data = written(&format!("{{id:\"minecraft:sign\",allow_op_features:1b,{faces}}}"));
     let front = written("{messages:[\"c\",\"\",\"\",\"\"]}");
     let placed = stack("oak_sign", vec![("block_entity_data", data), ("sign_text_front", front)]);
-    p.s.placed_components([4, -60, 2], &placed);
+    p.s.placed_components([4, -60, 2], &placed, p.s.can_use_game_master_blocks());
     assert_eq!(line(&p, [4, -60, 2], "front_text", "messages", 0), Nbt::String("c".into()));
     assert_eq!(p.s.be_get([4, -60, 2]).and_then(|b| b.get("back_text")), None);
 }
@@ -560,7 +560,7 @@ fn placed_block_keeps_only_its_own_data() {
     let place = |p: &mut crate::blocks::probe::Probe, block: &str, data: &str, more: Vec<(&str, Nbt)>| {
         assert!(run(p, &format!("setblock 2 -60 2 {block}")));
         let data = vec![("block_entity_data", written(data))];
-        p.s.placed_components([2, -60, 2], &stack(block, data.into_iter().chain(more).collect()));
+        p.s.placed_components([2, -60, 2], &stack(block, data.into_iter().chain(more).collect()), p.s.can_use_game_master_blocks());
         p.s.be_get([2, -60, 2]).expect("block data").clone()
     };
     let stick = "[{Slot:0b,id:\"minecraft:stick\",count:1}]";
@@ -585,7 +585,7 @@ fn client_reader_frames_every_component() {
     let (p, _dir) = crate::tests_g3f13::open("m07-client");
     let names = |registry: &str| p.s.life.items.data.registry(registry).unwrap().entries.clone();
     let components = names("minecraft:data_component_type");
-    let reader = rc_proto_v777::item::ItemCodec::new(&components, &names("minecraft:consume_effect_type"));
+    let reader = rc_packets::item::ItemCodec::new(&components, &names("minecraft:consume_effect_type"));
     let mut wrong = Vec::new();
     for c in answers().filter(|c| c[0] == "component" && c[3] == "ok") {
         let ty = components.iter().position(|n| n.strip_prefix("minecraft:") == Some(c[1])).expect("component");
@@ -693,7 +693,7 @@ fn items_join_a_stack_written_by_a_command() {
     assert_eq!(contents(&p, pot, "item"), Stack { count: 2, ..named }.to_nbt(None));
     assert!(run(&mut p, "setblock 6 -60 2 minecraft:shulker_box"));
     let inside = "[{slot:1,item:{id:\"minecraft:stick\",count:1,components:{\"minecraft:max_stack_size\":64}}}]";
-    p.s.placed_components([6, -60, 2], &stack("shulker_box", vec![("container", written(inside))]));
+    p.s.placed_components([6, -60, 2], &stack("shulker_box", vec![("container", written(inside))]), p.s.can_use_game_master_blocks());
     let plain = written("[{Slot:1b,id:\"minecraft:stick\",count:1}]");
     assert_eq!(contents(&p, [6, -60, 2], "Items"), plain, "a value equal to the default stays in the way");
 }
@@ -861,7 +861,7 @@ fn write_by_hand(p: &mut crate::blocks::probe::Probe, at: [i32; 3]) {
     let lines = ["one".to_owned(), "two".to_owned(), String::new(), "four".to_owned()];
     let mut sent = Vec::new();
     let pos = rc_proto::BlockPos::new(at[0], at[1], at[2]);
-    rc_proto_v777::special::write_sign_update(&mut sent, pos, &lines, true);
+    rc_packets::special::write_sign_update(&mut sent, pos, &lines, true);
     let id = p.s.peer.ids().sign_update;
     assert!(p.s.solo_packet(id, &mut rc_proto::Reader::new(&sent)));
 }
@@ -916,7 +916,7 @@ fn a_waxed_sign_shows_both_faces() {
             p.s.slots[36] = Some(stack("honeycomb", vec![]));
             assert!(p.s.sign_use_item(at, 36));
         } else {
-            p.s.placed_components(at, &stack("oak_sign", vec![("waxed", written("{}"))]));
+            p.s.placed_components(at, &stack("oak_sign", vec![("waxed", written("{}"))]), p.s.can_use_game_master_blocks());
         }
         assert!(run(&mut p, &format!("data get block {x} -60 2 back_text")), "no back, by hand: {by_hand}");
         for data in [p.s.data_of_block(at).unwrap(), p.s.block_data_view(at).unwrap().into_owned()] {
@@ -1119,7 +1119,7 @@ fn partial_predicates_read_every_number_type() {
     p.s.slots[36 + p.s.held as usize] = Some(Stack { count: 64, ..stack("stick", vec![]) });
     let holds = |count: &str| {
         format!(
-            "execute as @a if predicate {{condition:\"minecraft:entity_properties\",entity:\"this\",\
+            "execute as @a if predicate {{type:\"minecraft:entity_properties\",entity:\"this\",\
              predicate:{{\"minecraft:equipment\":{{mainhand:{{count:{count}}}}}}}}}"
         )
     };

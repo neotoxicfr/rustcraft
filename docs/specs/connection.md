@@ -1,14 +1,15 @@
-# Offline connection up to play (26.3)
+# Offline connection up to play (26.4.1)
 
 Sources: community wiki, reading of the official game, reference capture.
 
 ## Handshake and login
-1. Handshake: protocol (VarInt), address (string ≤ 255), port (`u16`), intent (VarInt: 1 status, 2 login, 3 transfer).
+1. Handshake: protocol (VarInt), address (string ≤ 255, followed by the properties of the address: `?key=value&…`), port (`u16`), intent (VarInt: 1 status, 2 login, 3 transfer).
 2. Client `hello`: username (string ≤ 16), UUID (128 bits). Offline, the official client sends the UUID of its profile; we send the standard offline UUID (version 3, MD5 of `OfflinePlayer:<username>`).
-3. Server: optionally a compression threshold (VarInt, applied from the next packet on, in both directions), then login finished (profile: UUID, username, properties; then a session UUID).
+3. Server: optionally a compression threshold (VarInt) and its key (`authentication.md` § 2), then login finished (profile: UUID, username, properties; a session UUID; one byte of options, `transport.md`). A "mods" and a "brand" message of the client open the configuration; the mod list of the game itself is empty (channel `minecraft:mod_list`, VarInt count of entries).
 4. Client: login-finished acknowledgement → configuration phase.
 
 ## Configuration
+- The command tree may already come here (same content as in play); a tree sent in play replaces it.
 - The client sends its information: language (≤ 16), view distance (byte), chat visibility (VarInt), colors (boolean), skin parts (byte), main hand (VarInt), filtering (boolean), listed in the player list (boolean), particles (VarInt). Without this packet, the server keeps a default view distance of **2**.
 - Known packs: the client replies with the list of packs it knows (list ≤ 64). Empty list → the server sends the full content of the registries.
 - Keep-alive (`i64` echoed back unchanged), ping (`i32` echoed back as pong), code of conduct (accept), finish configuration (reply with finish configuration → play phase).

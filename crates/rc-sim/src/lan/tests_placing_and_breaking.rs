@@ -80,15 +80,17 @@ fn a_block_a_guest_breaks_shows_its_pieces_to_the_host_only() {
     assert!(break_effects_in(&t, &guest_packets(&g)).is_empty(), "sent back to the breaker");
 }
 
-/// Fire put out by hand has no break effect: only its extinguish sound (world event 1009).
+/// Fire put out by hand is a break like another (world event 2001: the client plays the sound of
+/// its set and shows no pieces). Before 26.4.1: only the extinguish sound (1009).
 #[test]
-fn fire_put_out_by_hand_shows_no_pieces() {
+fn fire_put_out_by_hand_is_a_break_like_another() {
     let fire = [1, FLOOR + 1, 1];
     let (mut t, g) = host_beside_guest("break-fire", &[(fire, "minecraft:fire")]);
+    let state = t.s.get(fire) as i32;
     assert!(t.s.player_destroy_block(fire), "fire put out");
     let seen = guest_packets(&g);
-    assert!(break_effects_in(&t, &seen).is_empty(), "no pieces for fire");
-    assert_eq!(level_events_in(&t, &seen, 1009), [(fire, 0)], "the guest hears the fire go out");
+    assert_eq!(break_effects_in(&t, &seen), [(fire, state)], "the guest hears the fire break");
+    assert!(level_events_in(&t, &seen, 1009).is_empty(), "no extinguish sound any more");
 }
 
 /// In creative, the upper half of a door broken takes the lower one without loot. Like the game:

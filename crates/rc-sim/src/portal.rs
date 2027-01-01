@@ -11,7 +11,7 @@ use rc_client::{EntityEvent, Event};
 use rc_data::PropKey;
 use rc_physics::{Aabb, collide};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::TeleportEntity;
+use rc_packets::entity::TeleportEntity;
 
 use crate::blocks::entities::FALLING_SIZE;
 use crate::blocks::rules::*;
@@ -320,7 +320,9 @@ impl Server {
             return false;
         }
         let fire = self.fire_state_for(p);
-        let survives = self.view().kind(fire) == Kind::SoulFire || self.can_survive(fire, p);
+        let (bottom, blocks) = self.dim.height.bottom_and_blocks();
+        let survives = (bottom..bottom + blocks).contains(&p[1])
+            && (self.view().kind(fire) == Kind::SoulFire || self.can_survive(fire, p));
         survives || self.is_portal_spot(p, facing)
     }
 
@@ -346,11 +348,11 @@ impl Server {
     }
 
     /// Flint and steel or fire charge, held in hand slot `slot`, on a block (/ use of a fire
-    /// charge on a block); true if the item was used (or failed: the action is consumed).
-    pub(crate) fn use_igniter(&mut self, slot: usize, item: &str, clicked: P, face: Dir) -> bool {
+    /// charge on a block): whether it lit something; `None` for any other item.
+    pub(crate) fn use_igniter(&mut self, slot: usize, item: &str, clicked: P, face: Dir) -> Option<bool> {
         let flint = item == "minecraft:flint_and_steel";
         if !flint && item != "minecraft:fire_charge" {
-            return false;
+            return None;
         }
         let s = self.get(clicked);
         let v = self.view();
@@ -372,12 +374,17 @@ impl Server {
         } else {
             let p = ps::add(clicked, face.step(), 1);
             if self.fire_can_be_placed(p, self.player_facing()) {
-                self.igniter_sound(flint, p);
+                if !flint {
+                    self.igniter_sound(false, p);
+                }
                 let fire = self.fire_state_for(p);
                 self.set_block(p, fire, flags);
                 // Quirk kept: the flint and steel's "block placed" event is at the clicked block,
                 // the fire charge's at the fire.
                 self.game_event_block("minecraft:block_place", if flint { clicked } else { p }, player, None);
+                if flint {
+                    self.igniter_sound(true, p);
+                }
                 if flint
                     && self.trig_active("minecraft:placed_block")
                     && let Some(held) = self.slots[slot].clone()
@@ -403,15 +410,16 @@ impl Server {
         } else {
             self.mobs.interaction_swing = InteractSwing::None;
         }
-        true
+        Some(used)
     }
 
-    fn igniter_sound(&mut self, flint: bool, p: P) {
+    /// Sound of a flint and steel (category of the players) or of a fire charge (blocks) used at `p`:
+    /// the acting player hears it from here too, their client plays neither.
+    pub(crate) fn igniter_sound(&mut self, flint: bool, p: P) {
         let at = [f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5, f64::from(p[2]) + 0.5];
         if flint {
-            // The acting player's own client plays it: the others hear it from here.
             let pitch = self.bs.rng.next_float() * 0.4 + 0.8;
-            self.play_sound_for_others("minecraft:item.flintandsteel.use", 4, at, 1.0, pitch);
+            self.play_sound("minecraft:item.flintandsteel.use", 7, at, 1.0, pitch);
         } else {
             let a = self.bs.rng.next_float();
             let b = self.bs.rng.next_float();
@@ -919,7 +927,10 @@ impl Server {
         self.in_world(END, |s| {
             let base = [END_SPAWN[0], END_SPAWN[1] - 1, END_SPAWN[2]];
             s.load_now(&Self::chunks_around(base, 3));
-            s.create_end_platform(base, true);
+            // A spectator arrives without making it.
+            if !(is_player && s.game_mode == 3) {
+                s.create_end_platform(base, true);
+            }
             let y = if is_player { f64::from(END_SPAWN[1]) - 1.0 } else { f64::from(END_SPAWN[1]) };
             Some(Transition {
                 dim: END.to_owned(),
@@ -2350,7 +2361,7 @@ mod gateway_tick_tests {
     /// was built every tick while one of them waited outside tick range).
     #[test]
     fn frozen_gateway_keeps_its_cooldown_without_allocating() {
-        let data = Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+        let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
         let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gateway-tick-{}", std::process::id())));
         let mut w = crate::newworld::NewWorld::new("gateways");
         w.preset = crate::newworld::Preset::Flat;

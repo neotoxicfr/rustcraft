@@ -66,6 +66,7 @@ impl Server {
             "tnt" if id == "minecraft:flint_and_steel" || id == "minecraft:fire_charge" => {
                 if self.tnt_prime_block_with(p, Some(Ent::Player), held.as_ref()) {
                     self.set_block(p, self.air(), 11);
+                    self.igniter_sound(id == "minecraft:flint_and_steel", p);
                     if id == "minecraft:flint_and_steel" {
                         self.hurt_item(slot, 1);
                     } else {
@@ -265,8 +266,12 @@ impl Server {
     /// Block entity of the pot removed (from a container): item scattered.
     pub(crate) fn pot_pre_remove(&mut self, p: P) {
         self.unpack_loot(p, false); // sealed loot drawn before being scattered
-        let Some(item) = self.be_get(p).and_then(|b| b.get("item")).and_then(Stack::from_nbt) else { return };
-        self.drop_contents([f64::from(p[0]), f64::from(p[1]), f64::from(p[2])], item);
+        let Some(held) = self.be_get(p) else { return };
+        let item = held.get("item").and_then(Stack::from_nbt);
+        if let Some(be) = self.be_get_mut(p) {
+            crate::nbtio::remove(be, "item");
+        }
+        self.drop_slots([f64::from(p[0]), f64::from(p[1]), f64::from(p[2])], vec![item]);
     }
 
     /// Copper golem statue: any item except an axe (and wax on a
@@ -316,7 +321,8 @@ impl Server {
             return false;
         }
         self.block_sound(p, "minecraft:entity.generic.splash", 1.0, 1.0);
-        self.filled_result(slot, stack("minecraft:glass_bottle"), true);
+        // The empty bottle is what the use leaves behind (since 26.4.1): none in creative.
+        self.consume_held(slot);
         for _ in 0..5 {
             let x = f64::from(p[0]) + self.life.rng.next_double();
             let z = f64::from(p[2]) + self.life.rng.next_double();

@@ -10,7 +10,7 @@ use crate::player::Stack;
 use crate::projectiles::{PKind, Proj};
 use crate::tests_g3f13::{finish, open, reopen};
 
-const PACK_META: &str = r#"{"pack":{"description":"enchantment tests","min_format":121,"max_format":121}}"#;
+const PACK_META: &str = r#"{"pack":{"description":"enchantment tests","min_format":129,"max_format":129}}"#;
 
 /// Definition of a pack enchantment with these `effects`, for any level and slot.
 fn definition(effects: &serde_json::Value) -> String {

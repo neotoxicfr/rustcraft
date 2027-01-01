@@ -51,9 +51,9 @@ jobs:
           fi
           files=$(git diff --name-only "$base" HEAD)
           echo "$files"
-          # Read by no build and no test: root Markdown and licences, docs, release packaging and
+          # Read by no build and no test: root Markdown and licences, the dependency rules, docs, release packaging and
           # the repository and review settings other than this workflow.
-          not_rust='^([^/]+\.md|LICENSE-[^/]+|\.gitignore|docs/.*|packaging/.*|\.github/(ISSUE_TEMPLATE/.*|[^/]+|workflows/(audit|release|reproducibility|automerge)\.yml))$'
+          not_rust='^([^/]+\.md|LICENSE-[^/]+|deny\.toml|\.gitignore|docs/.*|packaging/.*|\.github/(ISSUE_TEMPLATE/.*|[^/]+|workflows/(audit|release|reproducibility|automerge)\.yml))$'
           # Read by the Python tool tests: the tools, what they package (packaging, licences), the
           # release recipe they check (release and reproducibility workflows, its doc, the cargo
           # settings, Cargo.lock) and the Rust sources whose variables and menus the scenes drive.
@@ -99,20 +99,22 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
-      - name: Official game 26.3
+      - name: Official game
         shell: bash
         run: |
-          python -I tools/ci/fetch_game.py "$RUNNER_TEMP/minecraft" 26.3
+          python -I tools/ci/fetch_game.py "$RUNNER_TEMP/minecraft"
           echo "RUSTCRAFT_MC_DIR=$RUNNER_TEMP/minecraft" >> "$GITHUB_ENV"
           echo "RUSTCRAFT_CACHE=$RUNNER_TEMP/rustcraft-cache" >> "$GITHUB_ENV"
       - name: Game data
-        run: cargo run --locked --release -p rc-data --example prepare -- 26.3
+        run: cargo run --locked --release -p rc-data --example prepare
       - name: Tests
         run: cargo test --locked --release --workspace --no-fail-fast
       - name: Reference converter of the datafix tests
         run: python -I tools/extractor/datafix_oracle/test_oracle.py
       - name: Reference server of the comparisons
         run: python -I tools/compare/test_reference.py
+      - name: Scenes of the comparisons (some are made from the recipes of the game)
+        run: python -I tools/compare/test_compare.py
       # One invalid line makes the game refuse a whole function, and one refused chat command
       # leaves a scene measuring an empty view: the bench's `perf` pack functions and every
       # scene's chat commands are compiled with our command parser
@@ -147,7 +149,8 @@ jobs:
       - run: python -I tools/release/test_release.py
       - run: python -I tools/release/test_launcher.py
       - run: python -I tools/test_callers.py
-      - run: python -I tools/compare/test_compare.py
+      - run: python -I tools/compare/test_packets.py
+      - run: python -I tools/compare/test_worldgen.py
 
   # The one check dev requires. A skipped matrix job reports under its unexpanded name
   # ("Clippy and tests (${{ matrix.os }})"), never under the names a branch protection can require:

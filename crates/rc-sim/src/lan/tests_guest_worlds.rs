@@ -15,7 +15,7 @@ use crate::server::Server;
 
 /// Opens the world to the network and adds a joined guest at `pos` in the overworld, holding the
 /// chunk it stands in: what it is sent, and the sender that keeps its connection open.
-fn add_guest(p: &mut Probe, pos: [f64; 3]) -> (Receiver<Vec<u8>>, Sender<Vec<u8>>) {
+pub(super) fn add_guest(p: &mut Probe, pos: [f64; 3]) -> (Receiver<Vec<u8>>, Sender<Vec<u8>>) {
     let guest = crate::mobs::tests_spawn_paths::add_guest_with_packets(&mut p.s, "Guest", pos);
     let ctx = guest_ctx_mut(&mut p.s);
     ctx.sent.insert(((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4));
@@ -27,7 +27,7 @@ fn guest_ctx(s: &Server) -> &super::ctx::PlayerCtx {
     s.lan.as_ref().and_then(|l| l.guests[0].ctx.as_deref()).expect("guest state")
 }
 
-fn guest_ctx_mut(s: &mut Server) -> &mut super::ctx::PlayerCtx {
+pub(super) fn guest_ctx_mut(s: &mut Server) -> &mut super::ctx::PlayerCtx {
     s.lan.as_mut().and_then(|l| l.guests[0].ctx.as_deref_mut()).expect("guest state")
 }
 
@@ -35,14 +35,14 @@ fn guest_ctx_mut(s: &mut Server) -> &mut super::ctx::PlayerCtx {
 /// guests never answer a keep-alive, and the server sends one (then drops the guest) by the machine's
 /// clock: their last keep-alive is set to a time that never comes, so the number of ticks alone
 /// decides what is simulated, whatever the load of the machine.
-fn step(p: &mut Probe, ticks: usize) {
+pub(super) fn step(p: &mut Probe, ticks: usize) {
     let never = std::time::Instant::now() + std::time::Duration::from_secs(10 * 365 * 24 * 3600);
     for _ in 0..ticks {
         for guest in p.s.lan.iter_mut().flat_map(|l| l.guests.iter_mut()) {
             guest.net.keep_time = Some(never);
         }
         p.s.game_tick();
-        p.s.lan_tick();
+        p.s.lan_guests_tick();
         p.s.tick += 1;
     }
 }
@@ -74,7 +74,7 @@ fn received(guest: &Receiver<Vec<u8>>, packet: i32) -> bool {
 }
 
 /// The host alone goes to the Nether (the guest's client keeps showing the overworld).
-fn host_to_nether(p: &mut Probe) {
+pub(super) fn host_to_nether(p: &mut Probe) {
     let mut host = p.s.player_source();
     host.level = 4;
     let (moved, _) = p.s.perform(host, "execute in minecraft:the_nether run tp @s 0.5 80 0.5");
@@ -83,7 +83,7 @@ fn host_to_nether(p: &mut Probe) {
 
 /// Bars added to and removed from the host's client since the last call.
 fn host_bar_changes(p: &Probe) -> (usize, usize) {
-    use rc_proto_v777::play::BossOp;
+    use rc_packets::play::BossOp;
     let events = p.take_events();
     let count = |wanted: fn(&BossOp) -> bool| {
         events.iter().filter(|e| matches!(e, rc_client::Event::Boss(bar) if wanted(&bar.op))).count()
@@ -93,7 +93,7 @@ fn host_bar_changes(p: &Probe) -> (usize, usize) {
 
 /// Bars added to and removed from the guest's client since the last call.
 fn guest_bar_changes(guest: &Receiver<Vec<u8>>, ids: &rc_client::ids::Ids) -> (usize, usize) {
-    use rc_proto_v777::play::{BossOp, read_boss_event};
+    use rc_packets::play::{BossOp, read_boss_event};
     let (mut added, mut removed) = (0, 0);
     for b in guest.try_iter() {
         let mut r = rc_proto::Reader::new(&b);

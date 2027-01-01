@@ -62,7 +62,6 @@ fn check_batch_timing(w: &mut Worker, fulls: usize, relights: usize) {
     let light = |p: Phase| t.light[p as usize].chunks as usize;
     assert!(light(Phase::LightAndConversion) >= fulls, "light of {fulls} new chunks outside its phase: {t:?}");
     assert!(light(Phase::Relight) >= relights, "light of {relights} relit chunks outside its phase: {t:?}");
-    assert!(light(Phase::PostProcessing) >= t.mushroom_chunks, "mushroom light outside post-processing: {t:?}");
     assert!(t.decoration_groups.len() <= 9, "more than 9 decoration classes: {t:?}");
     assert!(t.single_threaded() <= t.total);
     TIMINGS.with_borrow_mut(|v| v.push(t));
@@ -163,7 +162,7 @@ pub(super) fn worker_of(
 /// the first chunk.
 #[test]
 fn neighbour_light_leaves_before_the_new_chunks() {
-    let (data, template, biomes) = template(2).expect("26.3 data missing (rc-data cache and client jar)");
+    let (data, template, biomes) = template(2).expect("game data missing (rc-data cache and client jar)");
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gen-send-order-{}", std::process::id())));
     let (mut w, rx) = worker_in(&data, &template, &biomes, &dir);
     w.process(&[(0, 0)]);
@@ -404,7 +403,7 @@ fn packed_blocks_round_trip() {
 /// a cap of 16 chunks with each writer, and without cap with save, protos written
 /// at each batch then lazily: everything must coincide.
 fn same_everywhere(batches: &[Vec<(i32, i32)>], min: usize) {
-    let (data, template, biomes) = template(batches.len()).expect("26.3 data missing (rc-data cache and client jar)");
+    let (data, template, biomes) = template(batches.len()).expect("game data missing (rc-data cache and client jar)");
     let reference = run(&data, &template, &biomes, usize::MAX, Disk::Slow, false, batches);
     assert!(reference.len() > min, "walk too short: {}", reference.len());
     assert!(reference.values().any(|v| v.1 != 0), "no proto-chunk stayed proto: nothing is compared");
@@ -441,7 +440,7 @@ fn evicted_chunks_survive_slow_writer() {
 fn batch_timing_changes_nothing() {
     // Six batches: `run` names its folders after the batch count, no other test walks six.
     let walk = batches()[..6].to_vec();
-    let (data, template, biomes) = template(walk.len()).expect("26.3 data missing (rc-data cache and client jar)");
+    let (data, template, biomes) = template(walk.len()).expect("game data missing (rc-data cache and client jar)");
     for (keep, disk, lazy) in [(usize::MAX, Disk::Slow, false), (16, Disk::Save, true)] {
         let untimed = run(&data, &template, &biomes, keep, disk, lazy, &walk);
         TIMED.set(true);
@@ -465,7 +464,7 @@ fn batch_timing_changes_nothing() {
 /// relit or sent, under a small cap with saves, a late writer, or no cap.
 #[test]
 fn copies_and_eviction_paths_change_nothing() {
-    let (data, template, biomes) = template(100).expect("26.3 data missing (rc-data cache and client jar)");
+    let (data, template, biomes) = template(100).expect("game data missing (rc-data cache and client jar)");
     let mut surrounded = 0;
     for walk in [batches(), surrounding_batches()] {
         for (keep, disk, lazy) in [(16, Disk::Save, true), (16, Disk::Slow, false), (usize::MAX, Disk::Fast, true)] {
@@ -499,7 +498,7 @@ fn relight_rereads_written_neighbour() {
 #[test]
 fn server_changes_wait_for_their_chunk_unless_saved() {
     use std::sync::atomic::Ordering;
-    let (data, template, biomes) = template(11).expect("26.3 data missing (rc-data cache and client jar)");
+    let (data, template, biomes) = template(11).expect("game data missing (rc-data cache and client jar)");
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gen-server-changes-{}", std::process::id())));
     let (mut w, rx) = worker_in(&data, &template, &biomes, &dir);
     w.process(&[(0, 0)]);
@@ -537,7 +536,7 @@ fn server_changes_wait_for_their_chunk_unless_saved() {
 #[test]
 fn save_ack_follows_chunk_writes() {
     let Some((mut s, dir)) = crate::portal_tests::open_new_world("gen-ack", 20_261_022) else {
-        panic!("26.3 data missing (rc-data cache and client jar)");
+        panic!("game data missing (rc-data cache and client jar)");
     };
     s.load_now(&[(0, 0), (1, 0)]);
     // Wait for the first batch (a fixed wait is not enough when the suite loads the machine;
@@ -564,189 +563,6 @@ fn save_ack_follows_chunk_writes() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// New world of `preset` (seed of [`template`]), for walks rich in marked mushrooms.
-fn template_of(preset: crate::newworld::Preset, tag: &str) -> Option<(Arc<VersionData>, PathBuf, Vec<String>)> {
-    let data = Arc::new(rc_testdata::version_data()?);
-    let jar = crate::registries::client_jar(&data)?;
-    let regs = crate::registries::load(&jar, &data).ok()?;
-    let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gen-mushrooms-{tag}-{}", std::process::id())));
-    let mut w = crate::newworld::NewWorld::new("mushrooms");
-    w.seed = 20_261_022;
-    w.preset = preset;
-    crate::newworld::create_world(&dir, &data, &w).expect("creation");
-    Some((data, dir, regs.entries("minecraft:worldgen/biome").to_vec()))
-}
-
-/// What a walk of [`mushroom_walk`] gives: fingerprints of the full chunks (NBT and final light),
-/// marked mushrooms met per way their light was settled, targets lit for their mushrooms, and the
-/// time of the batches and of their post-processing.
-struct MushroomWalk {
-    fingerprints: BTreeMap<(i32, i32), u64>,
-    settled: super::MushroomLightCounts,
-    lit_targets: usize,
-    batches: std::time::Duration,
-    post_processing: std::time::Duration,
-}
-
-/// Two 3 × 3 batches (the equivalence walk).
-fn two_small_batches() -> Vec<Vec<(i32, i32)>> {
-    let around = |x: i32, z: i32| -> Vec<(i32, i32)> {
-        (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| (x + dx, z + dz))).collect()
-    };
-    vec![around(0, 0), around(4, 1)]
-}
-
-/// How a walk settles the light of the marked mushrooms (`generation_mushroom_light.rs`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum MushroomPath {
-    /// Every target with one lit in full (old path).
-    AllLit,
-    /// Settled from the blocks, the close cases lit in full.
-    BlocksThenLit,
-    /// Settled from the blocks, the close cases by the nearby search (default).
-    BlocksThenNearby,
-}
-
-const MUSHROOM_PATHS: [MushroomPath; 3] =
-    [MushroomPath::AllLit, MushroomPath::BlocksThenLit, MushroomPath::BlocksThenNearby];
-
-/// `batches` generated in dimension `dim` of `world` on mushroom path `path`, each batch timed phase
-/// by phase; `checked`: each settled light checked against the full light (off for the bench, which
-/// would otherwise light those chunks anyway).
-#[allow(clippy::disallowed_types, reason = "test fingerprint: the same fixed SipHash for every run it compares")]
-fn mushroom_walk(
-    (data, world, biomes): &(Arc<VersionData>, PathBuf, Vec<String>),
-    dim: &str,
-    path: MushroomPath,
-    checked: bool,
-    batches: &[Vec<(i32, i32)>],
-) -> MushroomWalk {
-    let (tx, rx) = crossbeam_channel::unbounded();
-    let height = crate::dimension_height(data, dim);
-    let wgs = crate::dims::GenSettings::read(world);
-    let setup = super::setup_for(data, world, &wgs, dim, height, biomes.clone()).expect("settings");
-    let mut w = Worker::new(setup, tx).expect("generator");
-    w.mushroom_light_decision = path != MushroomPath::AllLit;
-    w.mushroom_light_nearby_search = path == MushroomPath::BlocksThenNearby;
-    w.check_new_paths = checked;
-    w.timed = true;
-    let mut fulls: hashbrown::HashMap<(i32, i32), crate::chunk::Chunk> = hashbrown::HashMap::new();
-    let (mut lit_targets, mut total, mut post_processing) = (0, std::time::Duration::ZERO, std::time::Duration::ZERO);
-    let mut settled = super::MushroomLightCounts::default();
-    for batch in batches {
-        w.process(batch);
-        if let Some(t) = w.last_timing.take() {
-            settled.add(&t.mushrooms_settled);
-            lit_targets += t.mushroom_chunks;
-            total += t.total;
-            post_processing += t.phase(crate::generation_timing::Phase::PostProcessing);
-        }
-        for o in rx.try_iter() {
-            match o {
-                Out::Full(c, _) => {
-                    fulls.insert((c.x, c.z), *c);
-                }
-                Out::Relight(p, sky, block) => {
-                    let c = fulls.get_mut(&p).expect("relight of a returned full chunk");
-                    (c.sky, c.block) = (sky, block);
-                }
-                Out::Disabled(e) => panic!("generation: {e}"),
-                _ => {}
-            }
-        }
-    }
-    let mut out = BTreeMap::new();
-    for (p, c) in &fulls {
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        crate::nbtio::encode_root(&c.encode(data, w.states(), height, 0).expect("encoding")).hash(&mut h);
-        hash_bytes(&mut h, &c.sky);
-        hash_bytes(&mut h, &c.block);
-        out.insert(*p, h.finish());
-    }
-    MushroomWalk {
-        fingerprints: out,
-        settled,
-        lit_targets,
-        batches: total,
-        post_processing,
-    }
-}
-
-/// Worlds rich in marked mushrooms: swamp and old-growth taiga (single biome), Nether.
-fn mushroom_worlds() -> [(&'static str, crate::newworld::Preset, &'static str); 3] {
-    use crate::newworld::Preset;
-    [
-        ("swamp", Preset::SingleBiome("minecraft:swamp".into()), DIM),
-        ("taiga", Preset::SingleBiome("minecraft:old_growth_spruce_taiga".into()), DIM),
-        ("nether", Preset::Normal, "minecraft:the_nether"),
-    ]
-}
-
-/// Mushroom light settled from the blocks (close cases lit in full, or searched nearby) = every
-/// mushroom chunk lit (swamp, old-growth taiga, Nether): same full chunks, light included; each
-/// settled level also checked against the full light at every target (`check_against_full_light`).
-/// The walks must meet every way of settling; with the nearby search, no target is lit any more.
-#[test]
-fn mushroom_light_settled_from_blocks_changes_nothing() {
-    let mut met = super::MushroomLightCounts::default();
-    for (tag, preset, dim) in mushroom_worlds() {
-        let world = template_of(preset, tag).expect("26.3 data missing (rc-data cache and client jar)");
-        let walks = MUSHROOM_PATHS.map(|path| mushroom_walk(&world, dim, path, true, &two_small_batches()));
-        let [lit, settled, searched] = &walks;
-        eprintln!(
-            "{tag}: mushrooms settled by support, open sky, dark, nearby search, full light: {:?} then {:?}; \
-             targets lit {}, {}, {}",
-            settled.settled, searched.settled, lit.lit_targets, settled.lit_targets, searched.lit_targets
-        );
-        let all = lit.settled.needs_full_light;
-        assert!(walks.iter().all(|w| w.settled.total() == all), "{tag}: mushrooms met differ");
-        assert_eq!(searched.lit_targets, 0, "{tag}: the nearby search left targets to light");
-        let a = &lit.fingerprints;
-        assert!(a.len() >= 18, "{tag}: walk too short ({} chunks)", a.len());
-        for (path, b) in [settled, searched].iter().map(|w| &w.fingerprints).enumerate() {
-            let d: Vec<_> = a.keys().chain(b.keys()).filter(|p| a.get(p) != b.get(p)).collect();
-            let (first, path) = (&d[..d.len().min(8)], MUSHROOM_PATHS[path + 1]);
-            assert!(d.is_empty(), "{tag}, {path:?}: {} chunks differ, including {first:?}", d.len());
-        }
-        met.add(&searched.settled);
-        let _ = std::fs::remove_dir_all(&world.1);
-    }
-    let every_way_met = [met.support_decides, met.open_sky, met.dark, met.nearby_search].iter().all(|&n| n > 0);
-    assert!(every_way_met, "a way of settling never met: {met:?}");
-}
-
-/// Micro-bench (run by hand, `--ignored --nocapture`): six rows of 24 chunks (the server's batch
-/// size) in each mushroom world, on each mushroom path, two alternating passes, all cores then 1
-/// thread. Gives ms per chunk of the batches and of their post-processing (single-threaded), and the
-/// targets lit for their mushrooms.
-#[test]
-#[ignore]
-fn bench_mushroom_light_decision() {
-    let batches: Vec<Vec<(i32, i32)>> = (0..6).map(|z| (-12..12).map(|x| (x, 2 * z)).collect()).collect();
-    let chunks = (batches.len() * batches[0].len()) as f64;
-    let one = rayon::ThreadPoolBuilder::new().num_threads(1).build().expect("thread");
-    for (tag, preset, dim) in mushroom_worlds() {
-        let world = template_of(preset, tag).expect("26.3 data missing");
-        for pass in 0..2 {
-            for (threads, single) in [("all cores", false), ("1 thread", true)] {
-                for path in MUSHROOM_PATHS {
-                    let walk = || mushroom_walk(&world, dim, path, false, &batches);
-                    let r = if single { one.install(walk) } else { walk() };
-                    let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3 / chunks;
-                    eprintln!(
-                        "{tag} p{pass} {threads} {path:?}: {:.3} ms/chunk, post-processing {:.3}, lit {}, {:?}",
-                        ms(r.batches),
-                        ms(r.post_processing),
-                        r.lit_targets,
-                        r.settled
-                    );
-                }
-            }
-        }
-        let _ = std::fs::remove_dir_all(&world.1);
-    }
-}
-
 /// Memory bench (run by hand, `--ignored`): straight-line flight, corridor 9 chunks
 /// wide, 40 rows of one batch each, cap 64, no write (worst case: no
 /// save). What remains in the table and set aside gives the cost per row.
@@ -755,7 +571,7 @@ fn bench_mushroom_light_decision() {
 fn long_flight_memory() {
     let rows = 40;
     let batches: Vec<Vec<(i32, i32)>> = (0..rows).map(|z| (-4..=4).map(|x| (x, z)).collect()).collect();
-    let (data, template, biomes) = template(batches.len()).expect("26.3 data missing");
+    let (data, template, biomes) = template(batches.len()).expect("game data missing");
     run(&data, &template, &biomes, 64, Disk::Slow, true, &batches);
     let _ = std::fs::remove_dir_all(&template);
 }
@@ -770,7 +586,7 @@ fn long_flight_memory() {
 fn bench_batch_phases_by_threads() {
     use crate::generation_timing::PHASES;
     let batches: Vec<Vec<(i32, i32)>> = (0..12).map(|z| (-12..12).map(|x| (x, 2 * z)).collect()).collect();
-    let (data, template, biomes) = template(batches.len()).expect("26.3 data missing");
+    let (data, template, biomes) = template(batches.len()).expect("game data missing");
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
     let counts: Vec<usize> =
         std::iter::successors(Some(1), |n| Some(n * 2)).take_while(|&n| n < cores).chain([cores]).collect();
@@ -811,7 +627,7 @@ fn bench_batch_phases_by_threads() {
 fn bench_copies_and_eviction() {
     use crate::generation_timing::Phase;
     let batches: Vec<Vec<(i32, i32)>> = (0..120).map(|z| (-4..=4).map(|x| (x, z)).collect()).collect();
-    let (data, template, biomes) = template(batches.len()).expect("26.3 data missing");
+    let (data, template, biomes) = template(batches.len()).expect("game data missing");
     let one = rayon::ThreadPoolBuilder::new().num_threads(1).build().expect("thread");
     let combinations = [
         ("old paths", NewPaths::OLD),
@@ -858,7 +674,7 @@ fn bench_copies_and_eviction() {
 fn flight_proto_writes() {
     let rows = 40;
     let batches: Vec<Vec<(i32, i32)>> = (0..rows).map(|z| (-4..=4).map(|x| (x, z)).collect()).collect();
-    let (data, template, biomes) = template(batches.len()).expect("26.3 data missing");
+    let (data, template, biomes) = template(batches.len()).expect("game data missing");
     let one = rayon::ThreadPoolBuilder::new().num_threads(1).build().expect("thread");
     for pass in 0..2 {
         for lazy in [false, true] {
@@ -875,8 +691,8 @@ fn flight_proto_writes() {
 /// other's settings. Fails on the code before (one folder per tag: the second call emptied it).
 #[test]
 fn templates_with_the_same_tag_have_their_own_folders() {
-    let (_, first, _) = template(7).expect("26.3 data missing (rc-data cache and client jar)");
-    let (_, second, _) = template(7).expect("26.3 data missing (rc-data cache and client jar)");
+    let (_, first, _) = template(7).expect("game data missing (rc-data cache and client jar)");
+    let (_, second, _) = template(7).expect("game data missing (rc-data cache and client jar)");
     assert_ne!(first, second, "one folder per call");
     let settings = ["data", "minecraft", "world_gen_settings.dat"].iter().collect::<PathBuf>();
     assert!(first.join(&settings).is_file() && second.join(&settings).is_file(), "both settings kept");
@@ -888,7 +704,7 @@ fn templates_with_the_same_tag_have_their_own_folders() {
 /// the types, then the terrain made at the surface's height went shifted into the Nether's).
 #[test]
 fn a_data_pack_dimension_is_generated_at_its_types_height() {
-    let (data, template, biomes) = template(43).expect("26.3 data missing (rc-data cache and client jar)");
+    let (data, template, biomes) = template(43).expect("game data missing (rc-data cache and client jar)");
     let settings = template.join("data").join("minecraft").join("world_gen_settings.dat");
     let mut root = crate::nbtio::read_dat(&settings).expect("settings");
     let dims = crate::nbtio::get_mut(&mut root, "data")
@@ -922,7 +738,7 @@ fn a_data_pack_dimension_is_generated_at_its_types_height() {
 #[test]
 fn a_converted_finished_chunk_is_evicted_under_the_cap() {
     use rc_proto::nbt::Nbt;
-    let (data, template, biomes) = template(44).expect("26.3 data missing (rc-data cache and client jar)");
+    let (data, template, biomes) = template(44).expect("game data missing (rc-data cache and client jar)");
     let source = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gen-converted-src-{}", std::process::id())));
     let (mut w, rx) = worker_in(&data, &template, &biomes, &source);
     w.process(&[(1, 0)]);
@@ -933,8 +749,11 @@ fn a_converted_finished_chunk_is_evicted_under_the_cap() {
         .expect("chunk (1, 0) made");
     let mut root = full.encode(&data, w.states(), crate::dimension_height(&data, DIM), 0).expect("encoding");
     drop(w);
-    // Written back as 26.2 would: data version 4950, block states naming their block `Name`.
+    // Written back as 26.2 would: data version 4950, biomes by cells of 4 blocks, `Status`, block
+    // states naming their block `Name`.
     crate::nbtio::set(&mut root, "DataVersion", Nbt::Int(4950));
+    crate::old_world_tests::age_biomes(&mut root);
+    crate::old_world_tests::rename_key(&mut root, "status", "Status");
     let Some(Nbt::List(sections)) = crate::nbtio::get_mut(&mut root, "sections") else { panic!("sections") };
     for section in sections {
         let Some(Nbt::List(palette)) =

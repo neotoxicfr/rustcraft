@@ -2,9 +2,11 @@
 //! cached outside the repository. Nothing loaded here is in the repository.
 
 mod bin;
+mod block_sounds;
 mod compile;
 pub mod cpu;
 pub mod env_flags;
+pub mod game;
 pub mod ids;
 pub mod jar;
 pub mod java_math;
@@ -20,11 +22,13 @@ pub mod rules;
 pub mod seats;
 pub mod shader_table;
 pub mod symlinks;
+pub mod tls;
 mod world_types;
 #[cfg(test)]
 mod world_types_tests;
 
 pub use bin::{FORMAT, decode, decode_with, encode};
+pub use block_sounds::{check_block_sounds, replaced_block_sounds};
 pub use prop_index::{PropIndex, PropKey};
 pub use compile::compile;
 pub use model::*;

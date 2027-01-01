@@ -19,7 +19,7 @@ pub(crate) fn stack(world: &TooltipWorld, item: &str, count: i32) -> Option<Item
 
 /// Offers of a merchant of `level`; the second one asks for two stacks and is discounted.
 pub(crate) fn merchant(level: i32, show_progress: bool) -> Step {
-    use rc_proto_v777::special::{MerchantOffers, Offer};
+    use rc_packets::special::{MerchantOffers, Offer};
     Box::new(move |world, c| {
         let offer = |cost_a: Option<ItemStack>, cost_b, uses, special_diff| Offer {
             cost_a: cost_a.expect("cost"),
@@ -94,7 +94,7 @@ pub(crate) fn stonecutter(recipes: usize, dragging: bool) -> Step {
         c.slots[0] = stack(world, "stone", 1);
         c.props[0] = 0;
         c.extra.work.recipes = vec![stack(world, "stone_bricks", 1); recipes];
-        c.extra.work.dragging = dragging;
+        c.extra.work.scroll = if dragging { Scroll::grabbed() } else { Scroll::default() };
     })
 }
 
@@ -103,7 +103,7 @@ pub(crate) fn full_loom(patterns: usize, dragging: bool) -> Step {
     Box::new(move |world, c| {
         loom(&[0], false)(world, c);
         c.extra.work.patterns = vec![0; patterns];
-        c.extra.work.dragging = dragging;
+        c.extra.work.scroll = if dragging { Scroll::grabbed() } else { Scroll::default() };
     })
 }
 
@@ -235,7 +235,7 @@ fn offer_tooltips_are_shown_with_an_item_in_hand() {
 /// slot stayed empty until the map changed.
 #[test]
 fn the_map_of_the_cartography_table_is_there_after_a_reload() {
-    use rc_proto_v777::map::{MapItemData, MapPatch};
+    use rc_packets::map::{MapItemData, MapPatch};
     let Some(e) = tests_opt::env() else { return };
     let _one_at_a_time = world_inputs_lock();
     let world = TooltipWorld::new();
@@ -281,7 +281,7 @@ fn a_screen_kept_open_draws_what_a_new_one_draws() {
     let mut gui = tests_opt::gui_with_item_models(&e, tests_opt::ALL, Some(models));
     let new_screen = || {
         let hasher =
-            rc_proto_v777::container::ComponentHasher { components: vec![], enchantments: vec![], potions: vec![] };
+            rc_packets::container::ComponentHasher { components: vec![], enchantments: vec![], potions: vec![] };
         let mut screen = Screens::new(hasher);
         screen.open = true;
         screen

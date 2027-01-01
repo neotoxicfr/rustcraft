@@ -87,10 +87,11 @@ pot broken, pointed dripstone broken by a fast trident, campfire and candles lit
 
 ## 5. Dispenser
 
-0.7 in front of the center, +0.1 in height; shot along the axis, power 1.1, inaccuracy 6 (potions
-and experience bottles ×1.25 / ×0.5); pickable arrows; rocket just outside the block (0.5 + 1e-5),
-power 0.5; fire charge as a small fireball (inertia 0.95, acceleration 0.1).
-Events: 1002 (1004 rocket, 1018 fireball), then 2000 (smoke).
+The behaviour `shoot_projectile` of the stack (`dispense_behavior`) gives the place, `offset` plus
+`scale` along the axis from the center (game's own data: 0.7 in front, +0.1 in height; rocket just
+outside the block), the `power` (1.1; rocket 0.5), the `uncertainty` (6; potions and experience bottles
+×1.25 / ×0.5) and an optional sound; pickable arrows; fire charge as a small fireball (inertia 0.95,
+acceleration 0.1). Its sound, or event 1000 without one, then 2000 (smoke).
 
 ## 6. Fishing
 

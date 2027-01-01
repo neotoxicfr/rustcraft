@@ -1,14 +1,14 @@
 //! `/schedule` on a fresh flat world, against the game's rules: the queue is saved with the world
 //! and read back, an `append` of the same tick runs once, a due function that clears or replaces
 //! another one due at the same tick stops it, ids are complete (`foo` is `minecraft:foo`),
-//! unknown and macro functions are refused while an unknown tag is accepted like an empty one,
+//! unknown functions, unknown tags and macro functions are refused while an empty tag is accepted,
 //! the due tick is returned wrapped into 0..2^31-1.
 
 use std::path::{Path, PathBuf};
 
 use crate::blocks::probe::Probe;
 
-const MCMETA: &str = r#"{"pack":{"description":"sc","pack_format":121,"min_format":121,"max_format":121}}"#;
+const MCMETA: &str = r#"{"pack":{"description":"sc","pack_format":129,"min_format":129,"max_format":129}}"#;
 
 const FUNCTIONS: &[(&str, &str)] = &[
     ("sc/function/mark", "scoreboard players add #mark sc 1\n"),
@@ -21,6 +21,7 @@ const FUNCTIONS: &[(&str, &str)] = &[
 ];
 
 const TAG_ALL: (&str, &str) = ("sc/tags/function/all.json", r#"{"values":["sc:tagged"]}"#);
+const TAG_NONE: (&str, &str) = ("sc/tags/function/none.json", r#"{"values":[]}"#);
 
 /// Flat world with the `sc` pack and the `sc` objective.
 fn open_with_pack(tag: &str) -> (Probe, PathBuf) {
@@ -37,7 +38,9 @@ fn open_with_pack(tag: &str) -> (Probe, PathBuf) {
     for (name, body) in FUNCTIONS {
         write(&format!("data/{name}.mcfunction"), body);
     }
-    write(&format!("data/{}", TAG_ALL.0), TAG_ALL.1);
+    for (name, body) in [TAG_ALL, TAG_NONE] {
+        write(&format!("data/{name}"), body);
+    }
     let mut p = crate::tests_g3f13::reopen(&dir, data);
     assert!(p.s.cmd.functions.contains_key("sc:mark"), "pack not loaded");
     server(&mut p, "scoreboard objectives add sc dummy");
@@ -138,7 +141,7 @@ fn a_due_function_stops_the_entries_it_clears() {
 }
 
 /// Replies and ids like the game: the id is complete, `clear` finds it under both spellings, an
-/// unknown function and a macro are refused, an unknown tag is queued, the due tick is returned
+/// unknown function or tag and a macro are refused, an empty tag is queued, the due tick is returned
 /// wrapped.
 #[test]
 fn schedule_ids_and_replies_follow_the_game() {
@@ -155,6 +158,7 @@ fn schedule_ids_and_replies_follow_the_game() {
     assert!(!ok && chat.contains("commands.schedule.cleared.failure") && chat.contains("minecraft:plain"), "{chat}");
     for (c, key) in [
         ("schedule function sc:missing 3t", "arguments.function.unknown"),
+        ("schedule function #sc:missing 3t", "arguments.function.tag.unknown"),
         ("schedule function sc:macro 3t", "commands.schedule.macro"),
         ("schedule function sc:macro 0t", "commands.schedule.same_tick"),
     ] {
@@ -168,16 +172,15 @@ fn schedule_ids_and_replies_follow_the_game() {
     // `clear` takes a plain identifier: a tag's entry cannot be cleared (the game's quirk).
     assert!(!operator(&mut p, "schedule clear #sc:all").0);
     assert_eq!(p.s.cmd.scheduled.names(), ["#sc:all"]);
-    // An unknown tag is accepted like an empty one (the game's lookup defaults to an empty list):
-    // queued, due tick returned, nothing run when due.
+    // An empty tag: queued, due tick returned, nothing run when due.
     let due = p.s.time + 3;
-    let (ok, v, chat) = operator(&mut p, "schedule function #sc:missing 3t");
-    assert!(ok && chat.contains("commands.schedule.created.tag") && chat.contains("sc:missing"), "{chat}");
+    let (ok, v, chat) = operator(&mut p, "schedule function #sc:none 3t");
+    assert!(ok && chat.contains("commands.schedule.created.tag") && chat.contains("sc:none"), "{chat}");
     assert_eq!(i64::from(v), due);
-    assert!(p.s.cmd.scheduled.names().iter().any(|n| n == "#sc:missing"), "unknown tag queued");
+    assert!(p.s.cmd.scheduled.names().iter().any(|n| n == "#sc:none"), "empty tag queued");
     ticks(&mut p, 3);
     assert!(p.s.cmd.scheduled.is_empty(), "both tags ran at their tick");
-    assert_eq!(score(&p, "#tagged"), 1, "the known tag ran once, the unknown one ran nothing");
+    assert_eq!(score(&p, "#tagged"), 1, "the tag ran once, the empty one ran nothing");
     // Due tick past 2^31 - 1: wrapped like the game's floor modulo.
     p.s.time = i64::from(i32::MAX) + 4;
     let (ok, v) = server(&mut p, "schedule function sc:mark 2t");

@@ -285,7 +285,7 @@ Before use, the tree is prepared; only the steps marked ⚠ change values:
 `distance_to_point`, `gradient`, `shift_a`, `shift_b`, `shift`, `abs`, `square`, `cube`, `sqrt`,
 `half_negative`, `quarter_negative`, `reciprocal`, `negate`, `squeeze`, `log`, `sign`, `floor`, `round`,
 `ceil`, `truncate`, `add`, `sub`, `mul`, `div`, `min`, `max`, `pow`, `spline`, `lerp`, `clamp`,
-`range_choice`, `interval_select`, `cache`, `blend_density`, `interpolated`, `slice`,
+`range_choice`, `interval_select`, `cache`, `blend_density`, `upscale`, `slice`,
 `find_top_surface`, `old_blended_noise` (44 types, all prefixed `minecraft:`).
 
 **No longer exist**: `flat_cache`, `cache_2d`, `cache_once`, `cache_all_in_cell` (→ a single `cache`),
@@ -333,7 +333,7 @@ Notation: `e(…)` = value of the input at the same point. "Axes" = declared dom
 | `spline` (`spline`) | § 3.5 | union of the coordinates |
 | `cache` (`input`) | `e` (pure cache, § 3.7) | input |
 | `blend_density` (`input`) | `e` transformed by the blending (`generation-terrain.md` § 11.3); without blending: `e` | input |
-| `interpolated` (`input`, `cell_size_xz` > 0, `cell_size_y` > 0) | § 3.8 | input |
+| `upscale` (`input`, `x`, `y`, `z`: `{cell_size, mode}`) | § 3.8 | input |
 | `slice` (`axis`, `coordinate`, `input`) | `e` with the axis coordinate replaced by `coordinate` | input minus the axis |
 | `find_top_surface` (`density`, `upper_bound` function, `lower_bound` integer, `cell_height` > 0) | evaluated at `y = 0`; `h = floor(upper_bound / cell_height) × cell_height` (f32 division); if `h ≤ lower_bound` ⇒ `lower_bound`; otherwise for `p = h, h − cell_height, …` while `p ≥ lower_bound`: if `density(x, p, z) > 0` (**point**) ⇒ `p`; otherwise `lower_bound` | (axes of both) minus y |
 | `old_blended_noise` | § 2.7 | x, y, z |
@@ -385,7 +385,7 @@ Ranges are **not** guaranteed bounds (that of a normal noise ignores the factor 
 | `lerp` | envelope of the 4 combinations `first`/`second` × `alpha.min`/`alpha.max`, `p + α(q − p)` |
 | `range_choice`, `interval_select` | envelope of the branches |
 | `spline` | envelope of the point values, of the linear extensions if the coordinate's range overflows, and for each interval with non-zero derivatives `min/max(y) + 0.25 × [p1 − max2 + min1; …]` **[detail to be transcribed during implementation]** |
-| `cache`, `slice`, `interpolated`, `blend_density` | that of the input |
+| `cache`, `slice`, `upscale`, `blend_density` | that of the input |
 | `find_top_surface` | `[lower; max(lower, max(upper_bound))]` |
 | `pow` | case-by-case rules (constant base, integer exponent…) — not used by vanilla |
 
@@ -398,46 +398,27 @@ requested again identically or if the requested point is part of it) and the las
 the cells as they are (one per deduplicated cache and per context; context without caches for
 isolated evaluations, with caches for filling a chunk and for a chunk's climate).
 
-### 3.8 Cells and interpolation (`interpolated`)
+### 3.8 Cells and interpolation (`upscale`)
 
-Sizes `Cx = cell_size_xz`, `Cy = cell_size_y` (overworld: `final_density` 4 × 8, `chunk_surface_level`
-16 × 1; Nether 4 × 8; End 8 × 4). f32 inverses `Ix = 1/Cx`, `Iy = 1/Cy`.
+Each axis has its cell size `C` (1..64) and its mode; the game's data only has `interpolate_linear`, the only
+one read (another is an error). A position `p` on an axis has a cell `floor_div(p, C)` and a rank in it
+`k = floor_mod(p, C)`; its two corners weigh `1 − w` and `w`, `w = (f32)k / C`.
 
-**Volume** with step 1 (the chunk case):
-1. If the volume already has steps `Cx, Cy, Cx` and an aligned origin: go straight to the input.
-2. Cells covered: `cxmin = floor_div(xmin, Cx)`, `cxmax = floor_div(xmax, Cx)`, `nX = cxmax − cxmin + 1` (same
-   for y, z). Corner grid: sizes `nX` if `floor_mod(xmax, Cx) = 0` otherwise `nX + 1` (same), origin
-   `(cxmin·Cx, cymin·Cy, czmin·Cx)`, step `(Cx, Cy, Cx)`. The input is evaluated **in volume mode** on this grid.
-3. For each cell (order `z`, `x`, then `y`): corners `v000…v111` (next index clamped to the grid size
-   − 1). For each block of the cell included in the volume, order `z`, `x`, `y`:
-   - `αz = kz × Ix`; `a = lerp(αz, v000, v001)`, `b = lerp(αz, v010, v011)`, `c = lerp(αz, v100, v101)`,
-     `d = lerp(αz, v110, v111)`;
-   - `αx = kx × Ix`; `low = lerp(αx, a, c)`, `high = lerp(αx, b, d)`;
-   - `step = (high − low) × Iy`; `v = low + step × y0` (y0 = first `ky` covered, 0 for a chunk);
-     then for each increasing `ky`: write `v`, then `v += step` (f32 **accumulation**).
-   (`kx, ky, kz` = position in the cell; `v010` = y+1 corner, `v100` = x+1 corner, `v001` = z+1 corner.)
-4. Volume with step ≠ 1: computed at step 1 over the covered box then subsampled.
+**Volume**: the corners the volume needs are evaluated **in volume mode** on their own grid; an axis whose
+points are all corners has no second one. Then along x, then z, then y: `near × (1 − w) + far × w`. Nothing is
+accumulated from one row to the next: any part of a volume gives the values of the whole.
+**Point**: same weights, on the 2 × 2 × 2 corners of the cell; a corner is the point value of the input.
 
-**Point**: if `(kx, ky, kz) = (0, 0, 0)` ⇒ point value of the input; otherwise 2 × 2 × 2 grid of the
-cell's corners evaluated in volume mode, then
-`lerp3((f32)kx / Cx, (f32)ky / Cy, (f32)kz / Cx, v000, v100, v010, v110, v001, v101, v011, v111)`.
-
-**Differences between paths** (interpolation order x→y→z versus incremental z→x→y, division versus
-multiplication by the inverse): the point result is **not** bit for bit equal to the volume. Rule: use the
-path that the official caller uses:
 - terrain filling (`final_density`): **volume** 16 × height × 16, origin `(chunk x_min,
   min_y, chunk z_min)`; isolated column (base height, noise column): volume 1 × height × 1,
   same result as the corresponding column of the chunk;
-- biomes: volume (§ 5.3), but the vanilla climate functions contain neither `interpolated` nor an unshifted
-  noise with an irrational scale: point and volume coincide there;
-- `find_top_surface` probes its density in point mode (no `interpolated` in vanilla);
-- part 2 will specify the calls of the aquifers and the material rules.
+- `find_top_surface` probes its density in point mode (no `upscale` in vanilla).
 
 ### 3.9 Filling a chunk
 
 `final_density` is evaluated over the chunk's volume; then, for `z`, `x`, and `y` **descending**: the
-density `d` (f32) is passed to the aquifer (part 2); aquifer absent: `d > 0` ⇒ default block
-(`default_block`), otherwise global fluid (below sea level: `default_fluid`, part 2) or air.
+density `d` (f32) is passed to the aquifer (part 2); aquifer absent: `d > 0` ⇒ solid (stone here, until the
+material rules), otherwise global fluid (below sea level: `default_fluid`, part 2) or air.
 
 ---
 
@@ -446,7 +427,7 @@ density `d` (f32) is passed to the aquifer (part 2); aquifer absent: `d > 0` ⇒
 | Key | Role |
 |---|---|
 | `noise` | `{min_y, height}` (multiples of 16) — no more cell size here |
-| `default_block`, `default_fluid` | default solid block and fluid |
+| `default_fluid` | default fluid (the solid block is the last material rule: stone) |
 | `noise_router` | 8 functions, below |
 | `aquifers` (optional; absent = aquifers disabled) | `barrier`, `fluid_level_floodedness`, `fluid_level_spread`, `lava` (noises), `exclusion` (aquifer-free zone: overworld `min(−0.225 − erosion, max(depth − 0.9, 0))`), `surface_level` (overworld: `overworld/preliminary_surface_level`) — part 2 |
 | `material_rule` | surface rules; the **ore veins** now live there (`ore_vein` rule: `density`, `richness`, `filler_gap`, blocks, `raw_ore_chance`) — part 2 |
@@ -458,7 +439,7 @@ density `d` (f32) is passed to the aquifer (part 2); aquifer absent: `d > 0` ⇒
 |---|---|
 | `temperature`, `vegetation` | climate: temperature, humidity |
 | `continents`, `erosion`, `depth`, `ridges` | climate: continentalness, erosion, depth, weirdness (§ 5); in the End, `erosion` = `end/islands` is used to choose biomes |
-| `chunk_surface_level` | interpolated preliminary surface (overworld: `interpolated` 16 × 1 of `preliminary_surface_level`), supplied to the material rules |
+| `chunk_surface_level` | interpolated preliminary surface (overworld: `upscale` 16 × 1 of `preliminary_surface_level`), supplied to the material rules |
 | `final_density` | terrain density (> 0 = solid) |
 
 Old fields that disappeared: `barrier`, `fluid_level_floodedness`, `fluid_level_spread`, `lava` → block
@@ -497,7 +478,9 @@ number or `[min, max]` (f32 in `[−2; 2]`, `offset` in `[0; 1]`), quantized as 
   `crimson_forest` temperature 0.4; `warped_forest` humidity 0.5, offset 0.375; `basalt_deltas`
   temperature −0.5, offset 0.175.
 
-Distance from an interval to `t`: `t > max ⇒ t − max`; otherwise `max(min − t, 0)`. Distance of a node:
+Distance from an interval to `t`: `t ≥ max ⇒ t − max + 1`; otherwise `max(min − t, 0)`: the upper bound
+is outside the interval (up to 26.3 it was inside, and a target on the bound of two boxes was a tie; the
+tables of the game share all their bounds, so ties are now rare). Distance of a node:
 sum of squares over the 7 dimensions (i64).
 
 ### 5.3 Search tree and tie rule
@@ -534,10 +517,10 @@ Dedicated biome source: quart `(qx, qy, qz)`, block `(4qx, 4qy, 4qz)`, chunk `(c
 `h > 0.25` ⇒ `end_highlands`; `h ≥ −0.0625` ⇒ `end_midlands`; `h < −0.21875` ⇒ `small_end_islands`;
 otherwise `end_barrens`.
 
-### 5.5 Biome at block resolution ("zoom", client and server)
+### 5.5 Biome at block resolution ("zoom", during the generation)
 
 Zoom seed: first 8 bytes, read little-endian, of the SHA-256 of the 8 little-endian bytes of the
-world seed (this is the hashed seed received by the client). For a block `(x, y, z)`:
+world seed. The result is stored per block in the chunk and sent as it is: nothing else computes it. For a block `(x, y, z)`:
 `a = (x−2, y−2, z−2)`, `p = a >> 2`, `fr = (a & 3) / 4.0`; for `i` = 0..7 (bit 4 → x, 2 → y, 1 → z;
 bit at 0 = corner `p`, at 1 = `p + 1` and `fr − 1`): `r = seed`; `r = nxt(r, cx)`, `nxt(r, cy)`,
 `nxt(r, cz)`, then again `cx`, `cy`, `cz`; `ex = noise(r)`; `r = nxt(r, seed)`; `ey = noise(r)`;
@@ -552,8 +535,8 @@ r × (r × 6364136223846793005 + 1442695040888963407) + c` (i64 modulo); `noise(
 
 ### 6.1 Reference bench (bit for bit, top priority)
 
-A Java probe kept outside the repository, launched like the extractor (`tools/extractor/README.md`: classpath of the
-server jar, call of the public API like a mod, nothing copied), writes for a seed and a preset:
+A small Java program (`tools/extractor/reference/TerrainProbe.java`), run with the class path of the installed game,
+calls it like a mod, nothing copied, and writes for a seed and a preset:
 1. the first 16 outputs of the root, of `from_name` for a few names, of `from_position`;
 2. for each named noise: offsets and `P[0]`, `P[255]` of each Perlin, factor `N`, amplitudes;
 3. the values (f32 bits) of each noise and of each named function of `density_function/` over a
@@ -567,13 +550,16 @@ The Rust tests compare bit for bit; at the first divergence we walk up the tree 
 named sub-functions. Seeds: 0, a negative one, a large one; presets normal, `large_biomes`,
 `amplified`; Nether and End.
 
-**Done (X19)**: probe and references in `%LOCALAPPDATA%\rustcraft-re\26.3\worldgen-ref` (`Probe.java`,
-`run-probe.ps1`; modes `synthetic <jsonl>`, `zoom`, `column`), read by the tests in
+**Done (X19)**: `python -I tools/extractor/reference/probe.py` makes them all again, those of the decoration
+(`DecorationProbe.java`) included, in `%LOCALAPPDATA%\rustcraft-re\<version>\worldgen-ref`, with the version of the game that wrote them
+(`version.txt`: the tests refuse the values of another one); read by the tests in
 `crates/rc-worldgen/tests/*_ref.rs` (folder overridden by `RUSTCRAFT_WORLDGEN_REF`, tests skipped if
-missing). 0 differences on: randomness, all normal noises (point and volume), all named functions
+missing). Whole chunks, structures and mobs included, are compared by `tools/compare/scenes/worldgen`. 0 differences on: randomness, all normal noises (point and volume), all named functions
 (point, block volume, cell volume, ranges, axes), 59 synthetic functions covering the
 rare types and the caches, the final density of 23 chunks (5 presets, x up to 3.2 M) and of
-isolated columns, the climate and biome of 48,640 quarts, 4,410 zoomed blocks.
+isolated columns, the climate and biome of 48,640 quarts, 4,410 zoomed blocks. `tests/structure_ref.rs` compares what each
+chunk starts around the origin (six squares in three dimensions, rings of the strongholds included) with
+the start the game would save, piece by piece: 0 differences.
 
 ### 6.2 End to end against the official server
 

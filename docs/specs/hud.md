@@ -239,7 +239,7 @@ Background `hud/locator_bar_background` (nine-slice 12×5, borders 5/1). Waypoin
 
 ## 6. Network packets (play phase)
 
-Fields in write order. The numeric ids follow the project's protocol 777 table.
+Fields in write order. The numeric ids follow the project's packet table (`rc-packets`).
 
 ### 6.1 Server → client
 | Packet | Fields | Client-side effect |

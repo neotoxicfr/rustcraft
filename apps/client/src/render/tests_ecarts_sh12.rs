@@ -12,8 +12,8 @@ use crate::pack_shaders::tests_ecarts_sh13::cards;
 use crate::pack_shaders::uniforms::{Block, FrameValues};
 use crate::render::FrameEnv;
 
-/// The sky of `view` alone, drawn with `packs`.
-fn with_packs(rig: &Rig, view: &View, packs: &mut PackShaders) -> Vec<u8> {
+/// The sky of `view` alone, drawn with `packs`. `occluder`: angles of what hides its bottom.
+fn with_packs(rig: &Rig, view: &View, packs: &mut PackShaders, occluder: Option<[f32; 2]>) -> Vec<u8> {
     let fog = rc_env::Fog {
         color: view.fog_color,
         env_start: 0.0,
@@ -27,7 +27,7 @@ fn with_packs(rig: &Rig, view: &View, packs: &mut PackShaders) -> Vec<u8> {
         fog,
         sky: view.sky_color,
         dome: view.parts.dome,
-        disc: view.parts.dark_disc,
+        occluder,
         bodies: view.frame,
         far: view.far,
         render_distance: 32,
@@ -117,7 +117,7 @@ fn the_sky_of_a_pack_that_changes_nothing_is_ours() {
         }
         for (view, without) in views {
             let [view, without] = [view, without].map(|view| View { quads: Vec::new(), ..view });
-            let found = with_packs(&rig, &view, &mut packs);
+            let found = with_packs(&rig, &view, &mut packs, view.parts.occluder.then_some(view.hidden));
             let expected = rig.render(&view, &mut ours);
             let shown = unlike(&expected, &rig.render(&without, &mut ours), 0);
             let (far, near) = (unlike(&found, &expected, 8), unlike(&found, &expected, 1));
@@ -130,6 +130,54 @@ fn the_sky_of_a_pack_that_changes_nothing_is_ours() {
                 "{backend:?}, {} {phase}: {far} pixels far apart, {near} unlike",
                 view.name
             );
+        }
+    }
+}
+
+/// The colour of the fog covers the sky from the second angle over the horizon down, nothing changes from the first one
+/// up, and one goes into the other smoothly in between: in our sky and with the programs of the game.
+#[test]
+fn the_bottom_of_the_sky_is_hidden_between_two_angles() {
+    let Some(install) = installed() else { return };
+    let folder = witness_pack(&install, "sky-occluder");
+    let shaders: std::sync::Arc<PackShaderSources> = accepted_pack(&install, &folder);
+    for (backend, device, queue) in cards() {
+        let mut packs = loaded((&device, &queue), &shaders, &folder, &[Family::Sky]).expect("sky");
+        let rig = Rig::new(device, queue, (256, 144));
+        let view = View { pitch: 0.0, quads: Vec::new(), ..day() };
+        let mut ours = rig.sky_draw(SkyOrder::AfterOpaque);
+        let uncovered = View { parts: SkyParts { occluder: false, ..view.parts }, ..view.clone() };
+        let bares = [with_packs(&rig, &view, &mut packs, None), rig.render(&uncovered, &mut ours)];
+        let angles = [[-1.0, -8.0], [40.0, 20.0], [15.0, 10.0]];
+        for ([start, end], of_ours) in angles.into_iter().flat_map(|angles| [(angles, false), (angles, true)]) {
+            let bare = &bares[usize::from(of_ours)];
+            let found = if of_ours {
+                rig.render(&View { hidden: [start, end], ..view.clone() }, &mut ours)
+            } else {
+                with_packs(&rig, &view, &mut packs, Some([start, end]))
+            };
+            let mut seen = [0; 3];
+            for (i, (found, bare)) in found.as_chunks::<4>().0.iter().zip(bare.as_chunks::<4>().0).enumerate() {
+                // From the middle of the image, for a field of view of 70 degrees over 144 rows.
+                let [x, y] = [i % 256, i / 256].map(|at| at as f32 + 0.5);
+                let [right, up] = [x - 128.0, 72.0 - y].map(|at| at / 72.0 * 35.0_f32.to_radians().tan());
+                let angle = (up / (1.0 + right * right + up * up).sqrt()).asin().to_degrees();
+                let part = ((angle - start) / (end - start)).clamp(0.0, 1.0);
+                let part = part * part * (3.0 - 2.0 * part);
+                seen[if part == 0.0 {
+                    0
+                } else if part == 1.0 {
+                    2
+                } else {
+                    1
+                }] += 1;
+                for channel in 0..3 {
+                    let expected = f32::from(bare[channel]) * (1.0 - part) + view.fog_color[channel] * 255.0 * part;
+                    let far = (f32::from(found[channel]) - expected).abs();
+                    assert!(far <= 1.6, "{backend:?}, {start} to {end}: {found:?} at {angle}, not {expected}");
+                }
+            }
+            assert!(seen[1] > 200 && seen[2] > 200, "{backend:?}, {start} to {end}: {seen:?}");
         }
     }
 }

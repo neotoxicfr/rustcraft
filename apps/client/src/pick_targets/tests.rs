@@ -9,8 +9,8 @@ use crate::pick::{self, Hit};
 use crate::players::PlayerEntry;
 use rc_client::EntityEvent;
 use rc_data::Aabb;
-use rc_proto_v777::entity::{AddEntity, Meta};
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::{AddEntity, Meta};
+use rc_packets::item::ItemStack;
 
 mod ecarts_m23;
 
@@ -87,7 +87,7 @@ fn data() -> std::sync::Arc<rc_data::VersionData> {
 
 fn type_id(names: &[String], kind: &str) -> i32 {
     let at = names.iter().position(|n| n.strip_prefix("minecraft:") == Some(kind));
-    at.unwrap_or_else(|| panic!("kind {kind} missing from the 26.3 registry")) as i32
+    at.unwrap_or_else(|| panic!("kind {kind} missing from the registry")) as i32
 }
 
 /// Scene: entities around the camera, players (some in spectator), solid blocks.

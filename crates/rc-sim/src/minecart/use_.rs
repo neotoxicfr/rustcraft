@@ -128,6 +128,7 @@ impl Server {
             swing.base += self.mace_bonus(swing.weapon.as_ref(), swing.fall, true, &ctx, &mut own);
         }
         swing.sweep = self.sweep_allowed(swing.full, false, swing.sprint_knockback, swing.weapon.as_ref());
+        let old_vel = c.vel;
         if !self.cart_hurt(c, &swing.ty, swing.total(), Some(Ent::Player)) {
             self.world_sound("minecraft:entity.player.attack.nodamage", 7, self.pos, 1.0, 1.0);
             return;
@@ -141,6 +142,17 @@ impl Server {
             c.vel[2] += f64::from(co * kb);
             c.needs_sync = true;
             self.player_gave_knockback();
+        }
+        // A boat a player pilots moves as that player's client says: told alone, as for a mount.
+        if c.track.sync_velocity
+            && crate::boat::riding::player_pilots(c)
+            && let Some(Passenger::Player(pilot)) = c.passengers.first()
+        {
+            let velocity = crate::mobs::track::lp_quantize(c.vel);
+            let thrown = rc_client::EntityEvent::Motion { id: c.id, velocity };
+            self.send_to_player_entity(*pilot, rc_client::Event::Entity(thrown));
+            c.track.sync_velocity = false;
+            c.vel = old_vel;
         }
         self.player_swing_feedback(&swing, c.id, &c.bbox());
         // Non-living target: the player forgets their last victim (wolf that helps them).
@@ -225,9 +237,9 @@ impl Server {
             return;
         }
         self.cart_destroy_drop(c);
-        if c.kind.container_size() > 0 && self.rule("minecraft:entity_drops", true) {
-            // Contents already dropped by the death; piglins angered if the player hit themselves (neither
-            // projectile, nor explosion of which they are the author).
+        if c.kind.container_size() > 0 {
+            // Contents dropped by the death; piglins angered, whatever `entity_drops` says, if the player
+            // hit it themselves (neither projectile, nor explosion of which they are the author).
             let direct_player =
                 by == Some(Ent::Player) && self.carts.direct.is_none() && !self.dmg_tag(ty, "minecraft:is_explosion");
             if direct_player {
@@ -260,7 +272,8 @@ impl Server {
         self.game_event_src("minecraft:entity_die", c.pos, Some(Src::Other), None);
     }
 
-    /// Removal that destroys (killed or discarded): contents dropped by a container, then the lead
+    /// Removal that destroys (killed or discarded): contents dropped by a container (lost without the
+    /// rule `entity_drops`), then the lead
     /// of a held boat.
     pub(crate) fn cart_discard(&mut self, c: &mut Cart) {
         if c.removed {
@@ -268,12 +281,10 @@ impl Server {
         }
         c.removed = true;
         self.entity_scores_removed(c.uuid);
-        if c.kind.container_size() > 0 {
+        if c.kind.container_size() > 0 && self.rule("minecraft:entity_drops", true) {
             self.cart_unpack_loot(c, false);
-            let items: Vec<Stack> = c.items.iter_mut().filter_map(Option::take).collect();
-            for s in items {
-                self.drop_contents(c.pos, s);
-            }
+            let slots = c.items.iter_mut().map(Option::take).collect();
+            self.drop_slots(c.pos, slots);
         }
         self.boat_leash_drop(c, true);
     }
@@ -292,7 +303,7 @@ impl Server {
             self.life.counter
         };
         // A chest of three rows, or the hopper's five slots.
-        let menu_type = if c.kind.has_chest() { 2 } else { 16 };
+        let menu_type = if c.kind.has_chest() { 2 } else { 17 };
         let mut m = Menu::container(window, menu_type, c.items.clone(), false);
         m.cart = Some(c.id);
         let title = self.cart_display(c);
@@ -787,7 +798,7 @@ impl Server {
 
     // ---------- Placement ----------
 
-    /// The minecart an item places.
+    /// The minecart of an entity type (the item that places it has the same name).
     pub(crate) fn cart_kind_of_item(id: &str) -> Option<CKind> {
         Some(match id {
             "minecraft:minecart" => CKind::Rideable,
@@ -802,10 +813,11 @@ impl Server {
 
     /// Placement of a minecart by its item on the block `clicked`: a rail
     /// is required; centre of the rail, + 0.5 on a slope. Returns the identifier of the placed minecart
-    /// (the caller removes the item, except in creative), `None` if refused.
+    /// (the caller removes the item, except in creative), `None` if refused. The minecart is the one
+    /// the stack's entity data names.
     // Called by the use of an item on a block (`item_use_on`, blocks/growth.rs).
     pub(crate) fn place_minecart(&mut self, item: &Stack, clicked: [i32; 3]) -> Option<i32> {
-        let kind = Self::cart_kind_of_item(&item.id)?;
+        let kind = Self::cart_kind_of_item(&self.egg_entity_type(item)?)?;
         if !self.btag_id(clicked, crate::tag_bits::TagId::Rails) {
             return None;
         }

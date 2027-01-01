@@ -212,6 +212,7 @@ fn on_the_card(device: &wgpu::Device, queue: &wgpu::Queue, image: &Image) -> (wg
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         },
         wgpu::util::TextureDataOrder::LayerMajor,
         &image.rgba,

@@ -4,7 +4,7 @@
 
 use super::tests_g2f03::{Kit, kit};
 use super::*;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 fn baby(e: &mut Entity) {
     e.meta.insert(16, Meta::Bool(true));
@@ -26,7 +26,7 @@ fn entity(k: &Kit, kind: &str, id: i32, edit: fn(&mut Entity)) -> Entity {
     let names = k.r.source.registry("minecraft:entity_type").expect("types").entries.clone();
     let type_id = names.iter().position(|n| n.strip_prefix("minecraft:") == Some(kind)).expect(kind);
     let mut all = crate::entities::Entities { type_names: names, ..Default::default() };
-    let add = rc_proto_v777::entity::AddEntity {
+    let add = rc_packets::entity::AddEntity {
         id,
         uuid: 1000 + id as u128,
         kind: type_id as i32,
@@ -151,4 +151,24 @@ fn villager_hats_from_the_shared_metadata() {
     }
     assert_eq!(hats.get("entity/villager/type/desert"), Some(&2));
     assert_eq!(hats.len(), 14, "{hats:?}");
+}
+
+/// The frostbite: its frozen shell over the adult only, posed with the body, and a ball of ice drawn
+/// as its item.
+#[test]
+fn frostbite_shell_covers_the_adult_only() {
+    let Some(mut k) = kit() else { return };
+    let rect = |k: &mut Kit, t: &str| k.r.atlas.rect(t).unwrap_or_else(|| panic!("{t} missing")).map(f32::to_bits);
+    let (body, shell, small) = (
+        rect(&mut k, "entity/zombie/frostbite"),
+        rect(&mut k, "entity/zombie/frostbite_outer_layer"),
+        rect(&mut k, "entity/zombie/frostbite_baby"),
+    );
+    assert!(k.r.layer_index.contains_key("minecraft:frostbite#outer"), "shell model missing");
+    let adult = entity(&k, "frostbite", 40, |_| {});
+    let drawn: Vec<_> = k.draw(&adult).0.iter().map(|d| d.2).collect();
+    assert!(drawn.contains(&body) && drawn.contains(&shell), "body and shell");
+    let young = entity(&k, "frostbite", 41, baby);
+    let drawn: Vec<_> = k.draw(&young).0.iter().map(|d| d.2).collect();
+    assert!(drawn.contains(&small) && !drawn.contains(&shell), "the baby has no shell");
 }

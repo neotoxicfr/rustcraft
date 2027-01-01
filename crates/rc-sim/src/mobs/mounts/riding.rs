@@ -244,6 +244,11 @@ impl Server {
         }
     }
 
+    /// A player or a mob steers this vehicle.
+    pub(crate) fn is_steered(v: &Mob) -> bool {
+        Self::player_controls(v) || Self::mob_controller(v).is_some()
+    }
+
     /// Cut goal flags: movement, jump, look if a
     /// mob steers.
     pub(crate) fn control_flags(v: &Mob) -> u8 {
@@ -470,8 +475,8 @@ impl Server {
         let _ = self.send_to_current(Event::Entity(EntityEvent::Passengers { vehicle, passengers }));
     }
 
-    /// The installed player put at `target`, where it gets off: its client keeps its velocity (the
-    /// knockback of the hit that unseated it) and its view.
+    /// The installed player put at `target`, where it gets off: its client keeps its velocity and its
+    /// view. The server's velocity starts again from there: the push of a hit that unseated it is lost.
     pub(crate) fn set_down_from_vehicle(&mut self, target: [f64; 3]) {
         use crate::dims::rel;
         self.send_relative_teleport(target, 0.0, 0.0, rel::DELTA | rel::ROTATION);
@@ -760,7 +765,10 @@ impl Server {
         {
             let eye = super::super::mth::block_of([self.pos[0], self.player_eye_y(), self.pos[2]]);
             if self.mob_fluid(eye) == super::super::env::Fluid::Water && self.bname(eye) != "minecraft:bubble_column" {
+                // This is the player's own tick: it stays where it sat until its client accepts.
+                let seat = self.pos;
                 self.player_stop_riding();
+                self.pos = seat;
             }
         }
     }
@@ -813,7 +821,8 @@ impl Server {
         }
         m.body_yaw = m.yaw;
         m.head_yaw = m.yaw;
-        if self.mobs.mounts.riding.keys & 1 == 0 {
+        // Not galloping forward: both keys held cancel out.
+        if self.mobs.mounts.riding.keys & 3 != 1 {
             m.mount.gallop_counter = 0;
         }
         m.vel = [0.0; 3];
@@ -901,7 +910,7 @@ impl Server {
     /// Sending of the syncable attributes: all (`changed_only` false) or only those whose
     /// fingerprint changed since the last send (end-of-tick tracking, like the game).
     pub(crate) fn send_mob_attributes(&self, m: &mut Mob, changed_only: bool) {
-        use rc_proto_v777::play::{Attribute, Modifier};
+        use rc_packets::play::{Attribute, Modifier};
         let prints = super::super::mob::syncable_fingerprint(&m.attrs);
         let old = std::mem::replace(&mut m.track.attr_hash, prints);
         let keep = |i: usize| !changed_only || old[i] != prints[i];
@@ -987,6 +996,10 @@ impl Server {
             if self.kicked_for_movement(Some([x, y, z]), rot) {
                 return true;
             }
+            if !self.player_ready() {
+                return true;
+            }
+            self.still_awaits_teleport();
             if let Some((yaw, pitch)) = rot {
                 self.yaw = super::super::mth::wrap(yaw);
                 self.pitch = pitch.clamp(-90.0, 90.0);
@@ -1055,7 +1068,7 @@ impl Server {
             self.kick_current("multiplayer.disconnect.invalid_vehicle_movement");
             return;
         }
-        if self.teleport.is_some() || !self.player_ready() {
+        if self.still_awaits_teleport() || !self.player_ready() {
             return;
         }
         let Some(vid) = self.mobs.mounts.riding.vehicle else {
@@ -1084,7 +1097,8 @@ impl Server {
         if self.on_climbable(&v) {
             v.fall_distance = 0.0;
         }
-        self.mob_move(&mut v, d);
+        let replayed = self.mob_move(&mut v, d);
+        v.track.replay(replayed);
         let ex = to[0] - v.pos()[0];
         let ez = to[2] - v.pos()[2];
         // The game tests "> −0.5 or < 0.5": always true, the vertical difference is ignored.
@@ -1113,9 +1127,9 @@ impl Server {
         self.mobs.mounts.riding.last_good = v.pos();
         let moved = [to[0] - old[0], to[1] - old[1], to[2] - old[2]];
         self.note_known_movement(moved);
+        self.note_movement();
         // Its fall and its landing are those its client tells, like the player's own.
-        let effect_pos = self.mob_below(&v, 0.2);
-        self.land_and_fall(&mut v, moved, effect_pos);
+        self.mob_falls(&mut v, moved[1]);
         self.mobs.list.put(i, v);
     }
 

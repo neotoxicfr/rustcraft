@@ -156,7 +156,28 @@ pub(crate) const SEED: i64 = 0x0B7_1C0DE;
 /// (92f68cb9…1abf, 714), and the zombie of a chicken sits behind its middle; both taken out
 /// a05fc693…f5fb, 714 comes back (measured). Then ECART-AM-7: the player file holds the `UUID` of its
 /// player, the only cause of the change (without that key 71c2aba7…eb96, 714; measured).
-const EXPECTED_NEW: (&str, usize) = ("54582a9fd7a25cdca270a299ccd1bdadb6a1be148ef732454cf18d1122b81dc7", 714);
+/// Then ECART-CP-09: the body the server simulates for the player says whether it stands on the ground:
+/// its own data are the only ones to change; with the body keeping that flag to itself 54582a9f…1dc7,
+/// 714 comes back (measured).
+/// Then ECART-CP-04, what the comparison of new terrain with the official game showed: the first animals
+/// of a chunk draw from the generator of its region (with them back on the world's 5b90f720…2553, 714,
+/// so the file more is theirs), the shape updates around trees and templates schedule their ticks (without
+/// them 86ca2f74…ebc9), the pieces of the structures are saved with the game's fields (855c4c6d…c897
+/// with the former ones), the chest minecarts of a mineshaft with `HasTicked` (2b28868a…725c without), the
+/// damage of rabbits, goats, slimes and magma cubes (f3da9ec6…4616 without), and no empty count of tickets
+/// (ec03fa13…f77c with it). All undone d49a0149…b8c6, 714 comes back (measured).
+/// Then 26.4.1: the data of the game (the version written in every file with it) and its generation,
+/// terrain, decoration and structures, each compared with the game by the references of `rc-worldgen`;
+/// the chunks no longer hold the same creatures, water and lava. No part was measured alone.
+/// Then three sets of rules of 26.4.1, the saved worlds compared field by field after each: no block differs.
+/// Lava drops the loot of the block it carries away: roots in the Nether, whose loot draws from the thread's
+/// sequence, so other creatures appear after it (47f37f2d…7e91, 727; with the former rule 5ac0ae41…6e70, 724
+/// comes back, measured). The creatures (39003bca…6523, 727): the fields of the freezing of zombies and of the
+/// boost of pigs and striders, no drowning fields where nothing drowns, the fall distance of bats and bees, and
+/// the game's new sine, which turns squids and moves some others; not measured one by one. Leaves schedule
+/// their tick in another order, some no longer: only `block_ticks` changes, the value below (with the former
+/// rule 39003bca…6523 comes back, measured).
+const EXPECTED_NEW: (&str, usize) = ("169afbcac56915f01518abf7f61d37d482bb608f354453a8217c8f0f56bf2cb2", 727);
 /// Known bench model worlds: (fingerprint of the input files, expected fingerprint, files).
 ///
 /// The model world is the one `tools/bench/scenes.py prepare` builds with a temporary official
@@ -285,8 +306,8 @@ impl Drop for Scratch {
 
 /// New world (fixed seed): two sites of the normal world then the Nether.
 fn run_new() -> Option<Vec<(String, String)>> {
-    let data = Arc::new(need(rc_testdata::version_data(), "26.3 data cache")?);
-    need(crate::registries::client_jar(&data), "26.3 client jar")?;
+    let data = Arc::new(need(rc_testdata::version_data(), "game data cache")?);
+    need(crate::registries::client_jar(&data), "client jar")?;
     let dir = std::env::temp_dir().join(format!("rc-sim-optnew-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let _guard = Scratch(dir.clone());
@@ -368,7 +389,14 @@ fn run_new() -> Option<Vec<(String, String)>> {
 /// Then ECART-M16, the mobs that appear to the south (see `EXPECTED_NEW`), the only cause of the change
 /// (without it 0ff2d11b…bd25, 376 comes back, measured). Then ECART-AM-7, the `UUID` of the player file
 /// (see `EXPECTED_NEW`): with it alone d840d273…2b82, 376, which comes back with the former facing.
-const EXPECTED_MECH: (&str, usize) = ("cab928e66899d25feba048279e11d7d4a3d829431b0f3dc9f8a181f41af47026", 376);
+/// Then ECART-CP-04 (see `EXPECTED_NEW`): the first animals (with them back on the world's generator
+/// 41f22083…87ae, 376), the ticks of the shape updates, the pieces and the chest minecarts; all undone
+/// cab928e6…7026, 376 comes back (measured).
+/// Then 26.4.1, its data and its generation (see `EXPECTED_NEW`). The changed chunks of `poi/`, two at once here,
+/// were written in the order of a set, another one in each process: sorted.
+/// Then the creatures (73f312fe…2925: the freezing fields of a zombie, the fall distance of a bee) and the
+/// ticks of the leaves, the value below (see `EXPECTED_NEW`); lava carries nothing away here.
+const EXPECTED_MECH: (&str, usize) = ("66e5907c457ef3167c6ed1110d25091653bddc8e9a6cae4dc4c2e908503fdfbd", 390);
 
 /// Keeps a scene's player alive: killed (by the crowd, the lava), it would leave the world 20 ticks
 /// later and nothing would be simulated around it any more, the rest of the scene frozen. The
@@ -460,8 +488,8 @@ fn mechanisms(y: i32) -> Vec<String> {
 /// "Mechanisms" site of the new world: rig placed, 401 ticks, fingerprint taken at ticks 397
 /// and 401 (coprime, outside the phase of the 2- and 4-tick clocks).
 fn run_mech() -> Option<Vec<(String, String)>> {
-    let data = Arc::new(need(rc_testdata::version_data(), "26.3 data cache")?);
-    need(crate::registries::client_jar(&data), "26.3 client jar")?;
+    let data = Arc::new(need(rc_testdata::version_data(), "game data cache")?);
+    need(crate::registries::client_jar(&data), "client jar")?;
     let dir =
         std::env::temp_dir().join(format!("rc-sim-optmech-{}-{:?}", std::process::id(), std::thread::current().id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -589,7 +617,17 @@ fn run_mech() -> Option<Vec<(String, String)>> {
 /// back (measured on the first variant).
 /// Then ECART-M16, the yaw of the animals of a new chunk no longer brought back between -180 and 180 (see
 /// `EXPECTED_NEW`): with the former facing de7fc7ee…42e4, 1245 comes back (measured on two variants).
-const EXPECTED_REGIONS: (&str, usize) = ("93c1f23fee1cd84d9ea480f3134961244e6c3e1470f308de01b2a4cde057b6ae", 1245);
+/// Then ECART-CP-04 (see `EXPECTED_NEW`): each of its causes there, and two more, the ticks which wait
+/// named in full (2eebf7e7…6810 otherwise) and no seed for a container without a loot table (4f7388b5…9640
+/// with it). The first animals alone change the number of chunks: 020295fb…f605, 1245 with them back on the
+/// world's generator. All undone 93c1f23f…b6ae, 1245 comes back (measured).
+/// Then 26.4.1 (see `EXPECTED_NEW`), the same under the six variants: its data on the terrain of before
+/// gave 9259417a, 1244; the generation gives the value below, where the mushrooms which hold without the
+/// light and the icicles are the last to count (faa95a0f, 1244 before them).
+/// Then the three sets of rules of `EXPECTED_NEW`: what a fluid carries away breaks first, which changes the
+/// order of the fluid ticks of one chunk (9050a717…2bb3; with the former rule 86a2b9ff…7f90 comes back,
+/// measured), the creatures (5db1df67…f10a), then the ticks of the leaves, the value below.
+const EXPECTED_REGIONS: (&str, usize) = ("aef97eafa0d380d5a8da5095a9a184a2f3d24e793d1c20476fd0e6a25af473ed", 1244);
 
 /// Content of all the regions of a world (chunks, entities, points of interest, all
 /// dimensions): SHA-256 of the decompressed NBT per chunk. Sector locations and
@@ -637,8 +675,8 @@ fn regions_digest(root: &Path) -> Vec<(String, String)> {
 /// batch's neighbours and its new chunks (the server takes them in two polls). The result must
 /// depend on none of them.
 fn run_regions(keep: usize, delay_ms: u64, lazy: Option<bool>, pause_ms: u64) -> Option<Vec<(String, String)>> {
-    let data = Arc::new(need(rc_testdata::version_data(), "26.3 data cache")?);
-    need(crate::registries::client_jar(&data), "26.3 client jar")?;
+    let data = Arc::new(need(rc_testdata::version_data(), "game data cache")?);
+    need(crate::registries::client_jar(&data), "client jar")?;
     crate::generation::TEST_KEEP.with(|k| k.set(keep));
     crate::generation::TEST_PROTO_LAZY.with(|k| k.set(lazy));
     crate::generation::TEST_PAUSE_BETWEEN_LIGHT_AND_CHUNKS.with(|p| p.set(std::time::Duration::from_millis(pause_ms)));
@@ -799,8 +837,8 @@ fn save_writes_protos(autosave: bool, no_wait: Option<bool>) {
         // to flush).
         crate::generation::TEST_PROTO_LAZY.with(|k| k.set(Some(true)));
         crate::generation::TEST_PROTO_FLUSH_ASYNC.with(|k| k.set(no_wait));
-        let data = Arc::new(need(rc_testdata::version_data(), "26.3 data cache")?);
-        need(crate::registries::client_jar(&data), "26.3 client jar")?;
+        let data = Arc::new(need(rc_testdata::version_data(), "game data cache")?);
+        need(crate::registries::client_jar(&data), "client jar")?;
         let dir = std::env::temp_dir().join(format!("rc-sim-optsave-{}-{autosave}-{no_wait:?}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let _guard = Scratch(dir.clone());
@@ -891,8 +929,8 @@ fn input_digest(root: &Path) -> String {
 
 /// Bench model world (already generated areas): plains and crowd site, then Nether.
 fn run_model(model: &Path) -> Option<Vec<(String, String)>> {
-    let data = Arc::new(need(rc_testdata::version_data(), "26.3 data cache")?);
-    need(crate::registries::client_jar(&data), "26.3 client jar")?;
+    let data = Arc::new(need(rc_testdata::version_data(), "game data cache")?);
+    need(crate::registries::client_jar(&data), "client jar")?;
     let dir = crate::tests::plain_copy(model, "opt");
     let mut s = crate::portal_tests::open_world(&dir, data);
     setup(&mut s);
@@ -995,10 +1033,10 @@ fn fingerprint_bench_world() {
 fn bench_crowd() {
     use crate::mobs::species::Kind;
     let Some(model) = need(model_dir(), "bench model world") else { return };
-    let Some(data) = need(rc_testdata::version_data(), "26.3 data cache") else { return };
+    let Some(data) = need(rc_testdata::version_data(), "game data cache") else { return };
     crate::mobs::index::set_verify(false);
     let data = Arc::new(data);
-    if need(crate::registries::client_jar(&data), "26.3 client jar").is_none() {
+    if need(crate::registries::client_jar(&data), "client jar").is_none() {
         return;
     }
     for n in [100usize, 400, 1600] {
@@ -1084,11 +1122,11 @@ fn bench_crowd() {
 #[ignore = "measurement bench"]
 fn bench_ticks() {
     let Some(model) = need(model_dir(), "bench model world") else { return };
-    let Some(data) = need(rc_testdata::version_data(), "26.3 data cache") else { return };
+    let Some(data) = need(rc_testdata::version_data(), "game data cache") else { return };
     // Measurement: no comparison with the sweep at every lookup (proof of the other tests).
     crate::mobs::index::set_verify(false);
     let data = Arc::new(data);
-    if need(crate::registries::client_jar(&data), "26.3 client jar").is_none() {
+    if need(crate::registries::client_jar(&data), "client jar").is_none() {
         return;
     }
     let dir = crate::tests::plain_copy(&model, "optbench");
@@ -1234,7 +1272,7 @@ mod loading {
             world: dir.to_owned(),
             name: "AgentI02".into(),
             uuid,
-            info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+            info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
             sim_distance: 12,
             packs: Default::default(),
         };
@@ -1401,8 +1439,8 @@ mod loading {
 
     fn inputs() -> Option<(PathBuf, Arc<rc_data::VersionData>)> {
         let model = need(model_dir(), "bench model world (RUSTCRAFT_OPT_WORLD or target/perf/model)")?;
-        let data = Arc::new(need(rc_testdata::version_data(), "26.3 data cache")?);
-        need(crate::registries::client_jar(&data), "26.3 client jar")?;
+        let data = Arc::new(need(rc_testdata::version_data(), "game data cache")?);
+        need(crate::registries::client_jar(&data), "client jar")?;
         Some((model, data))
     }
 

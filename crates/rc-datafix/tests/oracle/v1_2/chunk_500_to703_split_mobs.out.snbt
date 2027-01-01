@@ -1,9 +1,9 @@
 {
     Level: {
         Entities: [
-            {Profession: 2, VillagerProfession: 3, id: "ZombieVillager"},
-            {VillagerProfession: 0, id: "Zombie"},
-            {Profession: 4, VillagerProfession: 5b, id: "ZombieVillager"},
+            {Profession: 3, VillagerProfession: 3, id: "ZombieVillager"},
+            {Profession: 0, VillagerProfession: 0, id: "ZombieVillager"},
+            {VillagerProfession: 5b, id: "Zombie"},
             {id: "Husk"},
             {id: "Zombie"},
             {VillagerProfession: 3, id: "Zombie", IsVillager: 0b},

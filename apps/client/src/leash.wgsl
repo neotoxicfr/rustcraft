@@ -30,7 +30,7 @@ fn vs(@location(0) pos: vec3<f32>, @location(1) color: vec4<f32>, @location(2) l
     var o: Out;
     o.pos = cam.view_proj * vec4<f32>(pos, 1.0);
     let l = vec2<f32>(f32(light & 0xffu), f32((light >> 8u) & 0xffu));
-    let uv = clamp(l / 256.0 + 1.0 / 32.0, vec2<f32>(1.0 / 32.0), vec2<f32>(31.0 / 32.0));
+    let uv = clamp(l / 255.0 + 1.0 / 32.0, vec2<f32>(1.0 / 32.0), vec2<f32>(31.0 / 32.0));
     o.color = color.rgb * textureSampleLevel(lightmap, lightmap_sampler, uv, 0.0).rgb;
     let d = pos - cam.eye.xyz;
     o.fogd = vec2<f32>(length(d), max(length(d.xz), abs(d.y)));

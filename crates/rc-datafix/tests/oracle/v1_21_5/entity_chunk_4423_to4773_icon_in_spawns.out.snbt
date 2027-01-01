@@ -4,11 +4,11 @@
         {
             SpawnData: {
                 entity: {
-                    style: "minecraft:default",
                     Items: [{count: 1, id: "minecraft:iron_chain"}],
+                    locator_bar_icon: {color: 1, style: "minecraft:default"},
                     id: "minecraft:donkey",
-                    color: 1,
-                    Passengers: [{Health: 4.0f, id: "minecraft:chicken"}]
+                    Passengers: [{Health: 4.0f, id: "minecraft:chicken"}],
+                    Health: 5.0f
                 }
             },
             id: "minecraft:spawner_minecart"
@@ -18,11 +18,11 @@
                 count: 1,
                 components: {
                     "minecraft:entity_data": {
-                        style: "minecraft:default",
                         Items: [{count: 1, id: "minecraft:iron_chain"}],
+                        locator_bar_icon: {color: 1, style: "minecraft:default"},
                         id: "minecraft:donkey",
-                        color: 1,
-                        Passengers: [{Health: 4.0f, id: "minecraft:chicken"}]
+                        Passengers: [{Health: 4.0f, id: "minecraft:chicken"}],
+                        Health: 5.0f
                     }
                 },
                 id: "minecraft:donkey_spawn_egg"

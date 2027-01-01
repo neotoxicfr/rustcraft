@@ -6,8 +6,8 @@
 
 use super::tests_g2f03::{Kit, kit};
 use super::*;
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::Meta;
+use rc_packets::item::ItemStack;
 
 /// Textures and shader colours of the instances that draw `layer`, in drawing order.
 fn drawn_with(k: &Kit, layer: &str) -> Vec<([f32; 4], u32)> {
@@ -169,7 +169,7 @@ fn cutout_and_translucent_faces_of_one_tint_stay_apart() {
         std::fs::create_dir_all(file.parent().expect("parent")).expect("folder");
         std::fs::write(file, body).expect("write");
     }
-    let jar = rc_data::locate("26.3").expect("the kit found the game").client_jar;
+    let jar = rc_data::locate(rc_data::game::VERSION).expect("the kit found the game").client_jar;
     let assets = rc_assets::source::Assets::for_install(&jar, std::slice::from_ref(&root), None).expect("resources");
     let models = rc_assets::item::ItemModels::load(&assets, ["minecraft:stick"]);
     let mixed = (0..10_000u32).find(|&m| {
@@ -290,6 +290,7 @@ fn pass_over<'a, D: FnOnce(&wgpu::BindGroup, &mut wgpu::RenderPass<'_>)>(
             format,
             usage,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
     };
     let attachment = wgpu::TextureUsages::RENDER_ATTACHMENT;
@@ -336,17 +337,20 @@ fn pass_over<'a, D: FnOnce(&wgpu::BindGroup, &mut wgpu::RenderPass<'_>)>(
     });
     let draw = prepare(k, &black);
     let silhouettes = format == crate::entity_outline::TARGET_FORMAT;
+    // Without colours, the depths are the image.
+    let depths = format == wgpu::TextureFormat::Depth32Float;
     let mut encoder = device.create_command_encoder(&Default::default());
     {
         let color_view = color.create_view(&Default::default());
-        let depth_view = depth.create_view(&Default::default());
+        let depth_view = if depths { &color } else { &depth }.create_view(&Default::default());
+        let colors = [Some(wgpu::RenderPassColorAttachment {
+            view: &color_view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations { load: wgpu::LoadOp::Clear(background), store: wgpu::StoreOp::Store },
+        })];
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &color_view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(background), store: wgpu::StoreOp::Store },
-            })],
+            color_attachments: if depths { &[] } else { &colors },
             depth_stencil_attachment: (!silhouettes).then_some(wgpu::RenderPassDepthStencilAttachment {
                 view: &depth_view,
                 depth_ops: Some(wgpu::Operations {

@@ -1,0 +1,15 @@
+# An anvil on the head, bare then under a helmet.
+region 4 -61 4 12 -49 12
+seed 19
+random max
+tp AgentS6 8.3 -60 8.5
+setblock 8 -50 8 minecraft:anvil
+tick 40
+tp AgentS6 8.3 -60 8.5
+setblock 8 -60 8 minecraft:air
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+item replace entity AgentS6 armor.head with minecraft:iron_helmet
+setblock 8 -50 8 minecraft:anvil
+tick 40

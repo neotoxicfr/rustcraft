@@ -18,7 +18,7 @@
 //!   fog too, and the section left out used to stand in front of them. While one is drawn as far
 //!   as a hidden section can stand, every section is drawn, under every switch ([`FrameDraws`]);
 //! - improved transparency: a fog-coloured translucent fragment that a hidden section used to
-//!   cover enters the depth bounds and the wavelet transmittance of its pixel, which then weighs
+//!   cover enters the depth bounds and the transmittance of its pixel, which then weighs
 //!   the nearer translucent fragments by a slightly different approximation. Every section is
 //!   drawn under that option until screenshots settle it (its own switch below).
 //!
@@ -262,8 +262,9 @@ fn steepest_slope(env: &FrameEnv, fog_end: f32, paths: FogCullPaths) -> Option<f
     if paths.against_sky {
         return Some(f64::INFINITY);
     }
-    // The dark disc under the horizon and the End sky are not fog-coloured anywhere a section hides.
-    let dome_alone = env.dome && !env.disc && env.bodies.end.is_none();
+    // The End sky is not fog-coloured anywhere a section hides; what hides the bottom of the dome has the
+    // colour of the fog.
+    let dome_alone = env.dome && env.bodies.end.is_none();
     (paths.below_sky_rim && dome_alone).then(|| sky_rim_slope(env.fog.sky_end))
 }
 

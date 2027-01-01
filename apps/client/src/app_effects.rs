@@ -22,7 +22,7 @@ fn sound_position(
 impl App {
     /// `level_particles` packet (`particles.md` § 1.1): an exact particle if the count is
     /// zero, otherwise Gaussian draws (default) or uniform ones (alternatives).
-    pub(crate) fn level_particles(&mut self, p: &rc_proto_v777::entity::LevelParticles) {
+    pub(crate) fn level_particles(&mut self, p: &rc_packets::entity::LevelParticles) {
         let Some(kind) = self.particles.kind_of(p.particle.kind) else { return };
         let mut o = particles::Options::from_net(&p.particle, p.force);
         if let Some(stack) = &p.particle.item {
@@ -61,17 +61,17 @@ impl App {
     }
 
     /// Options of the shards of `stack`: those of the model its components give.
-    pub(crate) fn item_shards(&mut self, stack: &rc_proto_v777::item::ItemStack) -> particles::Options {
+    pub(crate) fn item_shards(&mut self, stack: &rc_packets::item::ItemStack) -> particles::Options {
         let look = particles::ItemLook::new(&self.renderer, &self.data, &self.component_ids);
         particles::Options { item: self.particles.item_sprites(stack, &look), ..Default::default() }
     }
 
     /// `sound` and `sound_entity` packets (`sounds.md` § 1.3, 1.4).
-    pub(crate) fn play_sound(&mut self, s: rc_proto_v777::play::SoundPacket) {
+    pub(crate) fn play_sound(&mut self, s: rc_packets::play::SoundPacket) {
         let Some(audio) = self.audio.get() else { return };
         let name = match &s.sound {
-            rc_proto_v777::play::SoundRef::Named(n) => n.clone(),
-            rc_proto_v777::play::SoundRef::Id(i) => {
+            rc_packets::play::SoundRef::Named(n, _) => n.clone(),
+            rc_packets::play::SoundRef::Id(i) => {
                 match self.data.registry("minecraft:sound_event").and_then(|r| r.entries.get(*i as usize)) {
                     Some(n) => n.clone(),
                     None => return,
@@ -127,7 +127,7 @@ mod tests {
         assert_eq!(sound_position(&all, me, Some([1.0, 2.0, 3.0]), None), Some(Some([1.0, 2.0, 3.0])));
         assert_eq!(sound_position(&all, me, None, None), Some(None), "no position: the listener's");
         all.spawn_me(1, 0, [0.0; 3], 0.0);
-        all.me.as_mut().expect("player").meta.insert(4, rc_proto_v777::entity::Meta::Bool(true));
+        all.me.as_mut().expect("player").meta.insert(4, rc_packets::entity::Meta::Bool(true));
         assert_eq!(sound_position(&all, me, None, Some(7)), None, "silent local player");
     }
 }

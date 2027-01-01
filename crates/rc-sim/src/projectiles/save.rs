@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::{PKind, Pickup, Proj};
 use crate::nbtio::{f64s, int, set};
@@ -385,7 +385,7 @@ impl Server {
             let list = crate::nbtio::list(self.pdata.root.get("ender_pearls")).to_vec();
             self.proj_player.pending_pearls = list;
         }
-        if self.proj_player.pending_pearls.is_empty() || !self.player_ready() {
+        if self.proj_player.pending_pearls.is_empty() || self.player_is_hidden() {
             return;
         }
         let dim = self.dim.name.clone();

@@ -9,10 +9,19 @@
                 CustomName: "{\"text\":\"Tom\"}",
                 Sitting: 1b
             },
-            {OwnerUUID: "0f5e0000-0000-0000-0000-000000000001", CatType: 0, id: "minecraft:ocelot"},
+            {
+                Trusting: 1b,
+                OwnerUUID: "0f5e0000-0000-0000-0000-000000000001",
+                CatType: 0,
+                id: "minecraft:ocelot"
+            },
             {Trusting: 1b, CatType: 0, id: "minecraft:ocelot"},
             {id: "minecraft:ocelot"},
-            {OwnerUUID: "0f5e0000-0000-0000-0000-000000000001", id: "minecraft:ocelot"},
+            {
+                Trusting: 1b,
+                OwnerUUID: "0f5e0000-0000-0000-0000-000000000001",
+                id: "minecraft:ocelot"
+            },
             {OwnerUUID: "", CatType: 1, Owner: "x", id: "minecraft:cat"},
             {OwnerUUID: "", CatType: 3, id: "minecraft:cat"},
             {CatType: 4, id: "minecraft:ocelot"},

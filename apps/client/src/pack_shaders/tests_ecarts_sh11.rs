@@ -87,12 +87,16 @@ fn chars(gui: &Gui, text: &Nbt) -> Vec<StyledChar> {
 
 /// The game with all its fonts, and one more: a TrueType font of a single glyph, a triangle that fills half of 8 units by 8.
 fn whole_game(install: &rc_data::Install) -> Assets {
+    let index = need(install.asset_index(), "asset index (fonts)").expect("asset index");
+    with_a_triangle(install, Some((index.0.as_path(), index.1.as_path())))
+}
+
+/// The fonts of the client alone without `index`.
+fn with_a_triangle(install: &rc_data::Install, index: Option<(&std::path::Path, &std::path::Path)>) -> Assets {
     let font = scratch(std::env::temp_dir().join("rc-triangle-font"));
     let providers = r#"{"providers":[{"type":"ttf","file":"minecraft:triangle.ttf","size":8.0}]}"#;
     write(&font, &[("assets/minecraft/font/default.json", providers)]);
     std::fs::write(font.join("assets/minecraft/font/triangle.ttf"), triangle_font()).expect("font");
-    let index = need(install.asset_index(), "26.3 asset index (fonts)").expect("asset index");
-    let index = Some((index.0.as_path(), index.1.as_path()));
     Assets::for_install(&install.client_jar, &[font], index).expect("game")
 }
 
@@ -156,7 +160,7 @@ fn a_text_of_the_screens_is_laid_out_like_in_the_game() {
     let found = screen.faces(|g| {
         g.text(queue, &plain("H"), 10.0, 20.0, 0xff12_3456, true, 0);
     });
-    let [("gui_text", None, face)] = found.as_slice() else { panic!("{found:?}") };
+    let [("text_gui", None, face)] = found.as_slice() else { panic!("{found:?}") };
     assert_eq!(corners(&face[..4]), around([11.0, 21.0, 8.0, 8.0]));
     assert_eq!(corners(&face[4..]), around([10.0, 20.0, 8.0, 8.0]));
     assert_eq!([0, 4].map(|i| face[i].color), [[4, 13, 21, 255], [0x12, 0x34, 0x56, 255]]);
@@ -170,7 +174,7 @@ fn a_text_of_the_screens_is_laid_out_like_in_the_game() {
     let found = screen.faces(|g| {
         g.text(queue, &line, 10.0, 20.0, WHITE, true, 0);
     });
-    let [("gui_text", None, face)] = found.as_slice() else { panic!("{found:?}") };
+    let [("text_gui", None, face)] = found.as_slice() else { panic!("{found:?}") };
     let lines = &face[8..];
     let from_the_bottom = |[x, y]: [f32; 2]| [[x, y + 1.0], [x + 7.0, y + 1.0], [x + 7.0, y], [x, y]];
     let wanted = [[10.0, 24.5], [9.0, 23.5], [10.0, 29.0], [9.0, 28.0]].map(from_the_bottom);
@@ -181,7 +185,7 @@ fn a_text_of_the_screens_is_laid_out_like_in_the_game() {
     let found = screen.faces(|g| {
         g.text(queue, &plain(HALF), 10.0, 20.0, WHITE, true, 0);
     });
-    let [("gui_text", None, face)] = found.as_slice() else { panic!("{found:?}") };
+    let [("text_gui", None, face)] = found.as_slice() else { panic!("{found:?}") };
     let [shadow, main] = [corners(&face[..4]), corners(&face[4..])];
     assert_eq!(shadow, main.map(|[x, y]| [x + 0.5, y + 0.5]));
     assert_eq!((main[0], main[2][1]), ([10.0, 20.0], 28.0));
@@ -191,7 +195,7 @@ fn a_text_of_the_screens_is_laid_out_like_in_the_game() {
     let found = screen.faces(|g| {
         g.text(queue, &plain(GREY), 10.0, 20.0, WHITE, false, 0);
     });
-    let [("gui_text_grayscale", None, face)] = found.as_slice() else { panic!("{found:?}") };
+    let [("text_gui_grayscale", None, face)] = found.as_slice() else { panic!("{found:?}") };
     assert_eq!(corners(face), around([10.0, 19.0, 8.0, 8.0]));
     assert_eq!(screen.gui.pages_of_packs(), [(256, false), (256, true)]);
 
@@ -202,7 +206,7 @@ fn a_text_of_the_screens_is_laid_out_like_in_the_game() {
     });
     assert_eq!(
         found.iter().map(|(name, _, face)| (*name, face.len() / 4 > 0)).collect::<Vec<_>>(),
-        [("gui_text", true); 2]
+        [("text_gui", true); 2]
     );
     assert_eq!(found.iter().map(|(.., face)| face.len() / 4).sum::<usize>(), 226);
     assert_eq!(screen.gui.pages_of_packs(), [(256, false), (256, true), (256, false)]);
@@ -221,7 +225,7 @@ fn a_text_is_cut_as_a_whole() {
         g.text(&card.2, &plain("HHHH"), 40.0, 20.0, WHITE, false, 0);
         g.set_clip(None);
     });
-    let [("gui_text", Some(_), face)] = found.as_slice() else { panic!("{found:?}") };
+    let [("text_gui", Some(_), face)] = found.as_slice() else { panic!("{found:?}") };
     assert_eq!(face.len(), 4 * 4);
 }
 
@@ -237,7 +241,7 @@ fn an_object_in_a_text_is_a_face_of_its_image() {
         let found = screen.faces(|g| {
             g.text(&card.2, &line, 10.0, 20.0, WHITE, true, 0);
         });
-        let [("gui_text", None, face)] = found.as_slice() else { panic!("{found:?}") };
+        let [("text_gui", None, face)] = found.as_slice() else { panic!("{found:?}") };
         face.clone()
     };
     let place = |face: &[Vertex]| [face[0].uv, face[2].uv].map(|uv| uv.map(|at| at * 64.0));
@@ -318,7 +322,7 @@ impl World {
             let glowing = Nbt::Byte(glowing.into());
             let text = [("messages", messages), ("color", string(color)), ("has_glowing_text", glowing)];
             let sides = compound(&[("front_text", compound(&text)), ("back_text", compound(&text))]);
-            rc_proto_v777::chunk::BlockEntity { x, y: 64, z: 1, kind: sign, data: Some(sides) }
+            rc_packets::chunk::BlockEntity { x, y: 64, z: 1, kind: sign, data: Some(sides) }
         };
         let column: Vec<_> = (0..).zip(SIGNS).map(one).collect();
         let mut blocks = BlockEntities::new(data.clone());
@@ -328,7 +332,7 @@ impl World {
         let kind = rank("minecraft:entity_type", "minecraft:text_display");
         let mut entities = Entities { type_names, ..Default::default() };
         for (id, (text, width, flags)) in (0..).zip(Self::floating_texts()) {
-            let add = rc_proto_v777::entity::AddEntity {
+            let add = rc_packets::entity::AddEntity {
                 id,
                 uuid: 1 + id as u128,
                 kind,
@@ -340,7 +344,7 @@ impl World {
                 data: 0,
             };
             entities.apply(rc_client::EntityEvent::Add(Box::new(add)));
-            use rc_proto_v777::entity::Meta;
+            use rc_packets::entity::Meta;
             let values = vec![(23, Meta::Component(text)), (24, Meta::Int(width)), (27, Meta::Byte(flags))];
             entities.apply(rc_client::EntityEvent::Data { id, values });
         }
@@ -540,8 +544,9 @@ fn compared(found: &[u8], expected: &[u8], limit: u8) -> (usize, usize) {
     (drawn, found.iter().zip(expected).filter(far).count())
 }
 
-/// The programs of the game draw the texts of the world like ours, those that a wall hides too. A few pixels are away: the
-/// soft edges of the glyphs of a TrueType font, which the game sorts by distance (ours stay in the order of the text).
+/// The programs of the game draw the texts of the world like ours, those that a wall hides too. A few pixels are away, 35
+/// on both cards, the same as in 26.3: the soft edges of the glyphs of a TrueType font, where an outline or a shadow lies
+/// under the text. Fewer layers of it show through in the game; its sorting by distance only accounts for some of that.
 #[test]
 fn the_programs_of_the_game_draw_the_same_texts_of_the_world() {
     let Some(install) = installed() else { return };
@@ -556,8 +561,31 @@ fn the_programs_of_the_game_draw_the_same_texts_of_the_world() {
             world.prepare(&mut theirs.gui, &card, &mut theirs.up, true);
             let found = world.draw(&mut theirs, true, wall);
             let (drawn, far) = compared(&found, &expected, 3);
+            eprintln!("{:?}, wall {wall}: {far} pixels of {drawn} away", card.0);
             assert!(drawn > least, "{:?}, wall {wall}: {drawn} pixels drawn", card.0);
             assert!(far * 200 < drawn, "{:?}, wall {wall}: {far} pixels of {drawn} away", card.0);
+        }
+    }
+}
+
+/// What a glyph of a TrueType font covers in part lets what is behind it show, through the walls too: where it covers a
+/// half, a white one is a grey of 128, laid by half over the background of 32, 64 and 96. That grey hid the background
+/// before 26.4.1. By the packs and by us.
+#[test]
+fn soft_edges_blend_through_the_walls() {
+    let Some(install) = installed() else { return };
+    let shaders = accepted_pack(&install, &witness_pack(&install, "soft-edges"));
+    for card in cards() {
+        let mut theirs = Screen::new(&card, with_a_triangle(&install, None), &shaders, DRAWN);
+        let mut ours = our_gui(&theirs.env);
+        let Some(mut world) = World::new(&card) else { return };
+        for by_packs in [false, true] {
+            let gui = if by_packs { &mut theirs.gui } else { &mut ours };
+            world.stack((gui, &mut theirs.up), &card, &string(""), &[(Through::Display, -1.0)], by_packs);
+            let found = world.draw(&mut theirs, by_packs, 1.0);
+            let near = |texel: &&[u8; 4]| texel[..3].iter().zip([80, 96, 112]).all(|(a, b)| a.abs_diff(b) <= 2);
+            let blended = found.as_chunks::<4>().0.iter().filter(near).count();
+            assert!(blended > 100, "{:?}, by the packs: {by_packs}: {blended} pixels", card.0);
         }
     }
 }
@@ -864,7 +892,7 @@ fn a_centred_text_is_centred_by_whole_units() {
 fn the_names_on_the_map_of_a_cartography_table_have_no_background() {
     use crate::gui::tests_opt;
     use crate::menu::Kind;
-    use rc_proto_v777::map::{MapDecoration, MapItemData, MapPatch};
+    use rc_packets::map::{MapDecoration, MapItemData, MapPatch};
     let Some(e) = tests_opt::env() else { return };
     let _one_at_a_time = crate::tooltips::test_fixture::world_inputs_lock();
     let world = crate::tooltips::test_fixture::TooltipWorld::new();

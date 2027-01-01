@@ -301,7 +301,8 @@ impl crate::App {
         let account_ok = self.solo.is_some() || rc_client::session::player_chat_allowed();
         self.cmd.allowed = (vis == 0 && account_ok, vis != 2);
         // Restricted chat prompt: at least one restriction (setting, launcher, account).
-        self.chat.restricted = vis != 0 || !account_ok;
+        self.chat.restricted =
+            crate::chat::Restriction::of(vis != 0 || !account_ok, rc_client::session::chat_friends_only());
     }
 }
 
@@ -383,6 +384,7 @@ impl CommandUi {
             .map(|e| (e.clone(), format!("entity.{}", e.replacen(':', ".", 1))))
             .collect();
         data.error_text = Some(error_text);
+        data.definition_check = Some(rc_sim::pack_check::in_command);
         data.post_effects = POST_EFFECTS.map(|name| format!("minecraft:{name}")).to_vec();
         CommandUi {
             data,
@@ -394,7 +396,7 @@ impl CommandUi {
         }
     }
 
-    pub fn set_tree(&mut self, c: &rc_proto_v777::commands::Commands) {
+    pub fn set_tree(&mut self, c: &rc_packets::commands::Commands) {
         self.tree = Tree::new(c);
         self.parsed = None;
     }
@@ -406,7 +408,7 @@ impl CommandUi {
     }
 
     /// Tags received: indices resolved in the known registries.
-    pub fn tags(&mut self, tags: &rc_proto_v777::play::Tags) {
+    pub fn tags(&mut self, tags: &rc_packets::play::Tags) {
         for (reg, list) in tags {
             // Members resolved on the registry where it is (no copy of its entries per tag list).
             let entries = self.data.registry(reg).unwrap_or(&[]);
@@ -542,7 +544,7 @@ impl CommandUi {
     }
 
     /// Server response (§ 3.2): accepted only for the pending request.
-    pub fn server_suggestions(&mut self, chat: &mut Chat, s: rc_proto_v777::commands::ServerSuggestions) {
+    pub fn server_suggestions(&mut self, chat: &mut Chat, s: rc_packets::commands::ServerSuggestions) {
         let Some(w) = &self.waiting else { return };
         if w.id != s.id {
             return;
@@ -1010,11 +1012,10 @@ impl CommandUi {
     }
 }
 
-/// Left edge of the suggestion list or usage box: the abscissa of its start position, raised to 0
-/// then lowered to the field's right edge minus the box width, in that order like the game's
-/// integer clamp (a box wider than the field may start left of the screen).
+/// Left edge of the suggestion list or usage box: the abscissa of its start position, lowered to
+/// the field's right edge minus the box width, never left of the screen.
 fn box_left(start_x: f32, field_left: f32, inner: f32, box_width: f32) -> f32 {
-    start_x.max(0.0).min(field_left + inner - box_width)
+    start_x.min(field_left + inner - box_width).max(0.0)
 }
 
 /// General error: the single error, otherwise unknown command or argument.
@@ -1039,13 +1040,13 @@ fn gray(text: &str) -> Component {
 }
 
 /// Suggestion box of a command block field (left 100, 292 inner): starts at its position, bounded
-/// by the field's right edge, never below 0 unless the box is wider than the field (game order).
+/// by the field's right edge, never below 0, even when the box is wider than the field.
 #[test]
 fn suggestion_box_bounded_by_the_field_right_edge() {
     assert_eq!(box_left(130.0, 100.0, 292.0, 50.0), 130.0);
     assert_eq!(box_left(2000.0, 100.0, 292.0, 50.0), 342.0);
     assert_eq!(box_left(-5.0, 100.0, 292.0, 50.0), 0.0);
-    assert_eq!(box_left(130.0, 100.0, 292.0, 500.0), -108.0);
+    assert_eq!(box_left(130.0, 100.0, 292.0, 500.0), 0.0);
 }
 
 /// The server counts its range in UTF-16 units, where a character outside the basic plane is two:
@@ -1065,7 +1066,7 @@ fn server_range_is_counted_in_utf16_units() {
         chat.open(text);
         ui.waiting = Some(Waiting { id: 1, input: text.chars().collect(), local: Vec::new() });
         let list = vec![("time".to_owned(), None)];
-        ui.server_suggestions(&mut chat, rc_proto_v777::commands::ServerSuggestions { id: 1, start, length, list });
+        ui.server_suggestions(&mut chat, rc_packets::commands::ServerSuggestions { id: 1, start, length, list });
         assert_eq!(ui.ready.as_ref().map(|s| (s.start, s.end)), range, "{text}");
     }
 }
@@ -1095,7 +1096,8 @@ fn screen_effects_are_offered() {
     let offered = |typed: &str| -> Vec<String> {
         let typed: Vec<char> = typed.chars().collect();
         let mut b = rc_commands::suggest::Builder::new(&typed, 0);
-        assert!(!rc_commands::args::custom_suggestions("minecraft:post_effects", &mut b, &ui.data), "asked of the server");
+        let effects = rc_packets::commands::CustomSuggestions::PostEffects;
+        assert!(!rc_commands::args::custom_suggestions(&effects, &mut b, &ui.data), "asked of the server");
         b.build().list.into_iter().map(|s| s.text).collect()
     };
     assert_eq!(offered("cr"), ["minecraft:creeper"]);

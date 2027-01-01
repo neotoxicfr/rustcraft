@@ -11,6 +11,7 @@ use super::*;
 use crate::dims::{END, NETHER, PORTAL_TICKET_LOADED_RADIUS};
 use crate::generation::{Out, start_before_registries};
 use crate::mobs::tests_spawn_paths::add_guest;
+use crate::server::in_sent_view;
 
 /// Anti-hang guard of the waits (never the normal path).
 const GUARD: Duration = Duration::from_secs(300);
@@ -70,8 +71,8 @@ fn biomes(s: &Server) -> Vec<String> {
 
 /// New flat world without structures (quick to generate), its generator held; view distance 2.
 fn held_world(tag: &str) -> (Server, std::path::PathBuf, Release) {
-    let data = Arc::new(rc_testdata::version_data().expect("26.3 data missing (rc-data cache and client jar)"));
-    crate::registries::client_jar(&data).expect("26.3 client jar missing");
+    let data = Arc::new(rc_testdata::version_data().expect("game data missing (rc-data cache and client jar)"));
+    crate::registries::client_jar(&data).expect("client jar missing");
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gen-requests-{tag}-{}", std::process::id())));
     let mut w = crate::newworld::NewWorld::new(tag);
     w.seed = 20_261_222;
@@ -482,7 +483,8 @@ fn a_changed_spectator_rule_reaches_every_world() {
     let hosts = others(generator(&s)).len();
     let loaded = (3, -400);
     let release_nether = s.in_world(NETHER, |s| {
-        s.load_now(&[loaded]);
+        // With those around it, without which a chunk is sent to nobody.
+        s.load_now(&square(loaded, 1));
         hold_generator(s)
     });
     let _connection = add_guest(&mut s, "Guest", middle_of((0, -400)));

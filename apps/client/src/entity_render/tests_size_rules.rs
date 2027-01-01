@@ -6,7 +6,7 @@
 use super::tests_g2f03::{Kit, kit};
 use super::*;
 use crate::entities::{SizeRules, sizes_by_name as entity_by_name};
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 /// Every registry type spawned once (network id = type id), with the 26.3 dimension table.
 fn every_type() -> Option<(Vec<Entity>, Vec<[f32; 4]>)> {
@@ -15,7 +15,7 @@ fn every_type() -> Option<(Vec<Entity>, Vec<[f32; 4]>)> {
     assert!(names.len() > 100, "type registry too short: {}", names.len());
     let mut all = crate::entities::Entities { type_names: names.clone(), ..Default::default() };
     for i in 0..names.len() as i32 {
-        let add = rc_proto_v777::entity::AddEntity {
+        let add = rc_packets::entity::AddEntity {
             id: i,
             uuid: 0,
             kind: i,
@@ -206,7 +206,7 @@ fn frame_list_rows_and_order_match_under_every_switch() {
         // Near, at the same distance as the next type (a tie), far, and young near the camera.
         for (copy, pos) in [[3.0, 66.0, 1.0], [-2.5, 66.0, -2.0], [180.0, 70.0, 90.0], [0.5, 66.0, -1.0]].into_iter().enumerate() {
             let id = (i * 4 + copy) as i32 + 1;
-            let add = rc_proto_v777::entity::AddEntity {
+            let add = rc_packets::entity::AddEntity {
                 id,
                 uuid: id as u128,
                 kind: i as i32,

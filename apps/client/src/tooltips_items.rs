@@ -7,7 +7,7 @@ use std::sync::RwLock;
 
 use rc_proto::Reader;
 use rc_proto::varint::read_varint;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 use rc_text::{Arg, Component};
 
 use crate::stack::StackRef;
@@ -521,7 +521,7 @@ pub fn instrument(b: &[u8], out: &mut Vec<Component>) {
 static BLOCK_TAGS: RwLock<Vec<(String, Vec<i32>)>> = RwLock::new(Vec::new());
 
 /// Remembers the block tags ("Can break" / "Can be placed on" predicates).
-pub fn set_block_tags(tags: &rc_proto_v777::play::Tags) {
+pub fn set_block_tags(tags: &rc_packets::play::Tags) {
     let Some((_, list)) = tags.iter().find(|(r, _)| r == "minecraft:block") else { return };
     let v = list.iter().map(|(n, ids)| (n.strip_prefix("minecraft:").unwrap_or(n).to_owned(), ids.clone())).collect();
     *BLOCK_TAGS.write().unwrap_or_else(|p| p.into_inner()) = v;

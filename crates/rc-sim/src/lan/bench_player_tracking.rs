@@ -27,7 +27,7 @@
 use std::time::{Duration, Instant};
 
 use rc_client::{EntityEvent, Event};
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::tests_g3f05::{G, T, join, open, publish};
 use crate::bench_kit::{median, report};

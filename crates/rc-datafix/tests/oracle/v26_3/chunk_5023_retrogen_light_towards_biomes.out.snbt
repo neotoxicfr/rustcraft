@@ -1,0 +1,11 @@
+{
+    DataVersion: 5023,
+    retrogen: {
+        target_status: "minecraft:biomes",
+        missing_bedrock: [L; 1, 0],
+        has_below_zero_retrogen: 1b,
+        statuses_to_rerun: ["minecraft:biomes"]
+    },
+    sections: [{Y: 0b, noise_biomes: {palette: ["minecraft:plains"]}}],
+    status: "minecraft:noise_biomes"
+}

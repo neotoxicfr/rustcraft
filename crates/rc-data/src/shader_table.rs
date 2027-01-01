@@ -19,10 +19,11 @@ pub struct ShaderTable {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pipeline {
-    /// Identifier, as in the game's error messages.
+    /// Identifier, and a suffix of ours where two pipelines of the game share it ([`Pipeline::game_name`]).
     pub name: String,
-    /// A required pipeline that does not build makes the whole resource reload fail; an optional one is only logged.
-    pub required: bool,
+    /// Reloads of the resources that need it, by [`Reload::bit`]: it fails them when it does not build. For the
+    /// others it is built on its first use, with the game's own programs when those of the packs do not build.
+    pub required: u32,
     /// Program identifiers (`minecraft:core/…`): file `shaders/….vsh` and `shaders/….fsh`.
     pub vertex: String,
     pub fragment: String,
@@ -30,6 +31,8 @@ pub struct Pipeline {
     pub defines: Vec<(String, Option<String>)>,
     /// Sorted by name: the programs are linked to them by name.
     pub resources: Vec<Resource>,
+    /// Images of the pass that the fragment program may read at its own place, by index; `false`: index not used.
+    pub inputs: Vec<bool>,
     pub vertex_buffers: Vec<VertexBuffer>,
     /// Colour outputs, by location; `None`: location not used.
     pub targets: Vec<Option<ColorTarget>>,
@@ -40,6 +43,46 @@ pub struct Pipeline {
     pub topology: Topology,
     /// Size in bytes of the block of pushed constants.
     pub push_constants: u32,
+}
+
+/// End of the name of a pipeline that also reads the image of the boats, where the game gives both the same name.
+const WATER_MASK_SUFFIX: &str = "_check_water_mask";
+
+impl Pipeline {
+    /// Name in the game's error messages.
+    pub fn game_name(&self) -> &str {
+        self.name.strip_suffix(WATER_MASK_SUFFIX).unwrap_or(&self.name)
+    }
+
+    pub fn required_by(&self, reload: Reload) -> bool {
+        self.required & reload.bit() != 0
+    }
+}
+
+/// What decides of the pipelines that a reload of the resources builds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reload {
+    pub improved_transparency: bool,
+    pub improved_fog: bool,
+    /// The card takes the draws of the terrain in one command.
+    pub multidraw: bool,
+    pub clouds: Clouds,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Clouds {
+    Off,
+    Fast,
+    Fancy,
+}
+
+impl Reload {
+    /// As the extractor numbers them.
+    fn bit(self) -> u32 {
+        let options = [self.improved_transparency, self.improved_fog, self.multidraw];
+        let flags = options.iter().enumerate().map(|(i, on)| u32::from(*on) << i).sum::<u32>();
+        1 << (flags + 8 * self.clouds as u32)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -55,6 +98,8 @@ pub enum ResourceKind {
     UniformBlock,
     /// Buffer read as an image of one dimension.
     TexelBuffer(Format),
+    /// Image of the pass, read at the place of the fragment without a sampler.
+    InputAttachment,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -233,11 +278,12 @@ fn optional<T>(r: &mut R<'_>, one: impl FnOnce(&mut R<'_>) -> Result<T>) -> Resu
 fn pipeline(r: &mut R<'_>) -> Result<Pipeline> {
     Ok(Pipeline {
         name: r.str()?,
-        required: flag(r)?,
+        required: r.u32()?,
         vertex: r.str()?,
         fragment: r.str()?,
         defines: list(r, |r| Ok((r.str()?, optional(r, |r| r.str())?)))?,
         resources: list(r, |r| Ok(Resource { name: r.str()?, kind: resource_kind(r)? }))?,
+        inputs: list(r, flag)?,
         vertex_buffers: list(r, |r| {
             Ok(VertexBuffer {
                 slot: r.u32()?,
@@ -270,6 +316,7 @@ fn resource_kind(r: &mut R<'_>) -> Result<ResourceKind> {
         "COMBINED_IMAGE_SAMPLER" => Ok(ResourceKind::Texture),
         "UNIFORM_BUFFER" => Ok(ResourceKind::UniformBlock),
         "TEXEL_BUFFER" => Ok(ResourceKind::TexelBuffer(format(r)?)),
+        "INPUT_ATTACHMENT" => Ok(ResourceKind::InputAttachment),
         other => Err(unknown(other)),
     }
 }

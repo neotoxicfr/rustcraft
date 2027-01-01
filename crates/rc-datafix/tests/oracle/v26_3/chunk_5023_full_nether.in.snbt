@@ -1,0 +1,1 @@
+{DataVersion: 5023, __context: {dimension: "minecraft:the_nether", generator: "minecraft:noise"}, Status: "minecraft:full", blending_data: {min_section: 0, max_section: 8}, sections: [{Y: 0b, biomes: {palette: ["minecraft:nether_wastes"]}}]}

@@ -3,7 +3,7 @@
 
 use rc_proto::Reader;
 use rc_proto::varint::read_varint;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 use rc_text::{Component, StyledChar};
 use winit::keyboard::{KeyCode, ModifiersState};
 
@@ -688,7 +688,8 @@ impl Book {
 
     fn has_next(&self) -> bool {
         match &self.mode {
-            Mode::Edit { .. } => true,
+            // Until the last of a hundred pages: going on makes the page.
+            Mode::Edit { .. } => self.page < 99,
             Mode::Read { .. } => self.page + 1 < self.count(),
         }
     }
@@ -1068,7 +1069,7 @@ impl crate::App {
                         let w = c.window;
                         let link = &self.session.link;
                         let _ = link.send_raw(link.ids.container_button_click, |o| {
-                            rc_proto_v777::special::write_button_click(o, w, b)
+                            rc_packets::special::write_button_click(o, w, b)
                         });
                     }
                 }
@@ -1105,7 +1106,7 @@ impl crate::App {
             }
         }
         let link = &self.session.link;
-        let _ = link.send_raw(link.ids.edit_book, |w| rc_proto_v777::special::write_edit_book(w, slot, pages, title));
+        let _ = link.send_raw(link.ids.edit_book, |w| rc_packets::special::write_edit_book(w, slot, pages, title));
     }
 
     /// Lectern (§ 4.3): reading screen taken from slot 0, page = property 0.

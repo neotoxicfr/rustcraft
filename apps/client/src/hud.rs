@@ -84,7 +84,7 @@ pub struct Hud {
 }
 
 struct SlotCache {
-    stack: rc_proto_v777::item::ItemStack,
+    stack: rc_packets::item::ItemStack,
     hold: crate::stack::Hold,
     tick: i64,
     layers: Vec<rc_assets::item::Layer>,
@@ -308,7 +308,7 @@ pub fn set_item_cooldowns(
 /// Cooldown group of a stack: that of its `use_cooldown` component if it names one,
 /// otherwise the item's id.
 pub fn cooldown_group<'a>(
-    stack: &'a rc_proto_v777::item::ItemStack,
+    stack: &'a rc_packets::item::ItemStack,
     names: &'a [String],
     use_cooldown: Option<u16>,
 ) -> Option<std::borrow::Cow<'a, str>> {
@@ -331,7 +331,7 @@ fn normalize_id(s: &str) -> std::borrow::Cow<'_, str> {
 }
 
 /// Remaining fraction (1 → 0) of the cooldown of `stack` at the local player, at the tick.
-pub fn cooldown_of(stack: &rc_proto_v777::item::ItemStack) -> f32 {
+pub fn cooldown_of(stack: &rc_packets::item::ItemStack) -> f32 {
     COOLDOWNS.with(|c| {
         let c = c.borrow();
         let group = c.as_ref().and_then(|f| Some((f, cooldown_group(stack, &f.names, f.use_cooldown)?)));
@@ -341,7 +341,7 @@ pub fn cooldown_of(stack: &rc_proto_v777::item::ItemStack) -> f32 {
 
 /// Translucent white veil of a slot on cooldown (pearl, shield, chorus…), between the durability
 /// bar and the count.
-pub fn cooldown_veil(gui: &mut Gui, stack: &rc_proto_v777::item::ItemStack, x: f32, y: f32) {
+pub fn cooldown_veil(gui: &mut Gui, stack: &rc_packets::item::ItemStack, x: f32, y: f32) {
     let fraction = COOLDOWNS.with(|c| {
         let c = c.borrow();
         let f = c.as_ref()?;
@@ -449,6 +449,8 @@ impl Hud {
     /// and reopens the death screen. Health, absorption and score are entity data: reset to
     /// their default value unless the server asks to keep them (`keep_data`, flag 2).
     pub fn respawn(&mut self, keep_data: bool) {
+        // First slot, unless the server then says otherwise (a change of world).
+        self.selected = 0;
         self.flash_on_set = false;
         self.damage_cooldown = 0;
         self.food = 20;
@@ -1085,6 +1087,17 @@ mod tests {
         assert_eq!((h.health, h.absorption, h.score), (7.0, 4.0, 17));
     }
 
+    /// A respawned player holds its first slot, and its client says so to the server: the server sends
+    /// it none. Before: the slot held at the death stayed, on both sides.
+    #[test]
+    fn a_respawned_player_holds_the_first_slot() {
+        let mut h = Hud::default();
+        h.held_slot(5);
+        let _ = h.take_carried();
+        h.respawn(false);
+        assert_eq!((h.selected, h.take_carried()), (0, Some(0)));
+    }
+
     /// Leaving a world forgets its state, not the HUD hidden by the player.
     #[test]
     fn leaving_a_world_keeps_the_hud_hidden() {
@@ -1189,7 +1202,7 @@ mod tests {
     fn cooldown_group_reads_use_cooldown_component() {
         use super::cooldown_group;
         let names = vec!["minecraft:air".to_owned(), "minecraft:ender_pearl".to_owned()];
-        let mut st = rc_proto_v777::item::ItemStack { item: 1, count: 1, added: Vec::new(), removed: Vec::new() };
+        let mut st = rc_packets::item::ItemStack { item: 1, count: 1, added: Vec::new(), removed: Vec::new() };
         assert_eq!(cooldown_group(&st, &names, Some(7)).as_deref(), Some("minecraft:ender_pearl"));
         // `use_cooldown`: 1.0 s, group "foo:bar".
         let mut b = 1.0f32.to_be_bytes().to_vec();

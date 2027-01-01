@@ -1,0 +1,103 @@
+# A fall of 60 blocks: death, what is dropped, then back at the spawn of the world.
+region 4 -61 4 12 -54 12
+random mid
+give AgentS6 minecraft:dirt 20
+give AgentS6 minecraft:iron_sword
+xp add AgentS6 12 levels
+tick 2
+tp AgentS6 8.5 0.0 8.5
+tick 1
+client move 8.5 -0.0784 8.5 air
+tick 1
+client move 8.5 -0.233632 8.5 air
+tick 1
+client move 8.5 -0.46415936 8.5 air
+tick 1
+client move 8.5 -0.7684761728 8.5 air
+tick 1
+client move 8.5 -1.145106649344 8.5 air
+tick 1
+client move 8.5 -1.592604516357 8.5 air
+tick 1
+client move 8.5 -2.10955242603 8.5 air
+tick 1
+client move 8.5 -2.694561377509 8.5 air
+tick 1
+client move 8.5 -3.346270149959 8.5 air
+tick 1
+client move 8.5 -4.06334474696 8.5 air
+tick 1
+client move 8.5 -4.844477852021 8.5 air
+tick 1
+client move 8.5 -5.68838829498 8.5 air
+tick 1
+client move 8.5 -6.593820529081 8.5 air
+tick 1
+client move 8.5 -7.559544118499 8.5 air
+tick 1
+client move 8.5 -8.584353236129 8.5 air
+tick 1
+client move 8.5 -9.667066171407 8.5 air
+tick 1
+client move 8.5 -10.806524847978 8.5 air
+tick 1
+client move 8.5 -12.001594351019 8.5 air
+tick 1
+client move 8.5 -13.251162463999 8.5 air
+tick 1
+client move 8.5 -14.554139214719 8.5 air
+tick 1
+client move 8.5 -15.909456430424 8.5 air
+tick 1
+client move 8.5 -17.316067301816 8.5 air
+tick 1
+client move 8.5 -18.772945955779 8.5 air
+tick 1
+client move 8.5 -20.279087036664 8.5 air
+tick 1
+client move 8.5 -21.833505295931 8.5 air
+tick 1
+client move 8.5 -23.435235190012 8.5 air
+tick 1
+client move 8.5 -25.083330486212 8.5 air
+tick 1
+client move 8.5 -26.776863876487 8.5 air
+tick 1
+client move 8.5 -28.514926598958 8.5 air
+tick 1
+client move 8.5 -30.296628066979 8.5 air
+tick 1
+client move 8.5 -32.121095505639 8.5 air
+tick 1
+client move 8.5 -33.987473595526 8.5 air
+tick 1
+client move 8.5 -35.894924123616 8.5 air
+tick 1
+client move 8.5 -37.842625641143 8.5 air
+tick 1
+client move 8.5 -39.82977312832 8.5 air
+tick 1
+client move 8.5 -41.855577665754 8.5 air
+tick 1
+client move 8.5 -43.919266112439 8.5 air
+tick 1
+client move 8.5 -46.02008079019 8.5 air
+tick 1
+client move 8.5 -48.157279174386 8.5 air
+tick 1
+client move 8.5 -50.330133590899 8.5 air
+tick 1
+client move 8.5 -52.537930919081 8.5 air
+tick 1
+client move 8.5 -54.779972300699 8.5 air
+tick 1
+client move 8.5 -57.055572854685 8.5 air
+tick 1
+client move 8.5 -59.364061397591 8.5 air
+tick 1
+client move 8.5 -60.0 8.5 ground
+tick 15
+kill @e[type=!minecraft:player]
+tick 45
+client respawn
+tick 30

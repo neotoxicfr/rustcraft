@@ -1,6 +1,10 @@
 //! The game's "legacy" generator (48-bit linear congruential): each mob's random and the
 //! world's random for everything touching mobs (`server-mobs.md` § 5.1, § 5.3).
 
+use std::cell::RefCell;
+
+use rc_worldgen::rng::Rng;
+
 use crate::rng::level_draw;
 
 const MULT: i64 = 0x5_DEEC_E66D;
@@ -10,6 +14,24 @@ const MASK: i64 = (1 << 48) - 1;
 /// generator, its clock, or what it does not have. Above the 48 bits kept of a seed: no draw changes,
 /// and no entity number, the other salts, is equal to it.
 pub(crate) const NO_SEED: i64 = 1 << 48;
+
+/// Mark, above the 48 bits of a state, of a generator which draws from [`REGION_RANDOM`].
+const REGION: i64 = 1 << 62;
+
+thread_local! {
+    /// Generator of the region being generated: that of every draw the game makes there on the level's.
+    static REGION_RANDOM: RefCell<Rng> = const { RefCell::new(Rng::NONE) };
+}
+
+/// First line of a draw: that of the region's generator, or of the level's during a scene of the probe.
+macro_rules! shared_draw {
+    ($rng:expr, $draw:ident($($arg:expr),*), $region:ident) => {
+        if $rng.seed & REGION != 0 {
+            return REGION_RANDOM.with_borrow_mut(|r| r.$region($($arg),*));
+        }
+        level_draw!($rng, $draw($($arg),*));
+    };
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct JRand {
@@ -38,6 +60,18 @@ impl JRand {
         JRand::new(n.wrapping_mul(0x5DEE_CE66).wrapping_add(salt.wrapping_mul(0x9E37_79B9)))
     }
 
+    /// Draws from the generator of a region from now on; gives what [`JRand::leave_region`] puts back.
+    pub(crate) fn enter_region(&mut self, region: Rng) -> JRand {
+        REGION_RANDOM.set(region);
+        std::mem::replace(self, JRand { seed: REGION, next_gaussian: None })
+    }
+
+    /// Its own draws again; gives the generator of the region where it stands.
+    pub(crate) fn leave_region(&mut self, own: JRand) -> Rng {
+        *self = own;
+        REGION_RANDOM.replace(Rng::NONE)
+    }
+
     /// The 48 bits of its state (`rng` in a record of the comparison probe).
     #[cfg(test)]
     pub(crate) fn state(&self) -> i64 {
@@ -62,7 +96,7 @@ impl JRand {
     }
 
     pub fn next_int(&mut self) -> i32 {
-        level_draw!(self, next_int());
+        shared_draw!(self, next_int(), next_int);
         self.next(32)
     }
 
@@ -71,7 +105,7 @@ impl JRand {
         if bound <= 0 {
             return 0;
         }
-        level_draw!(self, next_int_bound(bound));
+        shared_draw!(self, next_int_bound(bound), next_int_bounded);
         if bound & (bound - 1) == 0 {
             return ((i64::from(bound) * i64::from(self.next(31))) >> 31) as i32;
         }
@@ -90,24 +124,24 @@ impl JRand {
     }
 
     pub fn next_long(&mut self) -> i64 {
-        level_draw!(self, next_long());
+        shared_draw!(self, next_long(), next_long);
         let hi = i64::from(self.next(32));
         let lo = i64::from(self.next(32));
         (hi << 32).wrapping_add(lo)
     }
 
     pub fn next_bool(&mut self) -> bool {
-        level_draw!(self, next_bool());
+        shared_draw!(self, next_bool(), next_bool);
         self.next(1) != 0
     }
 
     pub fn next_float(&mut self) -> f32 {
-        level_draw!(self, next_float());
+        shared_draw!(self, next_float(), next_float);
         self.next(24) as f32 * 5.960_464_5e-8
     }
 
     pub fn next_double(&mut self) -> f64 {
-        level_draw!(self, next_double());
+        shared_draw!(self, next_double(), next_double);
         let hi = i64::from(self.next(26));
         let lo = i64::from(self.next(27));
         ((hi << 27) + lo) as f64 * f64::from(1.110_223e-16f32)
@@ -115,7 +149,7 @@ impl JRand {
 
     /// Marsaglia polar Gaussian with reserve (like the game).
     pub fn next_gaussian(&mut self) -> f64 {
-        level_draw!(self, next_gaussian());
+        shared_draw!(self, next_gaussian(), next_gaussian);
         if let Some(g) = self.next_gaussian.take() {
             return g;
         }

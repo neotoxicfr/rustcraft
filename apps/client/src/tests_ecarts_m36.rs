@@ -88,10 +88,11 @@ fn keys_open_what_they_are_bound_to() {
     let key = Input::Key;
     assert_eq!(opened(&binds, key(KeyCode::KeyL)), [Opens::Advancements]);
     assert_eq!(opened(&binds, key(KeyCode::KeyP)), [Opens::Social]);
+    assert_eq!(opened(&binds, key(KeyCode::KeyO)), [Opens::Friends]);
     assert_eq!(opened(&binds, Input::Mouse(MIDDLE)), [Opens::SpectatorMenu]);
     assert!(binds.matching(Input::Mouse(MIDDLE)).any(|i| i == keys::PICK), "and still picks a block");
     o.set("key_key.advancements", Val::S("key.mouse.4".into()));
-    o.set("key_key.socialInteractions", Val::S("key.mouse.5".into()));
+    o.set("key_key.otherPlayers", Val::S("key.mouse.5".into()));
     o.set("key_key.spectatorHotbar", Val::S("key.keyboard.m".into()));
     binds.sync(&o);
     assert_eq!(opened(&binds, Input::Mouse(3)), [Opens::Advancements], "side button");
@@ -118,6 +119,9 @@ fn debug_combination_keeps_the_key_from_the_game() {
     assert!(combination(&o, &n, true, true) && !combination(&o, &n, true, false), "{n}: selector");
     o.set("key_key.debug.profiling", Val::S("key.keyboard.j".into()));
     assert!(!combination(&o, l, true, true), "bound elsewhere");
+    // A key the game has no name for is not the key of the unbound combinations.
+    o.set("key_key.debug.clearChat", Val::S("key.keyboard.unknown".into()));
+    assert!(!combination(&o, "key.keyboard.unknown", true, true), "unbound");
 }
 
 /// Order of a key event: the F3 combinations, then the open screens, then the actions of the game,
@@ -177,7 +181,7 @@ fn spectator_menu_presses_wait_for_the_mode() {
 #[test]
 fn spectator_sees_every_player_outlined() {
     use rc_client::EntityEvent;
-    use rc_proto_v777::entity::AddEntity;
+    use rc_packets::entity::AddEntity;
     let data = rc_testdata::version_data().expect("version data missing (extraction)");
     let names = data.registry("minecraft:entity_type").expect("type registry").entries.clone();
     let mut ents = crate::entities::Entities {
@@ -204,7 +208,7 @@ fn spectator_sees_every_player_outlined() {
         players.map.insert(id as u128, entry);
     }
     let mut scores = crate::scoreboard::Scoreboard::default();
-    let params = rc_proto_v777::scores::TeamParams {
+    let params = rc_packets::scores::TeamParams {
         display: None,
         prefix: None,
         suffix: None,
@@ -213,7 +217,7 @@ fn spectator_sees_every_player_outlined() {
         color: Some(12),
         options: 0,
     };
-    scores.apply(rc_proto_v777::scores::ScoreEvent::Team {
+    scores.apply(rc_packets::scores::ScoreEvent::Team {
         name: "red".into(),
         mode: 0,
         params: Some(params),
@@ -405,10 +409,41 @@ fn current_mode_keeps_the_rate_of_the_screen() {
 
 // ---------- Screens ----------
 
-/// No friends list here: its button is there, inactive.
+/// No account here, so no friends list: its button is there, inactive.
 #[test]
 fn friends_button_is_greyed() {
     assert!(!friends_available());
+}
+
+/// Icons of the pause menu: friends, other players, bug, feedback, 24 apart, each at the size of its
+/// sprite. The other players need a server or a world open to the LAN, however many they are.
+#[test]
+fn icons_of_the_pause_menu() {
+    let Some((_e, gui)) = interface() else { return };
+    let o = Options::default();
+    let icons = |solo: bool, port: Option<u16>| {
+        let mut m = menus(&[Id::Pause]);
+        m.world.ctx.solo = solo;
+        m.world.ctx.host.port = port;
+        m.layout(&gui, &o);
+        let p = &m.stack[0].panel;
+        let first = p.widgets.iter().find(|w| w.id == FRIENDS).expect("friends").x;
+        let icon = |w: &Widget| match w.kind {
+            Kind::Icon(name, size) => Some((name, size, w.x - first)),
+            _ => None,
+        };
+        let social = p.widgets.iter().find(|w| w.id == SOCIAL).expect("other players").active;
+        (p.widgets.iter().filter_map(icon).collect::<Vec<_>>(), social)
+    };
+    let row = vec![
+        ("friends/friends", 16, 0),
+        ("pause_menu/other_players", 16, 24),
+        ("pause_menu/bug", 13, 48),
+        ("pause_menu/feedback", 20, 72),
+    ];
+    assert_eq!(icons(true, None), (row.clone(), false));
+    assert_eq!(icons(true, Some(25565)), (row.clone(), true));
+    assert_eq!(icons(false, None), (row, true));
 }
 
 /// Statistics: header band, then the menu background, whatever the size.
@@ -476,16 +511,16 @@ fn rebuilt_screen_keeps_its_focus() {
         let p = &m.stack[0].panel;
         p.focus.map(|i| p.widgets[i].id)
     };
-    assert_eq!(focus(&m), Some(SEARCH), "new screen");
-    m.stack[0].panel.focus_widget(DONE);
+    assert_eq!(focus(&m), None, "new screen");
+    m.stack[0].panel.focus_widget(SEARCH);
     m.rebuild();
     m.layout(&gui, &o);
-    assert_eq!(focus(&m), Some(DONE));
-    m.key(&gui, &mut o, KeyCode::KeyP, NO_MOD);
-    assert!(!m.is_open(), "its own key closes the social interactions");
-    let mut m = menus(&[Id::Social]);
+    assert_eq!(focus(&m), Some(SEARCH));
     m.key(&gui, &mut o, KeyCode::KeyP, NO_MOD);
     assert!(m.is_open(), "the search field takes the letter");
+    let mut m = menus(&[Id::Social]);
+    m.key(&gui, &mut o, KeyCode::KeyP, NO_MOD);
+    assert!(!m.is_open(), "its own key closes the other players");
 }
 
 /// Focus of the pause menu once the screen over it is closed: none after the mouse, the first button
@@ -549,6 +584,9 @@ fn escape_in_the_game_gives_no_focus() {
         let out = m.key(&gui, &mut o, k, NO_MOD);
         assert!(m.top() == Some(Id::Pause) && out.is_empty(), "{k:?} presses nothing");
     }
+    // Enter and Space are uses of the keyboard, even without effect; the click makes the mouse the
+    // last input again.
+    assert!(std::mem::take(&mut m.stack[0].panel.keyboard));
     m.handle(&gui, &mut o, vec![Event::Press(OPTIONS)]);
     m.layout(&gui, &o);
     assert_eq!((m.top(), focus(&m)), (Some(Id::Options), None));
@@ -621,46 +659,6 @@ fn mode_not_offered_reads_current() {
     let offered = [VideoMode { refresh: 59.94, ..of_launcher }];
     assert_eq!(label_args(&offered, &of_launcher.write()), None);
     assert_eq!(label_args(&offered, &offered[0].write()).map(|a| a[2].clone()), Some("59.94".into()));
-}
-
-/// Buttons of a social row: the tooltip waits for half a second under the mouse.
-#[test]
-fn social_tooltip_waits_half_a_second() {
-    let Some((e, mut gui)) = interface() else { return };
-    let o = Options::default();
-    let mut m = menus(&[Id::Social]);
-    // Identifier of this test only: the hidden players are shared by the whole process.
-    let uuid = 0x4d33_3601_0000_4000_8000_0000_0000_0000;
-    m.world.set_players(vec![crate::world_options::Player { uuid, name: "Amy".into() }]);
-    m.layout(&gui, &o);
-    let p = &mut m.stack[0].panel;
-    // Out of the search field, whose cursor blinks.
-    p.focus_widget(DONE);
-    let hide = p.widgets.iter().find(|w| w.tooltip_delay > 0.0).expect("button of the row");
-    let (x, y, ..) = p.rect(hide);
-    let mouse = Some(((x + 10) as f32, (y + 10) as f32));
-    let mut frame = |time: f64| {
-        gui.begin(1280, 720);
-        m.draw(&mut gui, &e.queue, &o, mouse, time, &mut |_, _, _, _| {});
-        crate::gui::tests_opt::layer_bytes(&gui)
-    };
-    let first = frame(10.0);
-    assert!(frame(10.45) == first, "too early");
-    assert!(frame(10.55) != first, "tooltip shown");
-    // Clicked, the button gives way to the other one of the pair, whose own half second starts.
-    let mut o = Options::default();
-    let id = m.stack[0].panel.widgets.iter().find(|w| w.tooltip_delay > 0.0).map(|w| w.id).expect("button of the row");
-    m.handle(&gui, &mut o, vec![Event::Press(id)]);
-    let mut frame = |time: f64| {
-        gui.begin(1280, 720);
-        m.draw(&mut gui, &e.queue, &o, mouse, time, &mut |_, _, _, _| {});
-        crate::gui::tests_opt::layer_bytes(&gui)
-    };
-    let first = frame(20.0);
-    let early = frame(20.45) == first;
-    let late = frame(20.55) != first;
-    rc_client::chat::set_hidden(uuid, false);
-    assert!(early && late, "waits again: {early}, then shown: {late}");
 }
 
 // ---------- Demo ----------

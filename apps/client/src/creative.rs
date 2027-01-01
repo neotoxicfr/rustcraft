@@ -8,7 +8,7 @@ use hashbrown::{DefaultHashBuilder, HashMap, HashTable};
 
 use rc_data::{CreativeEntry, CreativeKind, CreativeStack, VersionData};
 use rc_proto::varint::write_varint;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 /// Dynamic registries and tags received from the server, useful for the lists.
 #[derive(Default)]
@@ -25,6 +25,8 @@ pub struct Received {
     pub trim_materials: Vec<String>,
     trim_patterns: Vec<String>,
     songs: Vec<String>,
+    /// Entries of the other registries (id order), read in the components of the stacks only.
+    others: HashMap<String, Vec<String>>,
     /// Tags per registry: registry → (tag → ids).
     tags: HashMap<String, Vec<(String, Vec<i32>)>>,
     /// Incremented on every change (compared with the last parameter set, § 3.1).
@@ -57,13 +59,16 @@ impl Received {
             "minecraft:trim_material" => self.trim_materials = names(),
             "minecraft:trim_pattern" => self.trim_patterns = names(),
             "minecraft:jukebox_song" => self.songs = names(),
-            _ => return,
+            _ => {
+                self.others.insert(name.to_owned(), names());
+                return;
+            }
         }
         self.generation += 1;
     }
 
     /// `update_tags`: replaces the tags of the received registries.
-    pub fn tags(&mut self, tags: &rc_proto_v777::play::Tags) {
+    pub fn tags(&mut self, tags: &rc_packets::play::Tags) {
         for (reg, list) in tags {
             self.tags.insert(reg.clone(), list.clone());
         }
@@ -86,7 +91,7 @@ impl Received {
             "minecraft:trim_material" => &self.trim_materials,
             "minecraft:trim_pattern" => &self.trim_patterns,
             "minecraft:jukebox_song" => &self.songs,
-            _ => &[],
+            _ => self.others.get(registry).map_or(&[], Vec::as_slice),
         }
     }
 

@@ -1,7 +1,7 @@
 // Direct read allowed (bench: setting read at launch, off the measured path); the game goes through rc_data::env_*!.
 #![allow(clippy::disallowed_methods)]
 //! Meshing of the real columns of the reference capture (outside the repository), with neighbours, set up
-//! as in game (bottom of the world −64, biome zoom seed of the capture: `tests/common`).
+//! as in game (bottom of the world −64: `tests/common`).
 //! Data absent: bench skipped, or failure under `RUSTCRAFT_OPT_REQUIRE=1`.
 
 #[path = "../tests/common/mod.rs"]
@@ -33,8 +33,6 @@ fn bench(c: &mut Criterion) {
         }
         eprintln!("textured mesh identical to the reference on all columns");
         // Stored fingerprint of all the option variants: `tests/digest.rs`.
-        assert!(jobs.iter().all(|j| rc_mesh::blocks::blend_matches_reference(j, &palette)), "biome blend");
-        eprintln!("biome blend identical to the reference on all columns");
         g.bench_function(format!("blocks_reference_{}_columns_1t", jobs.len()), |b| {
             b.iter(|| {
                 jobs.iter()
@@ -84,13 +82,10 @@ fn bench(c: &mut Criterion) {
             let variants = [
                 ("old", old),
                 ("single_biome_zone", TintPaths { single_biome_zone: true, ..old }),
-                ("lattice", TintPaths { lattice: true, ..old }),
                 ("grid", TintPaths { grid: true, ..old }),
                 ("column_index", TintPaths { column_index: true, ..old }),
                 ("sliding_sums", TintPaths { sliding_sums: all.sliding_sums, ..old }),
-                ("grid_lattice", TintPaths { grid: true, lattice: true, ..old }),
                 ("all_but_single_biome_zone", TintPaths { single_biome_zone: false, ..all }),
-                ("all_but_lattice", TintPaths { lattice: false, ..all }),
                 ("all_but_grid", TintPaths { grid: false, ..all }),
                 ("all_but_column_index", TintPaths { column_index: false, ..all }),
                 ("all_but_sliding_sums", TintPaths { sliding_sums: 0, ..all }),

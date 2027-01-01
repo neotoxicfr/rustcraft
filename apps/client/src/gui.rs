@@ -308,9 +308,8 @@ const END_PORTAL: &str = "tex/entity/end_portal/end_portal";
 const PAGE: u32 = 256;
 const MAX_PAGES: u32 = 32;
 
-/// With the rank of a page, for the texts of the world: the glyph is of a [`Slot::grey`] one; second stroke of a bold
-/// glyph, underline or strikethrough, which the game puts a hair in front of the glyphs ([`BOLD_STROKES`], [`LINES`]).
-pub(crate) const GREY_PAGE: u32 = 1 << 16;
+/// With the rank of a page, for the texts of the world: second stroke of a bold glyph, underline or strikethrough, which
+/// the game puts a hair in front of the glyphs ([`BOLD_STROKES`], [`LINES`]).
 pub(crate) const SECOND_STROKE: u32 = 1 << 17;
 pub(crate) const LINE: u32 = 1 << 18;
 
@@ -602,6 +601,7 @@ fn glyph_texture(device: &wgpu::Device, layers: u32) -> wgpu::Texture {
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     })
 }
 
@@ -826,6 +826,7 @@ impl Gui {
                 // Copy: slots rewritten at run time (server icons).
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             },
             wgpu::util::TextureDataOrder::LayerMajor,
             &img.rgba,
@@ -908,6 +909,7 @@ impl Gui {
                 format: wgpu::TextureFormat::Rgba8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             },
             wgpu::util::TextureDataOrder::LayerMajor,
             &vig.rgba,
@@ -1887,7 +1889,7 @@ impl Gui {
         }
         let mut mode = s.page;
         if self.outside {
-            mode |= if s.grey { GREY_PAGE } else { 0 } | if depth == BOLD_STROKES { SECOND_STROKE } else { 0 };
+            mode |= if depth == BOLD_STROKES { SECOND_STROKE } else { 0 };
         }
         self.quad(true, p, slot_uv(s), color, [1, mode]);
     }
@@ -2426,6 +2428,7 @@ impl Gui {
                         format: wgpu::TextureFormat::Rgba8Unorm,
                         usage: wgpu::TextureUsages::TEXTURE_BINDING,
                         view_formats: &[],
+                        texture_binding_view_dimension: None,
                     })
                     .create_view(&Default::default());
                 &dummy

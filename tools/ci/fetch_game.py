@@ -7,6 +7,9 @@ the repository; the tests then find the game through `RUSTCRAFT_MC_DIR`.
 import hashlib, http.client, json, os, platform, sys, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import game_version  # noqa: E402
+
 MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 OS = {"Windows": "windows", "Linux": "linux", "Darwin": "osx"}[platform.system()]
 
@@ -64,7 +67,7 @@ def library_jobs(meta, root):
 
 
 def main():
-    root, version = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else "26.3")
+    root, version = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else game_version.VERSION)
     entry = next(v for v in json.loads(get(MANIFEST))["versions"] if v["id"] == version)
     meta_bytes = get(entry["url"])
     if hashlib.sha1(meta_bytes).hexdigest() != entry["sha1"]:

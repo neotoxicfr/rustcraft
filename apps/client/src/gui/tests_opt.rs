@@ -38,8 +38,8 @@ pub(crate) struct Env {
 
 pub(crate) fn env() -> Option<Env> {
     let found =
-        rc_data::locate("26.3").ok().and_then(|i| rc_assets::Assets::for_install(&i.client_jar, &[], None).ok());
-    let assets = rc_testdata::need(found, "installed game 26.3")?;
+        rc_data::locate(rc_data::game::VERSION).ok().and_then(|i| rc_assets::Assets::for_install(&i.client_jar, &[], None).ok());
+    let assets = rc_testdata::need(found, "installed game")?;
     crate::render::upload::tests::gpu_serial();
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -91,11 +91,11 @@ fn styled(s: &str) -> Vec<StyledChar> {
 /// The game's language tables of `codes`, each over `en_us` like the game (`ar_sa` written right
 /// to left); `None` (test skipped with a message) without an installed 26.3 game and its asset index.
 pub(crate) fn game_languages(codes: &[&str]) -> Option<Vec<rc_text::Lang>> {
-    let install = rc_testdata::need(rc_data::locate("26.3").ok(), "installed 26.3 game")?;
-    let index = rc_testdata::need(install.asset_index(), "26.3 asset index (languages)")?;
+    let install = rc_testdata::need(rc_data::locate(rc_data::game::VERSION).ok(), "installed game")?;
+    let index = rc_testdata::need(install.asset_index(), "asset index (languages)")?;
     let index = Some((index.0.as_path(), index.1.as_path()));
     let assets =
-        rc_testdata::need(rc_assets::Assets::for_install(&install.client_jar, &[], index).ok(), "26.3 game resources")?;
+        rc_testdata::need(rc_assets::Assets::for_install(&install.client_jar, &[], index).ok(), "game resources")?;
     // Loaded like the game does (`resources.rs`): direction from the game's language list.
     let languages = crate::resources::stack_languages(&assets);
     // Only missing data skips the test: a load that fails on the game's own files is a failure.
@@ -289,6 +289,7 @@ pub(crate) fn render_sized(e: &Env, g: &mut Gui, up: &mut Uploader, (width, heig
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let depth = d.create_texture(&wgpu::TextureDescriptor {
         label: None,
@@ -299,6 +300,7 @@ pub(crate) fn render_sized(e: &Env, g: &mut Gui, up: &mut Uploader, (width, heig
         format: wgpu::TextureFormat::Depth32Float,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let (view, dview) = (target.create_view(&Default::default()), depth.create_view(&Default::default()));
     let junk = d.create_buffer(&wgpu::BufferDescriptor {

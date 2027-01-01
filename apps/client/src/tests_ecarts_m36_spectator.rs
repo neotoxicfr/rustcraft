@@ -2,7 +2,7 @@
 //! the code before it.
 
 use super::*;
-use rc_proto_v777::scores::ScoreEvent;
+use rc_packets::scores::ScoreEvent;
 
 fn scene(teams: &[(&str, &[&str])]) -> (PlayerList, Scoreboard) {
     let (mut players, mut scores) = (PlayerList::default(), Scoreboard::default());

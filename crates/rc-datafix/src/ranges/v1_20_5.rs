@@ -23,7 +23,8 @@ pub(crate) const RULES: &[Rule] = &[
     rule(4064, 0, Kind::DataComponents, fire_resistance_to_damage_type),
     rule(4067, 0, Kind::Entity, split_boats_by_wood).layouts(&[Kind::Entity]),
     rule(4067, 0, Kind::LevelSummary, |level, _| remove_feature_flags(level, &["minecraft:bundle"])).nth(1),
-    rule(4068, 0, Kind::DataComponents, |components, _| {
+    rule(4068, 0, Kind::DataComponents, |components, step| {
+        step.rename_component(components, "minecraft:lock", &["minecraft:lock"], false);
         lock_to_predicate(components, "minecraft:lock", "minecraft:lock")
     }),
     rule(4068, 0, Kind::BlockEntity, |block_entity, _| lock_to_predicate(block_entity, "Lock", "lock")).nth(1),
@@ -436,7 +437,8 @@ fn split_food(components: &mut Nbt, _: &Step<'_>) {
 }
 
 /// 4064: the `fire_resistant` component becomes a resistance to the damage of fire.
-fn fire_resistance_to_damage_type(components: &mut Nbt, _: &Step<'_>) {
+fn fire_resistance_to_damage_type(components: &mut Nbt, step: &Step<'_>) {
+    step.rename_component(components, "minecraft:fire_resistant", &["minecraft:damage_resistant"], false);
     if remove(components, "minecraft:fire_resistant").is_some() {
         set(components, "minecraft:damage_resistant", compound([("types", text("#minecraft:is_fire"))]));
     }

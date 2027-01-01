@@ -44,7 +44,7 @@ fn golem_attributes_and_dimensions() {
 
 #[test]
 fn metadata_defaults() {
-    use rc_proto_v777::entity::Meta;
+    use rc_packets::entity::Meta;
     let snow = golem(Kind::SnowGolem);
     assert_eq!(snow.get(16), Some(&Meta::Byte(16)));
     let copper = golem(Kind::CopperGolem);

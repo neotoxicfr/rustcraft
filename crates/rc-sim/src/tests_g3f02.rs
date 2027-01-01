@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicBool;
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use crate::input::Input;
 use crate::player::Stack;
@@ -44,7 +44,7 @@ fn open(tag: &str) -> T {
         world: dir.clone(),
         name: "G3F02".into(),
         uuid,
-        info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+        info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 12,
         packs: Default::default(),
     };
@@ -163,34 +163,82 @@ fn mining_emits_hit_events_with_the_face() {
     assert_eq!(t.s.get(p), stone);
 }
 
-/// 26.3 quirk: deferred breaking takes the start tick as the duration; player who arrived long
-/// ago: breaks at the next tick; player who has just arrived: never.
+/// Stone hit by hand should break after 149 ticks (1/150 of it a tick): a client that goes on
+/// hitting past that shows no more pieces to the others. Up to 26.3 it did without end.
 #[test]
-fn delayed_destroy_uses_the_start_tick() {
+fn hit_events_stop_when_the_block_should_have_broken() {
+    let mut t = open("hits-end");
+    let p = [1, FLOOR + 1, 0];
+    let stone = t.s.default_state("minecraft:stone");
+    t.s.set_block(p, stone, 2);
+    events(&t);
+    t.s.on_action(0, p, 2, 1);
+    for _ in 0..300 {
+        mining_tick(&mut t.s);
+    }
+    assert_eq!(hit_events(&events(&t), p).len(), 149);
+}
+
+/// Block given up too early by its client: it breaks once its mining time has passed, whenever the
+/// player arrived. Up to 26.3 the start tick was taken for the duration: a player there for long
+/// broke it at the next tick, one just arrived never.
+#[test]
+fn a_block_let_go_too_early_breaks_in_its_time() {
     let mut t = open("delayed");
     let p = [1, FLOOR + 1, 0];
     let stone = t.s.default_state("minecraft:stone");
     t.s.set_block(p, stone, 2);
+    for arrived in [1000, 5] {
+        t.s.set_block(p, stone, 2);
+        t.s.mining = None;
+        t.s.mine_ticks = arrived;
+        // A portal does not make a new player: their counter continues.
+        t.s.reset_view();
+        t.s.loaded = true;
+        t.s.on_action(0, p, 1, 1);
+        t.s.on_action(3, p, 1, 2);
+        for _ in 0..148 {
+            mining_tick(&mut t.s);
+        }
+        assert_eq!(t.s.get(p), stone, "broken too early, arrived {arrived} ticks before");
+        mining_tick(&mut t.s);
+        assert!(t.s.view().is_air(t.s.get(p)), "not broken in its time, arrived {arrived} ticks before");
+    }
+}
+
+/// A block let go of too early breaks once the time its breaking takes has passed since the first hit,
+/// whenever the player arrived (26.3 counted that time from their arrival: broken at the next tick, or
+/// never); and the pieces of a block no longer fly past that time.
+#[test]
+fn a_delayed_destroy_takes_the_time_of_the_block() {
+    let mut t = open("delayed-time");
+    let p = [1, FLOOR + 1, 0];
+    let stone = t.s.default_state("minecraft:stone");
     t.s.tick = 1000;
-    t.s.mine_ticks = 1000;
     // A portal does not make a new player: their counter continues.
     t.s.reset_view();
     t.s.loaded = true;
-    t.s.on_action(0, p, 1, 1);
-    t.s.on_action(3, p, 1, 2);
-    assert_eq!(t.s.get(p), stone, "broken too early");
-    mining_tick(&mut t.s);
-    assert!(t.s.view().is_air(t.s.get(p)), "deferred breaking not done at the next tick");
-
+    // Stone by hand: 150 ticks, the one of the first hit included.
+    for arrived in [1000, 5] {
+        t.s.set_block(p, stone, 2);
+        t.s.mining = None;
+        t.s.mine_ticks = arrived;
+        t.s.on_action(0, p, 1, 1);
+        t.s.on_action(3, p, 1, 2);
+        let broken = (1..400).find(|_| {
+            mining_tick(&mut t.s);
+            t.s.view().is_air(t.s.get(p))
+        });
+        assert_eq!(broken, Some(149), "arrived {arrived} ticks ago");
+    }
     t.s.set_block(p, stone, 2);
     t.s.mining = None;
-    t.s.mine_ticks = 5;
+    events(&t);
     t.s.on_action(0, p, 1, 3);
-    t.s.on_action(3, p, 1, 4);
-    for _ in 0..400 {
+    for _ in 0..200 {
         mining_tick(&mut t.s);
     }
-    assert_eq!(t.s.get(p), stone, "deferred breaking done while progress stays frozen");
+    assert_eq!((hit_events(&events(&t), p).len(), t.s.get(p)), (149, stone));
 }
 
 /// Block hitting: note block (note + statistic), lit redstone ore, dragon egg
@@ -360,25 +408,25 @@ fn client_information_sets_model_parts() {
     let ids = rc_client::ids::Ids::resolve(&t.s.data).expect("identifiers");
     let mut pk = Vec::new();
     rc_proto::varint::write_varint(&mut pk, ids.client_information_out);
-    let info = rc_proto_v777::play::ClientInformation {
+    let info = rc_packets::play::ClientInformation {
         view_distance: 7,
         skin_parts: 0x3f,
         main_hand: 0,
         ..Default::default()
     };
-    rc_proto_v777::play::write_client_information(&mut pk, &info);
+    rc_packets::play::write_client_information(&mut pk, &info);
     assert_eq!(
         crate::input::decode(&ids, &pk).expect("decoding"),
         Input::ClientInfo { view: 7, skin_parts: 0x3f, main_hand: 0 }
     );
     let mut pk = Vec::new();
     rc_proto::varint::write_varint(&mut pk, ids.pick_item_from_block);
-    rc_proto_v777::interact::write_pick_block(&mut pk, [1, 2, 3], true);
+    rc_packets::interact::write_pick_block(&mut pk, [1, 2, 3], true);
     assert_eq!(crate::input::decode(&ids, &pk).unwrap(), Input::PickBlock { pos: [1, 2, 3], with_data: true });
     for target in [None, Some(41), Some(i32::MAX)] {
         let mut pk = Vec::new();
         rc_proto::varint::write_varint(&mut pk, ids.spectator_action);
-        rc_proto_v777::interact::write_spectator_action(&mut pk, target);
+        rc_packets::interact::write_spectator_action(&mut pk, target);
         assert_eq!(crate::input::decode(&ids, &pk).unwrap(), Input::SpectatorAction(target));
     }
 
@@ -387,8 +435,8 @@ fn client_information_sets_model_parts() {
     let evs = events(&t);
     assert!(
         evs.iter().any(|e| matches!(e, Event::Entity(EntityEvent::Data { id: i, values })
-            if *i == id && values == &vec![(16, Meta::Byte(0x7f))])),
-        "skin parts missing on arrival"
+            if *i == id && values == &vec![(9, Meta::Float(20.0)), (16, Meta::Byte(0x7f))])),
+        "health and skin parts missing on arrival"
     );
     t.s.handle(Input::ClientInfo { view: 2, skin_parts: 0x3f, main_hand: 0 });
     let evs = events(&t);
@@ -398,7 +446,7 @@ fn client_information_sets_model_parts() {
         "metadata 15/16 missing: {evs:?}"
     );
     let hat = evs.iter().find_map(|e| match e {
-        Event::PlayerInfo(u) if u.actions == rc_proto_v777::players::action::UPDATE_HAT => u.entries[0].show_hat,
+        Event::PlayerInfo(u) if u.actions == rc_packets::players::action::UPDATE_HAT => u.entries[0].show_hat,
         _ => None,
     });
     assert_eq!(hat, Some(false), "hat not updated");
@@ -564,7 +612,7 @@ fn crafted_decorated_pot_drops_its_faces_in_order() {
     assert_eq!(crafted.id, "minecraft:decorated_pot");
     let pot = st(&t.s, "minecraft:decorated_pot");
     t.s.set_block(p, pot, 3);
-    t.s.placed_components(p, &crafted);
+    t.s.placed_components(p, &crafted, t.s.can_use_game_master_blocks());
     hold(&mut t.s, item("minecraft:iron_pickaxe"));
     t.s.try_break(p);
     let dropped: Vec<&str> =

@@ -335,7 +335,7 @@ impl Server {
         if hd > 0.0 {
             ydd = (ydd / hd).clamp(-max, max);
         }
-        m.vel[1] += ydd * 0.01;
+        m.vel[1] += ydd * 0.1;
         m.yaw = wrap(m.yaw);
         let aim = norm([t[0] - m.pos()[0], t[1] - m.pos()[1], t[2] - m.pos()[2]]);
         let dir = norm([f64::from(sin(m.yaw * DEG)), m.vel[1], f64::from(-cos(m.yaw * DEG))]);
@@ -484,7 +484,7 @@ impl Server {
         touched |= self.dragon_touches_players(m, &area, |s, m| {
             let (xd, zd) = (s.pos[0] - xm, s.pos[2] - zm);
             let dd = (xd * xd + zd * zd).max(0.1);
-            s.player_add_velocity([xd / dd * 4.0, f64::from(0.2f32), zd / dd * 4.0]);
+            s.player_push([xd / dd * 4.0, f64::from(0.2f32), zd / dd * 4.0]);
             let stamp = s.mobs.player_hurt_by.map_or(0, |h| h.1);
             let allowed = s.teams_allow_damage(Party::Mob(m), Party::Player);
             if !d.phase.sitting() && stamp < s.mobs.player_ticks - 2 && allowed {
@@ -619,9 +619,9 @@ impl Server {
         hit
     }
 
-    /// Damage received: nothing during death; arrows and wind charges
-    /// without effect in the sitting phase; outside head and neck, damage/4 + min(damage, 1); only
-    /// those from a player or explosions count (tag `always_hurts_ender_dragons`); in the
+    /// Damage received: nothing during death; the tag `cannot_hurt_perching_ender_dragon` (arrows,
+    /// thrown things, tridents, wind charges) without effect in the sitting phase; outside head and
+    /// neck, damage/4 + min(damage, 1); only those from a player or explosions count (tag `always_hurts_ender_dragons`); in the
     /// sitting phase, more than 25% of cumulative max HP → takeoff. The source stays that of the
     /// hit received by the part: origin and knockback direction (`dir`, projectile) pass as is.
     pub(crate) fn dragon_hurt(
@@ -639,7 +639,7 @@ impl Server {
             return false;
         }
         let mut dmg = amount;
-        if phase.sitting_class() && matches!(ty, "minecraft:arrow" | "minecraft:trident" | "minecraft:wind_charge") {
+        if phase.sitting_class() && self.dmg_tag(ty, "minecraft:cannot_hurt_perching_ender_dragon") {
             dmg = 0.0;
         }
         if part != HEAD && part != NECK {

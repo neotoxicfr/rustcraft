@@ -1,0 +1,2 @@
+--seed -42 --preset minecraft:normal --dimension minecraft:the_end --chunks -70 66 -63 73
+order replayed

@@ -25,9 +25,9 @@ pub(super) struct W {
 pub(super) const Y: i32 = -60;
 
 pub(super) fn world(tag: &str) -> W {
-    let data = rc_testdata::version_data().expect("click blocks: 26.3 data cache missing");
+    let data = rc_testdata::version_data().expect("click blocks: game data cache missing");
     let data = Arc::new(data);
-    assert!(crate::registries::client_jar(&data).is_some(), "click blocks: 26.3 client jar missing");
+    assert!(crate::registries::client_jar(&data).is_some(), "click blocks: client jar missing");
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-click-blocks-{tag}-{}", std::process::id())));
     let mut w = crate::newworld::NewWorld::new(tag);
     w.seed = 7;
@@ -100,7 +100,7 @@ impl W {
         let id = self.p.s.sound_id(name).expect("known sound");
         evs.iter()
             .filter(
-                |e| matches!(e, Event::Sound(s) if matches!(s.sound, rc_proto_v777::play::SoundRef::Id(i) if i == id)),
+                |e| matches!(e, Event::Sound(s) if matches!(s.sound, rc_packets::play::SoundRef::Id(i) if i == id)),
             )
             .count()
     }
@@ -128,7 +128,7 @@ fn level_events(evs: &[Event], kind: i32) -> Vec<i32> {
         .collect()
 }
 
-pub(super) fn particles(w: &W, evs: &[Event], name: &str) -> Vec<rc_proto_v777::entity::LevelParticles> {
+pub(super) fn particles(w: &W, evs: &[Event], name: &str) -> Vec<rc_packets::entity::LevelParticles> {
     let kind = w.p.s.data.registry("minecraft:particle_type").unwrap().entries.iter().position(|e| e == name).unwrap();
     evs.iter()
         .filter_map(|e| match e {
@@ -147,7 +147,7 @@ fn jukebox_plays_and_ejects() {
     w.set(j, "minecraft:jukebox");
     w.hold(stack("minecraft:music_disc_13", 2));
     w.click(j, Dir::Up, [0.5, 1.0, 0.5]);
-    assert_eq!(w.name(j), "minecraft:jukebox[has_record=true]");
+    assert_eq!(w.name(j), "minecraft:jukebox[has_record=true,playlist_mode=false]");
     assert_eq!(w.held().map(|s| s.count), Some(1), "one disc taken");
     let evs = w.events();
     let idx = w.p.s.regs.entries("minecraft:jukebox_song").iter().position(|e| e == "minecraft:13").unwrap();
@@ -166,7 +166,7 @@ fn jukebox_plays_and_ejects() {
     w.hold(None);
     w.click(j, Dir::Up, [0.5, 1.0, 0.5]);
     let evs = w.events();
-    assert_eq!(w.name(j), "minecraft:jukebox[has_record=false]");
+    assert_eq!(w.name(j), "minecraft:jukebox[has_record=false,playlist_mode=false]");
     assert_eq!(level_events(&evs, 1011).len(), 1, "1011 on stop");
     assert_eq!(w.items_on_ground("minecraft:music_disc_13"), 1);
     assert_eq!(w.p.s.weak(w.p.s.get(j), j, Dir::Up), 0);
@@ -178,7 +178,7 @@ fn jukebox_plays_and_ejects() {
     assert!(level_events(&evs, 1011).is_empty(), "not finished yet at 1440");
     w.ticks(1, &mut evs);
     assert_eq!(level_events(&evs, 1011).len(), 1, "end at ceil(71 × 20) + 20");
-    assert_eq!(w.name(j), "minecraft:jukebox[has_record=true]", "the disc stays");
+    assert_eq!(w.name(j), "minecraft:jukebox[has_record=true,playlist_mode=false]", "the disc stays");
     // Breaking: disc given back.
     w.p.s.destroy_block(j, false, 512);
     assert_eq!(w.items_on_ground("minecraft:music_disc_11"), 1, "disc dropped on breaking");
@@ -456,7 +456,8 @@ fn light_block_cycles_level() {
     assert_eq!(w.p.s.view().get_int(w.p.s.get(at), PropKey::Level), 0, "15 → 0");
 }
 
-/// Water bottle on dirt: mud, empty bottle, sounds, 5 drops; from below: nothing.
+/// Water bottle on dirt: mud, empty bottle, sounds, 5 drops; from below: nothing. In creative the
+/// water stays in hand and no bottle is given (26.3 gave one).
 #[test]
 fn water_bottle_makes_mud() {
     let mut w = world("mud");
@@ -480,6 +481,14 @@ fn water_bottle_makes_mud() {
     assert_eq!(w.sounds(&evs, "minecraft:entity.generic.splash"), 1);
     assert_eq!(w.sounds(&evs, "minecraft:item.bottle.empty"), 1);
     assert_eq!(particles(&w, &evs, "minecraft:splash").len(), 5);
+    w.p.s.game_mode = 1;
+    w.set(at, "minecraft:dirt");
+    w.hold(Some(water));
+    w.click(at, Dir::Up, [0.5, 1.0, 0.5]);
+    assert_eq!(w.name(at), "minecraft:mud");
+    assert_eq!(w.held().map(|s| s.id), Some("minecraft:potion".to_owned()));
+    let bottles = w.p.s.slots.iter().flatten().filter(|s| s.id == "minecraft:glass_bottle").count();
+    assert_eq!(bottles, 0, "creative");
 }
 
 /// Sounds: copper bulb that lights up, dried ghast drowned by a bucket.
@@ -557,7 +566,7 @@ fn hopper_inserts_disc_and_jukebox_plays() {
     ));
     let mut evs = Vec::new();
     w.ticks(20, &mut evs);
-    assert_eq!(w.name(j), "minecraft:jukebox[has_record=true]");
+    assert_eq!(w.name(j), "minecraft:jukebox[has_record=true,playlist_mode=false]");
     let left = w.p.s.slots([4, Y + 1, 4])[0].as_ref().and_then(Stack::from_nbt).map(|s| s.count);
     assert_eq!(left, Some(1), "only one disc poured");
     assert_eq!(level_events(&evs, 1010).len(), 1, "playback started once");
@@ -604,7 +613,7 @@ fn jukebox_clone_keeps_playing() {
     // cat: 185 s → end at 3720; we skip to near the end.
     w.cmd(&format!("data merge block {} {} {} {{ticks_since_song_started:3700L}}\n", j[0], j[1], j[2]));
     w.cmd(&format!("clone {0} {1} {2} {0} {1} {2} {3} {4} {5}\n", j[0], j[1], j[2], k[0], k[1], k[2]));
-    assert_eq!(w.name(k), "minecraft:jukebox[has_record=true]");
+    assert_eq!(w.name(k), "minecraft:jukebox[has_record=true,playlist_mode=false]");
     assert_eq!(w.p.s.weak(w.p.s.get(k), k, Dir::Up), 15, "the copy plays");
     let _ = w.events();
     let mut evs = Vec::new();

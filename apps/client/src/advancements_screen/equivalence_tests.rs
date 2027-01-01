@@ -4,7 +4,7 @@
 //! scales 1 to 6.
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::advancements::{Added, Display, UpdateAdvancements};
+use rc_packets::advancements::{Added, Display, UpdateAdvancements};
 
 use super::*;
 use crate::gui::tests_opt;

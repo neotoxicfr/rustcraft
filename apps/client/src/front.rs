@@ -17,7 +17,7 @@ use crate::servers::ServerEntry;
 use crate::widgets::{self, Event, Kind, Panel, Widget, chars, tr};
 
 /// Version shown at the bottom left of the title screen.
-pub const VERSION_NAME: &str = "26.3";
+pub const VERSION_NAME: &str = rc_data::game::VERSION;
 
 /// Key of the mode in the window title: private singleplayer, singleplayer open to the LAN, server;
 /// `lan_guest`: server joined from the local network part of the list.
@@ -334,7 +334,8 @@ pub(crate) fn status_color(s: Option<rc_sim::prep::Status>) -> u32 {
             Some(Status::Empty) => 5_526_612,
             Some(Status::StructureStarts) => 10_066_329,
             Some(Status::StructureReferences) => 6_250_897,
-            Some(Status::Biomes) => 8_434_258,
+            Some(Status::NoiseBiomes) => 8_434_258,
+            Some(Status::Biomes) => 2_254_370,
             Some(Status::Terrain) => 3_159_410,
             Some(Status::Features) => 2_213_376,
             Some(Status::InitializeLight) => 13_421_772,
@@ -780,6 +781,11 @@ impl Front {
         self.in_world && self.is_open() || self.stack.iter().any(leads_to_world)
     }
 
+    /// The title screen is on top.
+    pub(crate) fn on_title(&self) -> bool {
+        matches!(self.stack.last(), Some(Screen::Title(_)))
+    }
+
     /// The top screen gives way to one opened over it (F3+F6): the title screen and those Escape
     /// closes, neither the questions nor the waits.
     pub fn gives_way(&self) -> bool {
@@ -961,6 +967,7 @@ impl Front {
                             out.push(Action::Menu(vec![menus::Id::Options, menus::Id::Accessibility]))
                         }
                         Event::Press(QUIT) => out.push(Action::Quit),
+                        Event::Press(FRIENDS) => out.push(Action::Menu(vec![menus::Id::Friends])),
                         Event::Press(CREDITS) => out.push(Action::Menu(vec![menus::Id::Credits])),
                         _ => {}
                     }
@@ -1414,7 +1421,7 @@ fn end_portal_background(gui: &mut Gui) {
 }
 
 /// Friends button of the title screen, first of the three icons under the buttons: same rule as
-/// the pause menu (greyed without a tooltip as long as the friends list is unavailable).
+/// the pause menu (greyed without a tooltip when the friends list is unavailable).
 fn title_friends(m: &dyn rc_text::Metrics, t: &dyn Fn(&str) -> String, (w, h): (i32, i32), available: bool) -> Widget {
     let x = w / 2 - (3 * 20 + 2 * 4) / 2;
     crate::menus::friends_button(m, t, FRIENDS, (x, h / 4 + 48 + 72), available)
@@ -1460,13 +1467,13 @@ fn title_widgets(gui: &Gui, (w, h): (i32, i32), demo: Option<bool>, refusal: Opt
     v.push(friends);
     // Tooltips specific to the common language and accessibility buttons.
     v.push(
-        Widget::new(LANGUAGE, Kind::Icon("icon/language"), icon(2), icons_y, 20, 20, chars(&t("options.language")))
+        Widget::new(LANGUAGE, Kind::Icon("icon/language", 15), icon(2), icons_y, 20, 20, chars(&t("options.language")))
             .with_tooltip(gui, &t("options.language.tooltip")),
     );
     v.push(
         Widget::new(
             ACCESSIBILITY,
-            Kind::Icon("icon/accessibility"),
+            Kind::Icon("icon/accessibility", 15),
             icon(3),
             icons_y,
             20,
@@ -1932,6 +1939,8 @@ mod tests {
         assert_eq!(status_color(None), 0xff00_0000);
         assert_eq!(status_color(Some(Status::Full)), 0xffff_ffff);
         assert_eq!(status_color(Some(Status::Empty)), 0xff54_5454);
+        assert_eq!(status_color(Some(Status::NoiseBiomes)), 0xff80_b252);
+        assert_eq!(status_color(Some(Status::Biomes)), 0xff22_6622);
         assert_eq!(status_color(Some(Status::Light)), 0xffff_e0a0);
     }
 

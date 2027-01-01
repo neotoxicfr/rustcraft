@@ -503,7 +503,7 @@ mod tests {
     use super::*;
     use crate::entities::{Entities, Entity};
     use rc_client::EntityEvent;
-    use rc_proto_v777::entity::{AddEntity, Meta};
+    use rc_packets::entity::{AddEntity, Meta};
 
     /// Full blocks from x = 2 eastwards, air elsewhere.
     struct WallFromX2;
@@ -647,7 +647,7 @@ mod tests {
             .map(|n| format!("minecraft:{n}"));
         let stack = |name: &str| {
             let item = names.iter().position(|n| n.ends_with(name)).expect("item") as i32;
-            Some(rc_proto_v777::item::ItemStack { item, count: 1, added: vec![], removed: vec![] })
+            Some(rc_packets::item::ItemStack { item, count: 1, added: vec![], removed: vec![] })
         };
         // Kind, worn piece and its slot, what the rider holds (hand, item), step height.
         type Case = (&'static str, Option<(usize, &'static str)>, Option<(usize, &'static str)>, f64);

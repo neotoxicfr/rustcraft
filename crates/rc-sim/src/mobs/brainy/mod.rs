@@ -17,7 +17,7 @@ pub mod sniffer;
 mod tests;
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::env::Fluid;
 use super::mob::{Ent, Mob};
@@ -454,7 +454,9 @@ pub fn load(m: &mut Mob, e: &Nbt) {
         }
         Kind::Frog => {
             m.age = 0;
-            m.bm.frog_variant = e.get("variant").and_then(Nbt::as_str).map(str::to_owned);
+            if let Some(v) = e.get("variant").and_then(Nbt::as_str) {
+                m.bm.frog_variant = Some(crate::resource_id::full_id(v).into_owned());
+            }
         }
         Kind::Tadpole => {
             m.bm.tadpole_age = int(e, "Age").unwrap_or(0) as i32;
@@ -1279,6 +1281,11 @@ impl Server {
         super::surface::mooshroom::fill_held(self, slot, st, true);
     }
 
+    /// Both rules let monsters appear (`spawn_mobs` and `spawn_monsters`).
+    pub(crate) fn spawning_monsters(&self) -> bool {
+        self.rule("minecraft:spawn_mobs", true) && self.rule("minecraft:spawn_monsters", true)
+    }
+
     /// Source entity of the damage for the loot tables: known type and components.
     pub(crate) fn bz_loot_source(&self, by: Option<Ent>) -> Option<(String, Vec<(String, String)>)> {
         match by? {
@@ -1288,8 +1295,11 @@ impl Server {
                     .mob_ref(id)
                     .map(|o| o.kind)
                     .or_else(|| self.mobs.killer.as_ref().filter(|k| k.id == id).map(|k| k.kind))?;
-                let comps =
-                    self.mobs.brainy.killer.as_ref().filter(|k| k.0 == id).map(|k| k.1.clone()).unwrap_or_default();
+                let comps = match self.mobs.brainy.killer.as_ref().filter(|k| k.0 == id) {
+                    Some(k) => k.1.clone(),
+                    // Not taken out of the list (`/damage`).
+                    None => self.mob_ref(id).map(frog::loot_components).unwrap_or_default(),
+                };
                 Some((kind.info().name.to_owned(), comps))
             }
         }
@@ -1342,7 +1352,9 @@ impl Server {
                 "minecraft:item.golden_dandelion.unuse"
             };
             let p = m.block_pos().map(|v| f64::from(v) + 0.5);
-            self.world_sound(snd, 7, p, 1.0, 1.0);
+            if !m.x.silent {
+                self.world_sound(snd, 7, p, 1.0, 1.0);
+            }
             return Some(true);
         }
         None

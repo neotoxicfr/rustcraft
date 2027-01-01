@@ -373,11 +373,11 @@ fn pitch_to(eye: f64, at: [f64; 3]) -> f32 {
     (eye - at[1]).atan2(at[2] - CARRIER[2]).to_degrees() as f32
 }
 
-/// `player_action` 8 (stab) as the client sends it, read by the server.
+/// `player_action` 9 (stab) as the client sends it, read by the server.
 fn send_stab(p: &mut Probe) {
     let mut pkt = Vec::new();
     write_varint(&mut pkt, p.s.peer.ids().player_action);
-    write_varint(&mut pkt, 8);
+    write_varint(&mut pkt, 9);
     pkt.extend(0i64.to_be_bytes());
     pkt.push(0);
     write_varint(&mut pkt, 0);
@@ -522,6 +522,7 @@ fn a_spear_leaves_its_own_vehicle_out() {
 /// A zombie at [`CARRIER`], its spear lowered at the point `at`, its delay just over, running south.
 fn charger(p: &mut Probe, at: [f64; 3]) -> Mob {
     let mut m = p.s.new_mob(Kind::Zombie, CARRIER, 0.0);
+    m.head_yaw = 0.0;
     m.tick_count = 1;
     m.age = 0;
     m.equipment[0] = Some(spear());

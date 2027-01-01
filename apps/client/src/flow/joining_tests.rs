@@ -10,7 +10,7 @@ fn a_transfer_keeps_the_entry_of_the_server_left() {
     let left = ("Survival".to_owned(), "play.example.com".to_owned());
     let mut server = left.clone();
     for address in ["lobby.example.com:25566", "mini.example.com"] {
-        let transfer = Transfer { address: address.into(), cookies: Default::default() };
+        let transfer = Transfer { address: address.into(), properties: Vec::new(), cookies: Default::default() };
         let entry = transfer_entry(Some(&server), &transfer);
         assert_eq!(network_address(&entry, Some(&transfer)), address);
         server = (entry.name, entry.ip);
@@ -40,7 +40,7 @@ fn a_new_configuration_forgets_the_old_server() {
 /// List holding one player, whose profile carries an appearance.
 fn list_with(uuid: u128) -> crate::players::PlayerList {
     let textures =
-        rc_proto_v777::players::Property { name: "textures".into(), value: "same skin".into(), signature: None };
+        rc_packets::players::Property { name: "textures".into(), value: "same skin".into(), signature: None };
     let mut players = crate::players::PlayerList::default();
     players.map.insert(uuid, crate::players::PlayerEntry { properties: vec![textures], ..Default::default() });
     players

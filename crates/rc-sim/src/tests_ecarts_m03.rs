@@ -649,7 +649,9 @@ fn the_client_foresees_what_an_item_does_to_a_block() {
             ItemEffect::SetBlock(at, s) if *at == AT => Some(state_string(&p.s, *s)),
             _ => None,
         });
-        assert!(given.is_some() != state.is_empty(), "{what}: {given:?}");
+        // What an axe, a hoe or a shovel makes of a block comes from the server alone.
+        let told_by_server = item.starts_with("iron_");
+        assert!(given.is_some() != (state.is_empty() || told_by_server), "{what}: {given:?}");
         assert!(given.as_ref().is_none_or(|s| s.contains(state)), "{what}: {state}, not {given:?}");
         let before = state_string(&p.s, p.s.get(AT));
         p.s.mobs.interaction_swing = InteractSwing::Predicted;
@@ -658,7 +660,10 @@ fn the_client_foresees_what_an_item_does_to_a_block() {
         assert_eq!(swung, answer == ItemAnswer::Swing, "{what}: the server's own answer");
         let after = state_string(&p.s, p.s.get(AT));
         if item != "ender_eye" {
-            assert_eq!(after, given.unwrap_or(before), "{what}: the server's own state");
+            assert!(after.contains(state), "{what}: {state}, not {after}");
+            if !(told_by_server && !state.is_empty()) {
+                assert_eq!(after, given.unwrap_or(before), "{what}: the server's own state");
+            }
         }
     }
 }
@@ -691,7 +696,7 @@ fn a_shield_in_the_other_hand_keeps_the_tool_for_the_parry() {
                 ItemEffect::SetBlock(at, s) if *at == AT => Some(*s),
                 _ => None,
             });
-            assert_eq!(given, acts.then_some(becomes), "{what}");
+            assert_eq!(given, (acts && item == "honeycomb").then_some(becomes), "{what}");
             assert!(acts || seen.effects.is_empty(), "{what}: {:?}", seen.effects);
             p.s.mobs.interaction_swing = InteractSwing::Predicted;
             assert_eq!(p.s.use_hand_on_block(0, AT, Dir::North, north), acts, "{what}: the server's own answer");

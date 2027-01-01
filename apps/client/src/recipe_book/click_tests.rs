@@ -57,7 +57,13 @@ impl Open {
     }
 
     fn key(&mut self, k: KeyCode, text: Option<&str>) -> bool {
-        self.book.key(k, ModifiersState::empty(), text, false, false, (Kind::Player, 0), false, &self.session.link)
+        self.book.key(k, ModifiersState::empty(), text, (false, false), false, 0, false, &self.session.link)
+    }
+
+    /// The keys of the chat, or of the last recipe.
+    fn action(&mut self, chat: bool, spectator: bool) -> bool {
+        let k = KeyCode::KeyT;
+        self.book.key(k, ModifiersState::empty(), None, (chat, !chat), false, 0, spectator, &self.session.link)
     }
 
     fn packets(&self) -> usize {
@@ -84,20 +90,23 @@ fn typing_keeps_the_page() {
     assert_eq!((o.book.page_of(3), o.book.page_of(2), o.book.page_of(1)), (2, 0, 0));
 }
 
-/// The page keeps the focus of the search (recipe, arrow); the filter, a tab or nothing takes it.
+/// What takes the press takes the focus of the search, which a press on nothing leaves alone; only the
+/// left button gives it.
 #[test]
-fn only_clicks_outside_the_page_take_the_search_focus() {
+fn what_is_pressed_takes_the_search_focus() {
     let mut o = Open::new();
     for ((x, y), button, focused) in [
-        (FIELD, 0, true),
-        (BUTTON, 0, true),
-        (BUTTON, 1, true),
-        (NEXT, 0, true),
-        (FILTER, 0, false),
-        (MAGNIFIER, 2, true),
-        (NOTHING, 0, false),
-        (FIELD, 0, true),
         (FIELD, 1, false),
+        (FIELD, 0, true),
+        (NOTHING, 0, true),
+        (BUTTON, 0, false),
+        (MAGNIFIER, 2, false),
+        (MAGNIFIER, 0, true),
+        (BUTTON, 1, false),
+        (FIELD, 0, true),
+        (NEXT, 0, false),
+        (FIELD, 0, true),
+        (FILTER, 0, false),
     ] {
         o.book.overlay = None;
         o.press(x, y, button);
@@ -128,13 +137,76 @@ fn the_variants_menu_takes_every_click() {
     assert_eq!(o.packets(), 0, "nothing under the menu was pressed");
 }
 
-/// Two presses on the same recipe that cannot be crafted: the second one is refused and goes on.
+/// Two presses on the same recipe that cannot be crafted: the second one is refused, but its button
+/// keeps the press, with its sound.
 #[test]
-fn a_refused_placement_lets_the_press_go_on() {
+fn a_refused_placement_keeps_the_press() {
     let mut o = Open::new();
     assert!(o.press(BUTTON.0, BUTTON.1, 0));
-    assert!(!o.press(BUTTON.0, BUTTON.1, 0));
+    assert!(o.press(BUTTON.0, BUTTON.1, 0));
+    assert_eq!((o.packets(), o.book.clicks), (1, 2));
+}
+
+/// The right button does nothing on a recipe alone, not even a sound; on several it opens the menu,
+/// whose first recipe takes the focus and gives it back to the button.
+#[test]
+fn the_variants_menu_needs_several_recipes() {
+    let mut o = Open::new();
+    assert!(o.press(BUTTON.0 + 25, BUTTON.1, 1));
+    assert_eq!((o.book.focus_to.take(), o.book.clicks), (Some(Target::Button(VARIANTS)), 1));
+    assert!(o.key(KeyCode::Escape, None), "Escape closes the menu first");
+    assert_eq!(o.book.focus_to, Some(Target::Button(RECIPES + 1)));
+    assert!(o.book.overlay.is_none() && o.book.visible);
+    o.book.collections[0].recipes.truncate(1);
+    assert!(!o.press(BUTTON.0, BUTTON.1, 1));
+    assert_eq!((o.book.overlay.is_none(), o.book.clicks), (true, 1));
+}
+
+/// The repeat key places the last recipe clicked, with a sound, unless the search is being typed in; it
+/// does nothing before a first recipe, nor for a spectator.
+#[test]
+fn the_repeat_key_places_the_last_recipe() {
+    let mut o = Open::new();
+    assert!(!o.action(false, false), "nothing placed yet");
+    o.press(BUTTON.0, BUTTON.1, 0);
+    (o.book.last_placed, o.book.clicks) = (None, 0);
     assert_eq!(o.packets(), 1);
+    assert!(!o.action(false, true), "spectator");
+    assert!(o.action(false, false));
+    assert_eq!((o.packets(), o.book.clicks), (1, 1));
+    o.book.focused = true;
+    assert!(o.action(false, false), "taken by the search");
+    assert_eq!(o.packets(), 0);
+}
+
+/// The chat key gives the focus to the search, except under the variants menu.
+#[test]
+fn the_chat_key_goes_to_the_search() {
+    let mut o = Open::new();
+    assert!(o.press(BUTTON.0, BUTTON.1, 1));
+    assert!(!o.action(true, false));
+    assert!(!o.book.focused);
+    o.book.overlay = None;
+    assert!(o.action(true, false));
+    assert!(o.book.focused);
+}
+
+/// Tab visits the book in its order: tabs by the chosen one, search, filter, first recipe of the page,
+/// arrows, then the button of the book.
+#[test]
+fn tab_goes_through_the_book() {
+    use crate::slot_focus::tab;
+    let mut o = Open::new();
+    (o.book.drawn, o.book.drawn_tabs, o.book.tab, o.book.page) = (o.layout.clone(), vec![0, 2], 2, 1);
+    let nodes = [o.book.book_node()];
+    let mut focus = None;
+    let mut reached = Vec::new();
+    for _ in 0..7 {
+        focus = tab(&nodes, focus, false);
+        reached.push(focus);
+    }
+    let expected = [TABS + 2, SEARCH, super::FILTER, RECIPES, PREVIOUS, super::NEXT, TABS + 2];
+    assert_eq!(reached, expected.map(|b| Some(Target::Button(b))));
 }
 
 /// The chosen tab is drawn 2 px to the left but clicked in place; another tab starts at its first
@@ -145,30 +217,17 @@ fn tabs_are_clicked_where_they_stand() {
     o.book.page = 1;
     assert!(!o.press(-31, 10, 0), "drawing of the chosen tab only");
     assert!(o.press(-30, 10, 0));
-    assert_eq!((o.book.tab, o.book.page), (0, 1), "already chosen");
+    assert_eq!((o.book.tab, o.book.page, o.book.clicks), (0, 1, 0), "already chosen: no sound");
     assert!(!o.press(-20, 10, 1), "right click");
     assert!(!o.press(-20, 90, 0), "under the tabs");
     assert!(o.press(-20, 35, 0));
-    assert_eq!((o.book.tab, o.book.page), (2, 0));
-    o.book.chosen_tab = Some((BX - 30, BY + 30));
-    let over = |o: &Open, x: i32, y: i32| o.book.over_chosen_tab(((BX + x) as f32, (BY + y) as f32));
-    assert!(over(&o, -30, 30) && over(&o, 4, 56));
-    assert!(!over(&o, -31, 30) && !over(&o, -20, 10));
+    assert_eq!((o.book.tab, o.book.page, o.book.clicks), (2, 0, 1));
+    (o.book.drawn, o.book.drawn_tabs) = (o.layout.clone(), vec![0, 2]);
+    let over = |o: &Open, x: i32, y: i32| o.book.over_tabs(((BX + x) as f32, (BY + y) as f32));
+    assert!(over(&o, -30, 3) && over(&o, 4, 56));
+    assert!(!over(&o, -31, 30) && !over(&o, -20, 57));
     o.book.visible = false;
     assert!(!over(&o, -30, 30), "no book");
-}
-
-/// The book button clicked last answers to Enter and Space, for a spectator too.
-#[test]
-fn the_book_button_keeps_the_focus() {
-    let mut o = Open::new();
-    assert!(!o.key(KeyCode::Space, None), "no focus");
-    o.book.button_focused = true;
-    assert!(o.key(KeyCode::Space, None));
-    assert_eq!((o.book.visible, o.book.clicks), (false, 1));
-    let none = ModifiersState::empty();
-    assert!(o.book.key(KeyCode::Enter, none, None, false, false, (Kind::Player, 0), true, &o.session.link));
-    assert!(o.book.visible);
 }
 
 /// Item held, book open, click on the book button: the inventory closes the book, moves away from under
@@ -203,8 +262,8 @@ fn the_inventory_ignores_the_release_after_the_book_button() {
         assert_eq!(slots(release(&mut o, 0, true)), Some(-999), "one release only");
 
         // From the keyboard too, whatever the mouse button that comes up next.
-        assert!(o.book.key(KeyCode::Enter, ModifiersState::empty(), None, false, false, (kind, 1), false, &o.session.link));
-        assert_eq!(slots(release(&mut o, 1, outside)), expected, "{kind:?}, Enter");
+        o.book.press_button(kind, &o.session.link);
+        assert_eq!(slots(release(&mut o, 1, outside)), expected, "{kind:?}, keyboard");
 
         // Another screen does not inherit it.
         o.book.press_book_button(kind, corner, at, 0, &o.session.link);
@@ -243,8 +302,7 @@ fn recipe_index_ignores_the_tick_rate_of_the_world() {
     assert!(lines.contains("0:45"), "{lines}");
 }
 
-/// A left click in the search field places its cursor, the magnifier only gives the focus, over the
-/// first pixels of the field too; with the focus and the button held, the selection follows the mouse.
+/// A left click in the search field places its cursor, the magnifier only gives the focus; with the focus and the button held, the selection follows the mouse.
 #[test]
 fn the_search_field_follows_the_mouse() {
     let mut o = Open::new();
@@ -253,7 +311,7 @@ fn the_search_field_follows_the_mouse() {
     assert!(o.press(10, 18, 0));
     assert_eq!((o.book.focused, o.book.search.selection()), (true, (6, 6)));
     assert!(o.press(25 + 6, 18, 0));
-    assert_eq!(o.book.search.selection(), (6, 6), "magnifier over the field");
+    assert_eq!(o.book.search.selection(), (0, 0), "first pixels of the field");
     assert!(o.press(25 + 4 + 13, 18, 0));
     assert_eq!(o.book.search.selection(), (2, 2));
     let at = MouseAt { x: BX + 25 + 4 + 25, y: BY + 90 };

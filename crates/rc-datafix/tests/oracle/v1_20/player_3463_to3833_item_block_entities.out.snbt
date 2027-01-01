@@ -3,8 +3,8 @@
         {
             count: 1,
             components: {
-                "minecraft:lock": "key",
-                "minecraft:container_loot": {seed: 5L, loot_table: "minecraft:chests/simple_dungeon"}
+                "minecraft:container_loot": {seed: 5L, loot_table: "minecraft:chests/simple_dungeon"},
+                "minecraft:lock": "key"
             },
             id: "minecraft:chest"
         },
@@ -106,21 +106,21 @@
         {
             count: 1,
             components: {
-                "minecraft:pot_decorations": ["minecraft:turtle_scute", "minecraft:brick"],
-                "minecraft:container": [{item: {count: 1, id: "minecraft:turtle_scute"}, slot: 0}]
+                "minecraft:container": [{item: {count: 1, id: "minecraft:turtle_scute"}, slot: 0}],
+                "minecraft:pot_decorations": ["minecraft:turtle_scute", "minecraft:brick"]
             },
             id: "minecraft:decorated_pot"
         },
         {
             count: 1,
-            components: {"minecraft:pot_decorations": 5, "minecraft:container": [{item: 6, slot: 0}]},
+            components: {"minecraft:container": [{item: 6, slot: 0}], "minecraft:pot_decorations": 5},
             id: "minecraft:decorated_pot"
         },
         {
             count: 1,
             components: {
-                "minecraft:banner_patterns": [{pattern: "minecraft:creeper", color: "black"}],
-                "minecraft:base_color": "yellow"
+                "minecraft:base_color": "yellow",
+                "minecraft:banner_patterns": [{pattern: "minecraft:creeper", color: "black"}]
             },
             id: "minecraft:white_banner"
         },

@@ -8,7 +8,7 @@ use crate::commands::ents::E;
 use crate::player::Stack;
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 const BASE: &str = "fill 100 -60 100 131 -60 131 minecraft:stone\nfill 100 -59 100 131 -40 131 minecraft:air\n";
 
@@ -113,12 +113,12 @@ fn shears_wear_on_zero_hardness_but_not_fire() {
     let fire = p.s.data.blocks.iter().position(|b| b.name == "minecraft:fire").expect("fire");
     let fire = p.s.data.blocks[fire].default_state;
     p.s.slots[held] = Some(stack("minecraft:shears", 1));
-    p.s.on_block_broken([110, -59, 112], grass);
+    p.s.on_block_broken([110, -59, 112], grass, true, true);
     assert_eq!(wear(p.s.slots[held].as_ref()), 1, "shears on short grass");
-    p.s.on_block_broken([110, -59, 112], fire);
+    p.s.on_block_broken([110, -59, 112], fire, true, true);
     assert_eq!(wear(p.s.slots[held].as_ref()), 1, "shears on fire");
     p.s.slots[held] = Some(stack("minecraft:iron_pickaxe", 1));
-    p.s.on_block_broken([110, -59, 112], grass);
+    p.s.on_block_broken([110, -59, 112], grass, true, true);
     assert_eq!(wear(p.s.slots[held].as_ref()), 0, "pickaxe on short grass");
     done(p, dir);
 }
@@ -219,7 +219,7 @@ fn sounds(p: &Probe, ev: &[Event], name: &str) -> Vec<(i32, [f64; 3])> {
     let id = p.s.sound_id(name).expect("known sound");
     ev.iter()
         .filter_map(|e| match e {
-            Event::Sound(s) if s.sound == rc_proto_v777::play::SoundRef::Id(id) => Some((s.category, s.pos?)),
+            Event::Sound(s) if s.sound == rc_packets::play::SoundRef::Id(id) => Some((s.category, s.pos?)),
             _ => None,
         })
         .collect()

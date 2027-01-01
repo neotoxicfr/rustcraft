@@ -5,7 +5,7 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::{Meta, Particle};
+use rc_packets::entity::{Meta, Particle};
 
 use crate::nbtio::{int, list};
 use crate::resource_id::id_eq;
@@ -121,6 +121,11 @@ pub static DEFS: &[Def] = &[
     Def { particle: Some("minecraft:item_slime"), ..d("minecraft:oozing", Bad, 10092451) },
     Def { particle: Some("minecraft:infested"), ..d("minecraft:infested", Bad, 9214860) },
     d("minecraft:breath_of_the_nautilus", Good, 65518),
+    Def {
+        sound: Some("minecraft:event.mob_effect.freezing"),
+        particle: Some("minecraft:freezing"),
+        ..d("minecraft:freezing", Bad, 10415854)
+    },
 ];
 
 pub fn def(id: &str) -> Option<&'static Def> {
@@ -352,9 +357,10 @@ pub struct Effects {
     pub absorption: f32,
     /// Particles and invisibility to send back ("effects modified" indicator).
     pub dirty: bool,
-    sent_absorption: Option<f32>,
+    sent_absorption: f32,
     sent_flags: Option<i8>,
-    /// Forced resend of the flags at the next tick (even unchanged: gliding refusal).
+    /// Forced resend of the flags to the host's client at the next tick (even unchanged: gliding
+    /// refusal); a guest's gets them from the tracking pass (`PlayerEntityData::tell_flags_again`).
     pub resend_flags: bool,
     /// Effect particle list (data 10) and ambient flag (data 11) as the clients hold them; a new
     /// player entity starts from the game's defaults (no particle, not ambient).
@@ -420,11 +426,18 @@ impl Effects {
     /// client keeps its entity data through a dimension change, and a player entered or respawned
     /// starts from fresh `Effects`, at the defaults of its new entity.
     pub fn forget_sent(&mut self) {
-        self.sent_absorption = None;
+        // Nothing to tell again of the zero every client starts from.
+        if self.sent_absorption != 0.0 {
+            self.sent_absorption = f32::NAN;
+        }
         self.sent_flags = None;
         self.dirty = true;
     }
 }
+
+/// Shared flags.
+const INVISIBLE: i8 = 0x20;
+const GLOWING: i8 = 0x40;
 
 /// Absorption reserve the absorption effect of amplifier `amp` fills when it starts: 4 per level.
 pub(crate) fn absorption_amount(amp: i32) -> f32 {
@@ -731,6 +744,10 @@ impl Server {
                 self.life.vit.exhaust(0.005 * (amp + 1) as f32, invul);
             }
             "minecraft:absorption" => return self.life.fx.absorption > 0.0,
+            "minecraft:freezing" if self.player_can_freeze() => {
+                let v = &mut self.life.vit;
+                v.ticks_frozen = (v.ticks_frozen + 1).min(crate::inside_blocks::FREEZE_REQUIRED);
+            }
             // F07: omens (raid at the village).
             "minecraft:bad_omen" => return self.bad_omen_tick(amp),
             "minecraft:raid_omen" => return self.raid_omen_tick(),
@@ -759,7 +776,7 @@ impl Server {
             "minecraft:regeneration" => every(50),
             "minecraft:poison" => every(25),
             "minecraft:wither" => every(40),
-            "minecraft:hunger" | "minecraft:absorption" | "minecraft:bad_omen" => true,
+            "minecraft:hunger" | "minecraft:absorption" | "minecraft:bad_omen" | "minecraft:freezing" => true,
             // F07: the raid omen acts on the last tick.
             "minecraft:raid_omen" => tick_count == 1,
             "minecraft:instant_health" | "minecraft:instant_damage" | "minecraft:saturation" => tick_count >= 1,
@@ -784,11 +801,8 @@ impl Server {
         }
     }
 
-    /// Effects tick (end of the player's base tick).
+    /// Effects tick (end of the player's base tick); those of a dead player run down too.
     pub(crate) fn effects_tick(&mut self) {
-        if self.life.vit.dead {
-            return;
-        }
         let ids: Vec<String> = self.life.fx.list.iter().map(|e| e.id.clone()).collect();
         for id in ids {
             let Some(mut e) = self.life.fx.get(&id).cloned() else { continue };
@@ -846,8 +860,8 @@ impl Server {
             self.refresh_effect_particle_data(&mut values);
         }
         let a = self.life.fx.absorption;
-        if self.life.fx.sent_absorption != Some(a) {
-            self.life.fx.sent_absorption = Some(a);
+        if self.life.fx.sent_absorption != a {
+            self.life.fx.sent_absorption = a;
             values.push((17, Meta::Float(a)));
         }
         if !values.is_empty() {
@@ -952,6 +966,26 @@ impl Server {
         })
     }
 
+    /// Before the tracking pass of an open world, like the game's: the effects or the mode of the
+    /// installed player changed since the last one, their particles go with it, and whether it glows or
+    /// cannot be seen.
+    pub(crate) fn tell_changed_effects(&mut self) {
+        if !self.life.fx.dirty {
+            return;
+        }
+        self.sync_effect_data();
+        let flags = self.effect_flags();
+        self.entity_data.borrow_mut().set_shared_flags(INVISIBLE | GLOWING, flags);
+    }
+
+    /// The shared flags the effects and the mode give. A spectator is invisible whatever its effects,
+    /// like the game: other spectators see it translucent.
+    fn effect_flags(&self) -> i8 {
+        let hidden = self.game_mode == 3 || self.life.fx.has("minecraft:invisibility");
+        let glows = self.life.fx.has("minecraft:glowing");
+        (if hidden { INVISIBLE } else { 0 }) | if glows { GLOWING } else { 0 }
+    }
+
     /// Shared flags of the player entity (fire, sneaking, sprint, invisible, glowing).
     pub(crate) fn send_shared_flags(&mut self, burning: bool) {
         let mut flags = i8::from(burning) | if self.sneaking { 2 } else { 0 };
@@ -959,14 +993,7 @@ impl Server {
         if self.life.vit.sprinting {
             flags |= 8;
         }
-        // A spectator is invisible whatever its effects, like the game: other spectators see it
-        // translucent.
-        if self.game_mode == 3 || self.life.fx.has("minecraft:invisibility") {
-            flags |= 0x20;
-        }
-        if self.life.fx.has("minecraft:glowing") {
-            flags |= 0x40;
-        }
+        flags |= self.effect_flags();
         // Gliding (flag 7): the client relies on it to stop gliding on landing, and
         // a refused start sends back the current state (`resend_flags`).
         if self.proj_player.fall_flying {

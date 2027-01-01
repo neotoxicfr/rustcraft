@@ -4,8 +4,8 @@
 mod reference;
 
 use super::*;
-use rc_proto_v777::players::{InfoEntry, InfoUpdate};
-use rc_proto_v777::scores::{ScoreEvent, TeamParams};
+use rc_packets::players::{InfoEntry, InfoUpdate};
+use rc_packets::scores::{ScoreEvent, TeamParams};
 
 use crate::gui::tests_opt::{self, Env};
 

@@ -1,6 +1,6 @@
-# Debug screen (F3), debug options, F3 + … keys (26.3)
+# Debug screen (F3), debug options, F3 + … keys (26.4.1)
 
-Clean-room spec, written from a reading of the decompiled 26.3 client (kept outside the repository). In our
+Clean-room spec, written from a reading of the decompiled 26.4.1 client (kept outside the repository). In our
 own words; only data identifiers (entries, option keys, translation keys, displayed strings) are taken as is,
 because they are visible to the player or persisted.
 
@@ -100,25 +100,39 @@ Each toggle switches to custom and **saves** the file (§ 5.2).
 Nothing is drawn until the game's initial loading is finished, nor if the HUD is hidden
 (F1) **unless** a screen is open, whichever it is (chat, death, dialog, book, game mode
 switcher, server packs prompt, screens outside a world); the resource loading overlay is no
-screen (`pause.rs` `f3_drawn`). Nothing either if the active list is empty (the footer
+screen (`pause.rs` `f3_drawn`). Nothing either if the active list is empty (the help
 § 2.3 is therefore only displayed if there is at least one active entry). Without a world (title
 screen, connection, loading, reconfiguration) the screen shows too, with the entries that read
 neither the world nor the player: version, frames, memory, system, GPU, settings that weigh,
-sound cache, particles, screen effects, and the empty group of the targeted entity. The network
+sound cache, particles, screen effects. The network
 charts need a connection. The F3 screen is drawn in
 its own GUI layer, above the HUD and the open screen (`hud.md`). The debug options screen
 redraws it under its background blur.
 
 ### 2.2 Collection
 
-Each active entry, in the order of § 1.3, may emit:
-- **priority line**: added on the left if the left column has **at most** as many lines as the
-  right one, otherwise on the right (alternating left, right, left…);
-- **normal line**: common queue;
-- **group lines**: added to a named group; groups keep the order of their **first**
-  appearance, and several entries may fill the same group (in their call order). A group may be
-  created empty (target entry without a target): it still counts in the split below, but emits
-  nothing.
+Each active entry, in the order of § 1.3, may write:
+- a **priority line**: added on the left if the left has **at most** as many lines as the right,
+  otherwise on the right (alternating left, right, left…);
+- in a titled **group**, a **fact** (name, value), a **line**, or a **drawing**. Several entries may
+  write in the same group, in their call order; groups keep the order of their first appearance.
+
+| Group | Title | Accent | Preferred side |
+|---|---|---|---|
+| position | `Position` | `FFFFFF` | left |
+| memory | `Memory` | `FF9B00` | right |
+| system | `System Specs` | `FF0000` | right |
+| impactors | `Performance Impactors` | `00FF00` | right |
+| light | `Light` | `FFFF00` | — |
+| block | `Looking At Block` | `CC00FF` | — |
+| fluid | `Looking At Fluid` | `FFCC00` | — |
+| entity | `Looking At Entity` | `00FFCC` | — |
+| rendering | `Chunk Rendering` | `F0B0A0` | — |
+| heightmap | `Heightmap` | `00AAFF` | — |
+| generation | `Chunk Generation` | `99FFAA` | — |
+| spawns | `Entity Spawn Counts` | `FF4444` | — |
+| misc | none | none | — |
+| help | `Help` | none | — |
 
 The "server" values only exist in singleplayer (integrated server); in multiplayer the "server
 chunk" is always absent. In singleplayer they come from `rc_sim::debug_report`: while one of the
@@ -133,26 +147,28 @@ Reals (`%.Nf` of the game): rounding **half up** on the shortest decimal digits 
 single-precision value widened to double first), e.g. `%.0f` of 2.5 = `3`, where Rust's `{:.N}`
 rounds the exact binary value half to even (`java_fixed`).
 
-### 2.3 Column assembly
+### 2.3 Help and columns
 
-In order:
-1. If the left column (priority lines) is non-empty, an empty line is added to it; likewise on the
-   right.
-2. Normal lines (n): `m = (n + 1) / 2`; the first `m` on the left then an empty line; the
-   following ones on the right then an empty line only if there was at least one.
-3. Groups (g, empty ones included): `m = (g + 1) / 2`; the group of index `i < m` goes on the left,
-   otherwise on the right; each non-empty group is followed by an empty line.
-4. If the overlay is visible, footer on the left: an empty line, then
-   - `Debug charts: [M+1] Profiler <state>; [M+2] <fps> <state>;`
-   - `[M+3] <network> <state>; [M+4] Lightmap <state>`
-   - `To edit: press [M+F6]`
+The misc group goes after all the others. If the overlay is visible, the help group follows it:
+- `Debug charts: [M+1] Profiler <state>; [M+2] <fps> <state>;`
+- `[M+3] <network> <state>; [M+4] Lightmap <state>`
+- `To edit: press [M+F6]`
 
-   where `[M+X]` = `[` + translated name of the modifier key + `+` (omitted if it is not
-   assigned) + translated name of the action key + `]` (current keys, e.g. `[F3+2]`);
-   `<state>` = `visible` / `hidden`; `<fps>` = `fps + tps` in singleplayer, `fps` otherwise; `<network>` =
-   `Ping` in singleplayer, `Bandwidth + Ping` otherwise.
+where `[M+X]` = `[` + translated name of the modifier key + `+` (omitted if it is not assigned) +
+translated name of the action key + `]` (current keys, e.g. `[F3+2]`); `<state>` = `visible` /
+`hidden`; `<fps>` = `fps + tps` in singleplayer, `fps` otherwise; `<network>` = `Ping` in
+singleplayer, `Bandwidth + Ping` otherwise.
 
-Empty lines occupy a row but are not drawn.
+Each column starts at y = 2, under its priority lines (and 9 empty pixels) if it has any; each group
+takes its height and 9 empty pixels. Empty groups are left out. A column whose next group would
+start at or past the bottom of the screen is full. In order:
+1. the groups drawn on the previous frame, in the same column and in the same order, while that column
+   is not full: a group that grows does not make the others change sides;
+2. the groups that prefer a side, unless that column is full;
+3. the others: on the left if it is strictly shorter than the right and not full, otherwise on the
+   right if it is not full, otherwise not drawn.
+
+The columns are forgotten when the active list changes and when the screen is not shown.
 
 ### 2.4 Scale
 
@@ -169,70 +185,66 @@ also applies to the charts, the lightmap and the pie chart.
 
 ### 2.5 Drawing
 
-- Line height 9, margin 2 at the top, left and right.
-- Line `i`: `y = 2 + 9·i`, `x = 2` on the left, `x = L − 2 − width` on the right (L = virtual
-  width of § 2.4).
-- Background per non-empty line: rectangle `[x − 1, y − 1] → [x + width + 1, y + 8]`, colour
-  `0x90505050`. All the backgrounds of a column are drawn before all its texts.
-- Text `0xFFE0E0E0`, **without shadow**. The `§` codes present in the strings (underline,
-  green/red of properties, red of the GPU) apply normally.
-
-### 2.6 Example (multiplayer, `default` profile, F3 open, nothing targeted)
-
-Call order: `3d_crosshair` (nothing), `fps` (priority → left), `game_version`
-(priority → right), `memory` (group "memory"), `player_position` (group "position"),
-`player_section_position` (group "position"), `simple_performance_impactors` (3 normal),
-`system_specs` (group "system"), `tps` (normal).
-
-Left: fps; empty; `B: 2`; `Filtering: None`; empty; 3 memory lines; empty; 6 position lines
-(XYZ, Block, Chunk, Facing, dimension, Section-relative); empty; empty; footer.
-Right: version; empty; `Terrain Rendering: …`; server line; empty; 6 system lines; empty.
+- Width of a group: the widest of its lines, of its title + 3, of its drawings, and of its facts (the
+  widest name + 5 + the value). `x = 3` on the left, `x = L − 3 − width` on the right (L = virtual
+  width of § 2.4). Height: 9 per fact, per line and for a title, plus its drawings.
+- Title: background `0x90303030` over `[x − 1, y − 1] → [x + width + 1, y + 8]`, white text at
+  `x + 3`. The rest of the group has one background, `0x90505050`, down to 1 pixel under it.
+- Accent: opaque stroke one pixel wide against the edge of the screen, over the height of the group
+  (1 more above and below).
+- Facts: the names, `0xFFE0E0E0`, end on the same column and are followed by `:`; the values start 5
+  pixels further. A value has parts in white (what is measured) and the rest in `0xFFD0D0D0`.
+- Then the lines, `0xFFE0E0E0`, 2 pixels lower if there are facts, then the drawings.
+- Text **without shadow**. The `§` codes present in the strings apply normally.
 
 ---
 
 ## 3. Text entries
 
-"Type" column: P = priority, N = normal, G(x) = group x. "Reduced" column: yes = stays
-displayed with reduced info. "Singleplayer only" = produces nothing for us.
+"Group" column: P = priority line, otherwise the group of § 2.2. "Reduced" column: yes = stays
+displayed with reduced info. "Singleplayer only" = writes nothing on another server. In the formats
+below, a fact is `Name: value`.
 
-| Identifier | Type | Reduced | Condition |
+| Identifier | Group | Reduced | Condition |
 |---|---|---|---|
 | `game_version` | P | yes | always |
 | `fps` | P | yes | always |
-| `tps` | N | yes | connection and world present |
-| `memory` | G(memory) | yes | always |
-| `detailed_memory` | G(memory) | yes | always |
-| `system_specs` | G(system) | yes | always |
-| `gpu_utilization` | N | yes | always |
-| `simple_performance_impactors` | N ×2 or 3 | yes | always |
-| `chunk_render_stats` | N | yes | view area exists |
-| `entity_render_stats` | N | yes | world present |
-| `chunk_source_stats` | N | yes | world present |
-| `sound_cache` | N | yes | always |
-| `player_section_position` | G(position) | yes | camera entity present |
-| `player_position` | G(position) | no | camera entity present |
-| `player_speed` | G(position) | no | camera entity present |
-| `looking_at_block_state` / `_tags` | G(looking_at_block) | no | block targeted |
-| `looking_at_fluid_state` / `_tags` | G(looking_at_fluid) | no | fluid targeted |
-| `looking_at_entity` / `_tags` | G(looking_at_entity) | no | entity targeted |
-| `light_levels` | G(light) | no | camera and world |
-| `heightmap` | G(heightmaps) | no | camera, world and client chunk |
-| `biome` | N | no | feet within the buildable height |
-| `local_difficulty` | N | no | **singleplayer only** |
-| `day_count` | N | no | world present |
-| `entity_spawn_counts` | N | no | **singleplayer only** |
-| `chunk_generation_stats` | G(chunk_generation) | no | **singleplayer only** |
-| `sound_mood` | N | no | player present |
-| `post_effects` | N | no | at least one active effect |
-| `particle_render_stats` | N | no | always |
+| `tps` | misc | yes | connection and world present |
+| `memory`, `detailed_memory` | memory | yes | always |
+| `system_specs` | system | yes | always |
+| `gpu_utilization` | misc | yes | always |
+| `simple_performance_impactors` | impactors | yes | always |
+| `chunk_render_stats` | rendering | yes | view area exists |
+| `chunk_section_status` | rendering | no | world present |
+| `entity_render_stats` | misc | yes | world present |
+| `chunk_source_stats` | impactors | yes | world present |
+| `sound_cache` | misc | yes | always |
+| `lightmap_texture` | light | yes | world present |
+| `player_section_position` | position | yes | camera entity present |
+| `player_position`, `player_speed` | position | no | camera entity present |
+| `looking_at_block_state` / `_tags` | block | no | block targeted |
+| `looking_at_fluid_state` / `_tags` | fluid | no | fluid targeted |
+| `looking_at_entity` / `_tags` | entity | no | entity targeted |
+| `light_levels` | misc | no | camera and world |
+| `heightmap` | heightmap | no | camera, world and client chunk |
+| `biome` | position | no | feet within the buildable height |
+| `local_difficulty` | misc | no | **singleplayer only** |
+| `day_count` | misc | no | world present |
+| `entity_spawn_counts` | spawns | no | **singleplayer only** |
+| `chunk_generation_stats`, `chunk_load_status` | generation | no | **singleplayer only** |
+| `sound_mood` | misc | no | player present |
+| `post_effects` | misc | no | at least one active effect |
+| `particle_render_stats` | impactors | no | always |
 
-The renderer entries (§ 4) are all "no" (hidden with reduced info).
+The renderer entries (§ 4) are all "no" (hidden with reduced info). `environment_attribute` and
+`visualize_environment_attribute` (F3+5) are only allowed in a development build: neither shown nor
+listed (§ 5), kept in the file like any unknown entry.
 
 ### 3.1 Version — `game_version`
 
 `Minecraft <version name> (<launched version>/<client brand>)`, e.g.
-`Minecraft 26.3 (26.3/vanilla)`. Version name = `26.3`; launched version = value passed by the
-launcher (for us: `26.3`); client brand = `vanilla` (implementation choice: keep
+`Minecraft 26.4.1 (26.4.1/vanilla)`. Version name = `26.4.1`; launched version = value passed by the
+launcher (for us: `26.4.1`); client brand = `vanilla` (implementation choice: keep
 `vanilla`, which is also the brand announced to the server, or announce `rustcraft` everywhere
 consistently).
 
@@ -253,43 +265,42 @@ consistently).
 
 ### 3.3 Server — `tps`
 
-Multiplayer: `"<server brand>" server<state>, <tx> tx, <rx> rx`, e.g.
-`"Paper" server, 12 tx, 85 rx`.
+`Server` in multiplayer: `"<server brand>"<state>`, e.g. `"Paper"`; `Packets`: `<tx> tx, <rx> rx`.
 - Brand: last value received on the `minecraft:brand` channel (`null` if never received).
 - `<state>`: ` (frozen - stepping)` if the world advances step by step, ` (frozen)` if it is frozen,
   otherwise empty (tick-rate state received from the server).
 - `<tx>`/`<rx>`: smoothed averages of the **packets** sent/received per second, `%.0f`. Every
   20 iterations of the network loop (1 s): `avg = 0.25·count + 0.75·avg`, then count reset to 0.
 
-Singleplayer: `Integrated server @ <ms>/<target> ms<state>, <tx> tx, <rx> rx`: smoothed tick
+`Server` in singleplayer: `Integrated @ <ms>/<target> ms<state>`: smoothed tick
 duration `%.1f`, target = milliseconds per tick `%.1f`; while the integrated server sprints
 (`/tick sprint`), `<state>` = ` (sprinting)` and `<target>` = `-`.
 
 ### 3.4 Memory — `memory`, `detailed_memory` (group "memory")
 
-JVM values. `memory` emits 3 lines:
-- `Mem: <p>% <u>/<m>MiB` with `%2d%%` and `%03d` (e.g. `Mem: 23% 941/4096MiB`); u = used,
+JVM values. `memory` writes 3 facts:
+- `Used: <p>% <u>/<m>MiB` with `%2d%%` and `%03d` (e.g. `Used: 23% 941/4096MiB`); u = used,
   m = maximum allowed, p = u·100/m as an integer;
-- `Allocation rate: <r>MiB/s` (`%03d`): recomputed at most every 500 ms; if no garbage
+- `Alloc rate: <r>MiB/s` (`%03d`): recomputed at most every 500 ms; if no garbage
   collector has run since the previous measurement, `r = (u − u_prev) / Δt` rounded, otherwise the
   previous value is kept;
 - `Allocated: <p>% <a>MiB`: a = memory reserved by the JVM, p = a·100/m.
 
-`detailed_memory` emits 2 lines, **before** those of `memory` (alphabetical order):
-`Memory (heap): i=%03dMiB u=%03dMiB c=%03dMiB m=%03dMiB` then the same with `non-heap`
+`detailed_memory` writes 2 facts, **before** those of `memory` (alphabetical order):
+`Heap: i=%03dMiB u=%03dMiB c=%03dMiB m=%03dMiB` then the same named `Non-heap`
 (initial, used, committed, maximum). MiB = bytes / 1024 / 1024 truncated.
 
 **Implementation choice (native client)** — keep the formats, change the source:
-- `Mem`: u = live bytes counted by our global allocator (atomic counter), m = total physical
+- `Used`: u = live bytes counted by our global allocator (atomic counter), m = total physical
   memory of the machine;
-- `Allocation rate`: bytes allocated (cumulative, not net) per second, 500 ms window;
+- `Alloc rate`: bytes allocated (cumulative, not net) per second, 500 ms window;
 - `Allocated`: committed memory of the process ("commit" / private working set);
-- `detailed_memory`: `heap` = Rust allocator, `non-heap` = GPU memory allocated by the rendering
+- `detailed_memory`: `Heap` = Rust allocator, `Non-heap` = GPU memory allocated by the rendering
   engine (wgpu allocation report); fields without an equivalent set to 0.
 
 ### 3.5 System — `system_specs` (group "system")
 
-Six lines:
+Four facts (five on Windows), then two lines:
 1. `Java: <Java version>` — **choice**: `Rust: <compiler version>` (e.g. `Rust: 1.99.0`),
    same place.
 2. `CPU: <n>x <name>`: number of logical processors and commercial name, multiple spaces reduced
@@ -301,9 +312,12 @@ Six lines:
    (lowercase, no padding).
 4. `Window: <w>x<h> (<d>x pixel density)`: size of the window in screen coordinates, density
    `%.2f` (buffer pixels / screen coordinates).
-5. `<GPU name><type>`: type ` (iGPU)` integrated, ` (dGPU)` discrete, ` (vGPU)` virtual,
+5. Windows only, `DXGI: On` or `Off`: the frames go through that API. **Choice**: `On` with our DX12
+   backend, `Off` with Vulkan, which presents by itself (the game's option of a Vulkan image
+   presented through DXGI has no equivalent here; its value stays in options.txt).
+6. `<GPU name><type>`: type ` (iGPU)` integrated, ` (dGPU)` discrete, ` (vGPU)` virtual,
    ` (software)` processor, empty otherwise (direct correspondence with the wgpu adapter type).
-6. `<backend> <driver>`: name of the API (`Vulkan`, `DX12`…) then the **first line** of the
+7. `<backend> <driver>`: name of the API (`Vulkan`, `DX12`…) then the **first line** of the
    driver description, not trimmed. Vulkan: `<API major.minor.patch> <driver name> <driver
    info>` (API version of the device, e.g. `Vulkan 1.3.289 NVIDIA 566.36`). DX12 (no game
    equivalent): driver name and information, trimmed. The same texts fill "Graphics Backend",
@@ -311,46 +325,46 @@ Six lines:
 
 ### 3.6 GPU — `gpu_utilization`
 
-`GPU: <n>%` with n = GPU time of the last measured frame / CPU duration of that frame × 100,
-rounded. Above 100: `GPU: ` then `§c100%` (red). The measurement (GPU timing query)
+`GPU Utilization: <n>%` with n = GPU time of the last measured frame / CPU duration of that frame × 100,
+rounded. Above 100: `100%` in red. The measurement (GPU timing query)
 is only made if the entry is active; otherwise the value is reset to 0. Native equivalent:
 wgpu timestamp queries around the frame (implementation choice; if not supported,
-display `GPU: 0%`).
+display `0%`).
 
 ### 3.7 Settings that weigh — `simple_performance_impactors`
 
-1. `<transp><clouds>B: <radius>`: `improved-transparency ` if the option is active; clouds
-   `fast-clouds ` / `fancy-clouds ` / nothing if disabled; biome blend radius (0–7).
-   E.g. `fancy-clouds B: 2`.
-2. `Filtering: <name>` with the translated label (`None`, `RGSS`, `Anisotropic`); if anisotropic:
-   `Filtering: Anisotropic <k>x` (k = effective level).
-3. `Terrain Rendering: multidrawindirect` or `naive` depending on the section drawing path.
-   **Choice**: `multidrawindirect` if our terrain rendering uses multi-draw indirect,
-   otherwise `naive`.
+- `OIT`: improved transparency, `On` / `Off`; `Clouds`: `Off` / `Fast` / `Fancy`; `Biome Blend`:
+  radius (0–7);
+- `Filtering`: translated label (`None`, `RGSS`, `Anisotropic`), followed for the last one by
+  ` <k>x` (k = effective level);
+- `Multi-draw`: `On` if the terrain is drawn by indirect multi-draws, otherwise `Off`.
 
 ### 3.8 Rendering statistics
 
-- `chunk_render_stats`: `C: <rendered>/<total> <s>D: <dist>, pC: <queue>, aB: <free>`
-  (`pC` as `%03d`, `aB` as `%02d`). rendered = sections visible this frame having at least one
-  non-empty layer; total = number of sections of the view area; `<s>` = `(s) ` if the smart
-  section sorting is active (true by default); dist = effective render distance;
-  queue = sections waiting to be compiled; free = compile buffers available.
-  E.g. `C: 412/9248 (s) D: 12, pC: 000, aB: 07`.
-- `entity_render_stats`: `E: <rendered>/<total>, SD: <simulation distance>` (entities whose
-  render state was extracted this frame / entities of the client world; SD received from the server).
-- `chunk_source_stats`: `Chunks[C] W: <capacity>, <loaded> E: <entities>,<sections>,<chunks>`:
-  capacity = number of cells of the client chunk array (square grid of the view distance),
-  loaded = chunks present; then the entities known, the local player among them, the sections
-  holding some, and the chunks where entities are active, that is all those loaded (separated by
-  commas **without spaces**). In singleplayer a second line follows,
-  `Chunks[S] W: <chunks> E: <a>,<b>,<c>,<d>,<e>,<f>,<g>`: chunks the server holds, those on their
-  way included; entities known; entities visible; sections holding some; chunks whose entities are
-  loaded or loading; chunks where they are visible; loads received and not handled yet; chunks to
-  unload. Differences: our server reads and puts away the entities of a chunk within one tick, so
-  the last two are always 0, d counts the chunks in memory and e those of them at level 33 or
-  less; the chunks held are counted from the tickets of the players and of the forced chunks.
-- `particle_render_stats`: `P: <number of live particles>`.
-- `post_effects`: `Post: <id1>, <id2>` (post-processing effects applied to the last frame drawn, in
+- `chunk_render_stats`: `Chunk Sections: <rendered> / <total>` (sections visible this frame having at
+  least one non-empty layer / all those of the view area, whose side is 2 × the distance + 1);
+  `Culling: off` only while the smart section sorting is off; `View Distance` (effective); `Queued`
+  (sections waiting to be compiled); `Avail Buffers` (compile buffers available).
+- `chunk_section_status`: map of the columns of the view area, x to the right and z down, one cell of 3
+  pixels per column, 2 apart, with a white border of 1 pixel if one of its sections is seen this frame.
+  Green: a section has something to draw; yellow: a mesh is to come; red: chunk not received; black
+  otherwise. Difference: the game's pink of a column still without light does not exist here, light
+  comes with the chunk.
+- `entity_render_stats`: `Entities: <rendered> / <total>` (entities whose render state was extracted
+  this frame / entities of the client world); `Simulation Distance` (received from the server).
+- `chunk_source_stats`: `Client Chunks: <loaded> loaded (<capacity> max)`: capacity = number of cells
+  of the client chunk array (square grid of the view distance); `Client Entities: <entities> in
+  <sections> sections (<chunks> ticking chunks)`: entities known, the local player among them,
+  sections holding some, chunks where entities are active, that is all those loaded. In singleplayer
+  two more, `Server Chunks: <chunks> loaded` (those on their way included) and
+  `Server Entities: <a>,<b>,<c>,<d>,<e>,<f>,<g>`: entities known; entities visible; sections holding
+  some; chunks whose entities are loaded or loading; chunks where they are visible; loads received and
+  not handled yet; chunks to unload. Differences: our server reads and puts away the entities of a
+  chunk within one tick, so the last two are always 0, d counts the chunks in memory and e those of
+  them at level 33 or less; the chunks held are counted from the tickets of the players and of the
+  forced chunks.
+- `particle_render_stats`: `Particles: <number of live particles>`.
+- `post_effects`: `Post Effects: <id1>, <id2>` (post-processing effects applied to the last frame drawn, in
   their order, e.g. `minecraft:spider` when spectating a spider); nothing if none.
 
 ### 3.9 Position — "position" group
@@ -364,16 +378,17 @@ display `GPU: 0%`).
    `south`, `west`, `east`, from the yaw: `floor(yaw/90 + 0.5) & 3` → south, west, north,
    east), text `Towards negative Z` / `Towards positive Z` / `Towards negative X` /
    `Towards positive X`, then yaw and pitch brought into [−180, 180).
-5. `<dimension> FC: <n>`: dimension identifier (e.g. `minecraft:overworld`), n = forced
-   chunks of the integrated server (`/forceload`), **always 0** in multiplayer.
+5. `Dimension: <identifier>` (e.g. `minecraft:overworld`).
+6. `Forced Chunks: <n>`: chunks forced on the integrated server (`/forceload`), only if there are any
+   (never in multiplayer).
 
-`player_section_position`: `Section-relative: %02d %02d %02d` (x & 15, y & 15, z & 15 of the feet
+`player_section_position`: `Section-Relative: %02d %02d %02d` (x & 15, y & 15, z & 15 of the feet
 block).
 
 `player_speed`: `Speed: %.3f blocks/tick` = 3D norm of the camera entity's displacement between
 its last two ticks (if it has a controlling player passenger: that player's speed).
 
-Order within the group (alphabetical by entry): lines of `player_position`, then
+Order within the group (alphabetical by entry): `Biome` (§ 3.11), facts of `player_position`, then
 `player_section_position`, then `player_speed`.
 
 ### 3.10 Targeted target
@@ -387,51 +402,57 @@ range; two casts: without fluids (block) and stopped by any fluid, source or not
 fluid (1 under the same fluid, otherwise amount / 9); the nearer of the outline and the fluid box
 counts, the outline on a tie. Nothing if the ray does not hit a block.
 
-- `looking_at_block_state` (group "looking_at_block"):
-  `§n` + `Targeted Block: x, y, z` (underlined), then the block identifier
-  (`minecraft:oak_stairs`), then one line per property **sorted by name**:
-  `<name>: <value>`; true boolean value preceded by `§a` (green), false by `§c` (red).
+- `looking_at_block_state`: `Coordinates: x, y, z`, `Type: <identifier>` (`minecraft:oak_stairs`),
+  then one fact per property, **sorted by name**; a true value is green (`0x00FF00`), a false one red
+  (`0xFF0000`).
 - `looking_at_block_tags`: one line `#<tag>` per block tag
   (e.g. `#minecraft:mineable/axe`), from the tags received from the server.
-- `looking_at_fluid_state` / `_tags` (group "looking_at_fluid"): same with
-  `Targeted Fluid: x, y, z`, the fluid identifier (`minecraft:empty` if the hit block has no
-  fluid), its properties (`falling`, `level`), its tags.
-- `looking_at_entity` (group "looking_at_entity"): if an entity is under the crosshair (same
-  entity as in `targeting.md`, interaction range): `§nTargeted Entity`, then the type
-  identifier (`minecraft:pig`). `looking_at_entity_tags`: `#<tag>` per tag of the type.
+- `looking_at_fluid_state` / `_tags`: same with the fluid: its identifier (`minecraft:empty` if the hit
+  block has no fluid), its properties `source` and `level` (1 to 8; 8 for a source and for falling
+  fluid), its tags.
+- `looking_at_entity`: if an entity is under the crosshair (same entity as in `targeting.md`,
+  interaction range): `Coordinates: %.2f, %.2f, %.2f`, `Type: <identifier>` (`minecraft:pig`).
+  `looking_at_entity_tags`: `#<tag>` per tag of the type.
 
 The "server" states (development flag) are not concerned.
 
 ### 3.11 Environment
 
-- `light_levels` (group "light"): `Client Light: <raw> (<sky> sky, <block> block)` at the feet
+- `light_levels`: `Light: <raw> (<sky> sky, <block> block)` at the feet
   block; raw = max(sky, block) (sky darkening ignored); values from the client light engine
   (`lighting.md`).
-- `heightmap` (group "heightmaps"): two lines at the feet's (x, z):
-  `CH S: <a> M: <b> ML: <c>` (maps sent to the client: world surface, motion blocking,
-  blocking without leaves; value = y of the **highest block taken**, one below the first free
-  height stored by the map) and `SH S: <s> O: <o> M: <m> ML: <ml>` (server maps of the feet
-  chunk, same reading: world surface, ocean floor, motion blocking, without leaves), `??` for each
-  value while the server chunk is not loaded, always in multiplayer.
+- `lightmap_texture`: § 7.6.
+- `heightmap`: at the feet's (x, z), y of the **highest block taken** (one below the first free height
+  stored by the map), in this order: `(WG) Surface`, `Surface`, `(WG) Ocean Floor`, `Ocean Floor`,
+  `Motion`, `Motion (w/o Leaves)`. `Surface` and the two `Motion` are sent to the client: its value, or
+  `<c> (client), <s> (server)` if the server chunk is loaded and differs. The others are the server's
+  alone, empty without its chunk (always in multiplayer). The `(WG)` maps no longer exist in a finished
+  chunk: worked out from its blocks, they show the same as the two after them. Difference: the game
+  works them out once and does not follow the changes made to the blocks afterwards.
 - `biome`: `Biome: <identifier>` (e.g. `minecraft:plains`) at the feet block, only if its y
   is within the buildable height; `[unregistered …]` for a biome without a key.
-- `day_count`: `Day #<n>` = total ticks of the Overworld day clock / period (24,000),
-  truncated; the line only exists if the `overworld_day` timeline exists in the received
+- `day_count`: `Day: <n>` = total ticks of the Overworld day clock / period (24,000),
+  truncated; the fact only exists if the `overworld_day` timeline exists in the received
   registries.
-- `sound_mood`: `Sounds: <a>/<A> + <b>/<B> (Mood <m>%)`: point sources used/max,
+- `sound_mood`: `Sounds: <a>/<A> static + <b>/<B> streaming`: point sources used/max,
   streaming sources used/max (`sounds.md` § 3.5, e.g. 247 and 8; a sound gives its source back at
-  the tick after its end), ambient mood × 100 rounded (0 if the dimension has no biome ambience handler);
-  without an audio output `0/0 + 0/0`.
-- `sound_cache`: `Sound cache: <n> buffers, <t> MiB` (decoded buffers in cache, size rounded
+  the tick after its end; all 0 without an audio output); `Mood: %.2f%%`: ambient mood × 100 (0 if the
+  dimension has no biome ambience handler).
+- `sound_cache`: `Sound Cache: <n> buffers, <t> MiB` (decoded buffers in cache, size rounded
   **up** to the MiB).
 - Singleplayer only (nothing in multiplayer):
   - `local_difficulty`: `Local Difficulty: %.2f // %.2f` (effective difficulty, special
     multiplier) at the feet block, only if the server chunk is loaded and the feet within the
     build height;
-  - `entity_spawn_counts`: `SC: <n>, MO: …, C: …, AM: …, AX: …, UWC: …, WC: …, WA: …, MI: 0`: spawn
-    chunk count and mobs per category of the last natural spawn pass of the dimension (counts
-    after that pass's spawns; misc never counted); nothing before the first pass;
-  - `chunk_generation_stats`: generator lines (biome builder).
+  - `entity_spawn_counts`: `Chunks` (spawn chunks), then mobs per category `Monsters`, `Creatures`,
+    `Ambients`, `Axolotls`, `UG Water Creatures`, `Water Creatures`, `Water Ambients`, `Misc` (always
+    0), as of the last natural spawn pass of the dimension (counts after that pass's spawns); nothing
+    before the first pass;
+  - `chunk_generation_stats`: at the feet block, the labelled functions listed by the noise settings
+    of the dimension (`debug_functions` of the data: `Final Density`…, `%.3f`), then, with a biome
+    source by climate, `(BB) Peaks/Valleys`, `(BB) Continents`, `(BB) Erosion`, `(BB) Temperature`,
+    `(BB) Humidity`, then `Blending: Old` in a chunk of the old generation;
+  - `chunk_load_status`: map of the chunks the server holds (§ 8.7).
 
 ---
 
@@ -444,7 +465,7 @@ The "server" states (development flag) are not concerned.
 | `3d_crosshair` | 3D crosshair instead of the 2D one (§ 8.3) | default profile |
 | `chunk_section_paths`, `chunk_section_octree`, `chunk_section_visibility` | section sorting diagnostics | options screen |
 | `visualize_water_levels`, `visualize_heightmap`, `visualize_collision_boxes`, `visualize_entity_supporting_blocks`, `visualize_block_light_levels`, `visualize_sky_light_levels`, `visualize_solid_faces`, `visualize_sky_light_sections` | 3D development visualisations | options screen |
-| `visualize_chunks_on_server` | map of the integrated server's chunks | singleplayer only |
+| `visualize_chunks_on_server` | levels of the integrated server's chunks | singleplayer only |
 
 All those of the options screen are reachable by the player, hence to be reproduced. Done: the
 first three, the eight `visualize_*` (§ 8.4), `chunk_section_paths` and
@@ -569,20 +590,20 @@ red `§c` for warnings) + space + text (white). See `chat.md`.
 | L | `profiling` | starts a 10 s profiling, or stops it if running | `debug.profiling.start` "Profiling started for 10 seconds. Use F3 + L to stop early"; at the end `commands.debug.stopped` (duration `%.2f` s, ticks, ticks/s `%.2f`) and `debug.profiling.stop` "Profiling ended. Saved results to %s" (underlined clickable path) |
 | C | `copyLocation` | copies `/execute in <dimension> run tp @s %.2f %.2f %.2f %.2f %.2f` (x, y, z, yaw, pitch **not wrapped**); ignored without a player or with reduced info | `debug.copy_location.message` "Copied location to clipboard" |
 | C (held) | `crash` | see § 6.6 | |
-| V | `dumpVersion` | version info in the chat | `debug.version.header` "Client version info:" then the `commands.version.*` lines (id, name, data, series, protocol `777 (0x309)`, build_time, pack.resource, pack.data, stable/unstable) |
+| V | `dumpVersion` | version info in the chat | `debug.version.header` "Client version info:" then the `commands.version.*` lines (id, name, data, series, protocol `779 (0x30b)`, build_time, pack.resource, pack.data, stable/unstable) |
 | 1 | `profilingChart` | toggles the profiler pie chart | none |
 | 2 | `fpsCharts` | toggles the frame charts (+ tick) | none |
 | 3 | `networkCharts` | toggles the network charts | none |
-| 4 | `lightmapTexture` | toggles the lightmap preview | none |
+| 4 | `lightmapTexture` | entry `lightmap_texture`: `inOverlay` and overlay opened if it is not shown, otherwise `never` | none |
 | X | `improvedTransparency` | toggles `improvedTransparency`, saves | `debug.improvedTransparency.on/off` "Improved transparency: enabled/disabled" |
 
-**F3+Q no longer exists** in 26.3: the `debug.*.help` and `debug.help.*` strings are present
+**F3+Q no longer exists**: the `debug.*.help` and `debug.help.*` strings are present
 in the language but no key displays them. Do not implement it.
 
-Chart toggles (1–4): if the overlay is hidden, the toggle **forces** the chart to be displayed
+Chart toggles (1–3): if the overlay is hidden, the toggle **forces** the chart to be displayed
 (and opens the overlay); if the overlay is visible, it inverts the state. The frame charts (2),
-network charts (3) and lightmap (4) are **mutually exclusive** (enabling one switches off the
-other two); the pie chart (1) is independent. A chart is only drawn if the overlay is
+network charts (3) are **mutually exclusive** (enabling one switches off the
+other); the pie chart (1) is independent. A chart is only drawn if the overlay is
 visible; its state is remembered during the session. While the pie chart is displayed, the
 digits 0–9 **without** a modifier navigate the profiler tree (0 = parent).
 
@@ -716,7 +737,7 @@ frame charts are displayed; the server only answers players having the required 
   returned time, computed when the main thread processes the answer (start of the next frame),
   hence frame wait included.
 - Singleplayer: the integrated server answers on its I/O thread, without waiting for its tick
-  (≈ 0 ms); only the ping is shown (no bandwidth), footer `Ping`, and
+  (≈ 0 ms); only the ping is shown (no bandwidth), help `Ping`, and
   `fps + tps` for F3+2.
 - Scale: top = 500 ms (`round(ms × 60 / 500)`). Colours: 0 green, 250 yellow, 500 red.
   Label `500 ms`. Text `%d ms`.
@@ -733,9 +754,8 @@ frame charts are displayed; the server only answers players having the required 
 
 ### 7.6 Lightmap (F3+4)
 
-Lightmap texture (16×16) displayed at 64×64, nearest filtering, at the bottom
-right: `x = L − 66`, `y = H − 66`, opaque black frame of 1 around it; image flipped
-vertically (v from 1 to 0).
+Entry `lightmap_texture`: lightmap texture (16×16) drawn at 64×64 in the "light" group, nearest
+filtering, flipped vertically (sky 15 at the top), without a frame.
 
 ### 7.7 Profiler pie chart (F3+1)
 
@@ -809,7 +829,7 @@ nearest) and floating text facing the camera (interface glyphs, `scale / 16` blo
 0.32 by default, centred, descending from its point, full light, no background). Depth-tested
 unless stated otherwise, drawn with the block outlines, **before** the translucent terrain
 (water in front tints them). Ordering by colour opacity: opaque strokes (alpha 255)
-write depth, then translucent ones pass without writing it (≤ test) — this is what makes the
+write depth (points never do since 26.4.1), then translucent ones pass without writing it (≤ test) — this is what makes the
 edges of the current chunk purplish where 50 % red overlays blue. Order of the kinds:
 each at its first appearance in "opaque faces, opaque lines, opaque texts, faces,
 translucent lines, texts". Lines shrunk towards the camera by (1 − 1/256)(1 − 1/4096), faces
@@ -932,11 +952,11 @@ sorted in a tree of boxes cut in eight, made again every frame (`debug_render/oc
 - each section carries its rank in the visit, scale 4.8, green when the camera's section is within
   32 blocks of it and of every box around it, white otherwise.
 
-### 8.7 Chunks of the integrated server (`visualize_chunks_on_server`)
+### 8.7 Chunks of the integrated server (`visualize_chunks_on_server`, `chunk_load_status`)
 
 Host of a singleplayer world only (`rc_sim::debug_chunks`, `debug_render/server_chunks.rs`).
 
-- Texts over the 25 × 25 chunks around the camera, from a snapshot taken every 3 seconds, at the
+- `visualize_chunks_on_server`: texts over the 25 × 25 chunks around the camera, from a snapshot taken every 3 seconds, at the
   middle of the chunk, always in front, white, scale 2.4, the first line at 0.85 × the camera's
   height and each next one 2 blocks lower: `Client: ` (then `0n/a` if the client does not have the
   chunk); once the server has answered, `Server: null` or `Server: <level>`, then
@@ -944,8 +964,8 @@ Host of a singleplayer world only (`rc_sim::debug_chunks`, `debug_render/server_
   left out as long as there is none, and `§<n><STATE>§r`. The digit is the rank of the status (0
   `empty` to 9 `full`) or of the state (3 `ENTITY_TICKING`, 2 `BLOCK_TICKING`, 1 `FULL`, 0
   `INACCESSIBLE`), hence its colour.
-- Map in the middle of the F3 screen, between the lightmap and the pie chart: 55 × 55 chunks around
-  the player, one cell of 4 pixels per chunk, one pixel apart, in the colours of the loading screen
+- `chunk_load_status`: map in the "generation" group, 274 pixels wide: 55 × 55 chunks around the
+  player, one cell of 3 pixels per chunk, 2 apart, in the colours of the loading screen
   (black without a status), over a red square of 6 pixels at the player's chunk. Difference: the
   corners of the player's square stay black, our server loads the circle the player is sent where
   the game loads the whole square.
@@ -961,12 +981,12 @@ Host of a singleplayer world only (`rc_sim::debug_chunks`, `debug_render/server_
 
 | Topic | Vanilla | Proposal |
 |---|---|---|
-| `Java:` line | JVM version | `Rust: <rustc version>` |
-| `Mem` / `Allocated` / `Allocation rate` | JVM heap | global allocator counter, physical memory, committed memory of the process, raw allocation rate |
+| `Java` fact | JVM version | `Rust: <rustc version>` |
+| `Used` / `Allocated` / `Alloc rate` | JVM heap | global allocator counter, physical memory, committed memory of the process, raw allocation rate |
 | `detailed_memory` | JVM heap / non-heap | Rust allocator / wgpu GPU memory |
 | GPU % | GPU timing query | wgpu timestamp queries, 0 % if unavailable |
-| `Terrain Rendering` | MDI or naive | according to our drawing path |
-| `pC` / `aB` | compile queue / free buffers | meshing queue / available buffers of our pool |
+| `Multi-draw` | MDI or not | according to our drawing path |
+| `Queued` / `Avail Buffers` | compile queue / free buffers | meshing queue / available buffers of our pool |
 | Profiler, pie chart, F3+L | internal profiler | our measurement zones, game names (§ 7.7, 7.8); `system.txt`: our real values (no JVM fields) |
 | F3+C 10 s | real crash | written report + clean exit |
 | Client brand | `vanilla` | consistent with the one sent to the server |
@@ -987,7 +1007,7 @@ Host of a singleplayer world only (`rc_sim::debug_chunks`, `debug_render/server_
    if the keys were reassigned.
 5. SNBT of F3+I on the entity side: "pretty" form (spaces after `:` and `,`) — format detail to
    confirm against the NBT spec before implementing.
-6. `Day #`: the period (24,000) comes from the data of the `overworld_day` timeline received from the
+6. `Day`: the period (24,000) comes from the data of the `overworld_day` timeline received from the
    server; not verified whether modified servers can alter it.
 7. (Settled: § 8.4 to 8.7.)
 8. The tick charts (§ 7.3) depend on the server permission for the subscription; on a server

@@ -10,10 +10,16 @@ pub struct Cfb8 {
     piece_registers: Vec<[u8; 16]>,
 }
 
+/// Key of one direction of communication, and the register its stream starts from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamKey {
+    pub key: [u8; 16],
+    pub start: [u8; 16],
+}
+
 impl Cfb8 {
-    /// Key and initialisation vector are both equal to the shared secret.
-    pub fn new(shared_secret: &[u8; 16]) -> Self {
-        Self::starting_at(Aes128::new(&Array::from(*shared_secret)), *shared_secret)
+    pub fn new(stream: &StreamKey) -> Self {
+        Self::starting_at(Aes128::new(&Array::from(stream.key)), stream.start)
     }
 
     fn starting_at(aes: Aes128, register: [u8; 16]) -> Self {
@@ -222,6 +228,11 @@ const PIECE_MIN: usize = 4 * 1024;
 mod tests {
     use super::*;
 
+    /// The stream of `key`, starting from the key itself.
+    fn stream(key: [u8; 16]) -> StreamKey {
+        StreamKey { key, start: key }
+    }
+
     /// NIST SP 800-38A test vector, F.3.7 (CFB8-AES128.Encrypt).
     #[test]
     fn nist_vector() {
@@ -247,12 +258,12 @@ mod tests {
         let secret: [u8; 16] = core::array::from_fn(|i| (i * 7 + 3) as u8);
         let msg: Vec<u8> = (0..5000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
         let mut wire = msg.clone();
-        Cfb8::new(&secret).encrypt(&mut wire);
+        Cfb8::new(&stream(secret)).encrypt(&mut wire);
         // Various splits, including around the batch size.
         for split in [1, 15, 16, 17, 63, 64, 65, 1000, 5000] {
             let mut a = wire.clone();
             let mut b = wire.clone();
-            let (mut ca, mut cb) = (Cfb8::new(&secret), Cfb8::new(&secret));
+            let (mut ca, mut cb) = (Cfb8::new(&stream(secret)), Cfb8::new(&stream(secret)));
             for (x, y) in a.chunks_mut(split).zip(b.chunks_mut(split)) {
                 ca.decrypt(x);
                 cb.decrypt_scalar(y);
@@ -268,15 +279,15 @@ mod tests {
         for len in [17usize, 4096, 300_000, 1 << 20] {
             let msg: Vec<u8> = (0..len as u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 11) as u8).collect();
             let mut wire = msg.clone();
-            Cfb8::new(&secret).encrypt(&mut wire);
+            Cfb8::new(&stream(secret)).encrypt(&mut wire);
             // Two successive calls: the final state must chain correctly.
             let (a, b) = wire.split_at(len / 3);
             let (mut pa, mut pb) = (a.to_vec(), b.to_vec());
-            let mut c = Cfb8::new(&secret);
+            let mut c = Cfb8::new(&stream(secret));
             c.decrypt_parallel(&mut pa);
             c.decrypt_parallel(&mut pb);
             let mut s = wire.clone();
-            Cfb8::new(&secret).decrypt_scalar(&mut s);
+            Cfb8::new(&stream(secret)).decrypt_scalar(&mut s);
             assert_eq!([pa, pb].concat(), s, "length {len}");
             assert_eq!(s, msg);
         }
@@ -288,8 +299,8 @@ mod tests {
     fn decrypt_never_goes_through_the_pool() {
         let msg = pseudo_random(1 << 20, 23);
         let mut wire = msg.clone();
-        Cfb8::new(&[8; 16]).encrypt(&mut wire);
-        let mut cipher = Cfb8::new(&[8; 16]);
+        Cfb8::new(&stream([8; 16])).encrypt(&mut wire);
+        let mut cipher = Cfb8::new(&stream([8; 16]));
         cipher.decrypt(&mut wire);
         assert!(wire == msg, "decrypted stream");
         assert!(cipher.piece_registers.is_empty(), "split into pieces for the pool");
@@ -301,8 +312,8 @@ mod tests {
     fn parallel_decrypt_reuses_its_registers() {
         let msg = pseudo_random(5 << 18, 41);
         let mut wire = msg.clone();
-        Cfb8::new(&[5; 16]).encrypt(&mut wire);
-        let mut cipher = Cfb8::new(&[5; 16]);
+        Cfb8::new(&stream([5; 16])).encrypt(&mut wire);
+        let mut cipher = Cfb8::new(&stream([5; 16]));
         // Wider than any call needs: a new vector would be recognized by its capacity.
         cipher.piece_registers.reserve(1000);
         let kept = (cipher.piece_registers.as_ptr(), cipher.piece_registers.capacity());
@@ -349,14 +360,14 @@ mod tests {
         let msg = pseudo_random(1 << 20, 0x9e37_79b9_7f4a_7c15);
         let secret: [u8; 16] = core::array::from_fn(|i| (i * 11 + 5) as u8);
         let mut reference = msg.clone();
-        let mut whole = Cfb8::new(&secret);
+        let mut whole = Cfb8::new(&stream(secret));
         whole.encrypt_shifting(&mut reference);
         let mut paths: Vec<(&str, EncryptFn)> = vec![("sliding window", Cfb8::encrypt_sliding_window)];
         #[cfg(target_arch = "x86_64")]
         paths.push(("vector register", Cfb8::encrypt_vector_register));
         for (label, encrypt) in paths {
             let mut data = msg.clone();
-            let mut cipher = Cfb8::new(&secret);
+            let mut cipher = Cfb8::new(&stream(secret));
             let mut offset = 0;
             for size in chunk_sizes(msg.len()) {
                 encrypt(&mut cipher, &mut data[offset..offset + size]);
@@ -365,7 +376,7 @@ mod tests {
             assert_eq!(offset, msg.len());
             assert!(data == reference, "{label}: stream differs from the in-memory shift");
             assert_eq!(cipher.register, whole.register, "{label}: final register differs");
-            Cfb8::new(&secret).decrypt(&mut data);
+            Cfb8::new(&stream(secret)).decrypt(&mut data);
             assert!(data == msg, "{label}: does not decrypt back");
         }
     }
@@ -401,10 +412,10 @@ mod tests {
     fn bench_variants_match_shifting() {
         let msg = pseudo_random(5000, 17);
         let mut reference = msg.clone();
-        Cfb8::new(&[9; 16]).encrypt_shifting(&mut reference);
+        Cfb8::new(&stream([9; 16])).encrypt_shifting(&mut reference);
         for variant in [encrypt_u128_register, encrypt_rebuilt_register] {
             let mut data = msg.clone();
-            let mut cipher = Cfb8::new(&[9; 16]);
+            let mut cipher = Cfb8::new(&stream([9; 16]));
             for chunk in data.chunks_mut(333) {
                 variant(&mut cipher, chunk);
             }
@@ -434,7 +445,7 @@ mod tests {
             // Variants alternate inside each trial, so that a load spike hits all of them.
             for _ in 0..15 {
                 for ((_, encrypt), best) in variants.iter().zip(&mut best) {
-                    let mut cipher = Cfb8::new(&[3; 16]);
+                    let mut cipher = Cfb8::new(&stream([3; 16]));
                     let t = Instant::now();
                     for _ in 0..rounds {
                         encrypt(&mut cipher, black_box(&mut data));
@@ -457,7 +468,7 @@ mod tests {
                     for k in 0..threads {
                         s.spawn(move || {
                             let mut data = pseudo_random(1 << 20, k as u64 + 1);
-                            let mut cipher = Cfb8::new(&[k as u8; 16]);
+                            let mut cipher = Cfb8::new(&stream([k as u8; 16]));
                             for _ in 0..4 {
                                 encrypt(&mut cipher, black_box(&mut data));
                             }
@@ -476,14 +487,14 @@ mod tests {
         let secret = [7u8; 16];
         let msg: Vec<u8> = (0..1000u32).map(|i| (i * 31 % 251) as u8).collect();
         let mut whole = msg.clone();
-        Cfb8::new(&secret).encrypt(&mut whole);
+        Cfb8::new(&stream(secret)).encrypt(&mut whole);
         let mut parts = msg.clone();
-        let mut enc = Cfb8::new(&secret);
+        let mut enc = Cfb8::new(&stream(secret));
         for chunk in parts.chunks_mut(37) {
             enc.encrypt(chunk);
         }
         assert_eq!(whole, parts);
-        let mut dec = Cfb8::new(&secret);
+        let mut dec = Cfb8::new(&stream(secret));
         for chunk in parts.chunks_mut(5) {
             dec.decrypt(chunk);
         }

@@ -17,9 +17,6 @@ use rc_proto::{Error, Reader, Result};
 /// caller of the chain refuses a file of this version or older when [`tables`] gives nothing.
 pub(crate) const NEEDED_UNTIL: i32 = 1451;
 
-/// The game version this crate converts to, whose tables are read.
-const GAME: &str = "26.3";
-
 /// State numbers: block number (0 to 255) * 16 + data (0 to 15).
 const NUMBERS: usize = 4096;
 
@@ -45,7 +42,7 @@ pub(crate) struct Tables {
 pub(crate) fn tables() -> Option<&'static Tables> {
     static TABLES: OnceLock<Option<Tables>> = OnceLock::new();
     let read = || {
-        rc_data::datafix_tables(GAME, Tables::read)
+        rc_data::datafix_tables(rc_data::game::VERSION, Tables::read)
             .inspect_err(|e| eprintln!("data from before 1.13 left as it is: {e}"))
             .ok()
     };

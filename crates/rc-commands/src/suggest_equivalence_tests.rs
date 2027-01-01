@@ -196,7 +196,7 @@ pub(crate) fn with_players_and_target(d: &mut Data) {
 
 /// The five permission levels of the real tree and the version data they were read with.
 pub(crate) fn real_trees_and_version() -> (Vec<Tree>, std::sync::Arc<rc_data::VersionData>) {
-    try_real_trees_and_version().expect("26.3 version data or command tree missing")
+    try_real_trees_and_version().expect("version data or command tree missing")
 }
 
 /// [`real_trees_and_version`], `None` when the data cache or its command tree is missing (the
@@ -210,7 +210,7 @@ pub(crate) fn try_real_trees_and_version() -> Option<(Vec<Tree>, std::sync::Arc<
     while at + 4 <= bytes.len() {
         let len = u32::from_be_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize;
         let body = &bytes[at + 4..at + 4 + len];
-        let packet = rc_proto_v777::commands::read_commands(&mut rc_proto::Reader::new(body)).expect("command tree");
+        let packet = rc_packets::commands::read_commands(&mut rc_proto::Reader::new(body)).expect("command tree");
         trees.push(Tree::new(&packet));
         at += 4 + len;
     }
@@ -261,7 +261,10 @@ pub(crate) fn fingerprint(traces: &[String]) -> u64 {
 /// unknown component of an item predicate, now after its name (`*[dam`).
 /// Then by the error of data cut short, the furthest one like the game's, on 28 traces and nothing
 /// else in them (`[custom_name='`, `dust{color:[1.`).
-pub(crate) const FORMER_CORPUS_FINGERPRINT: u64 = 11_079_912_875_624_812_876;
+/// Then by the command tree and the lists of 26.4.1: with the numbers of the nodes matched one to
+/// one, only 288 traces change, by names the game adds to the lists or renames and nothing else
+/// (compared).
+pub(crate) const FORMER_CORPUS_FINGERPRINT: u64 = 15_468_714_328_528_624_140;
 
 #[test]
 fn corpus_suggestions_match_the_former_path() {

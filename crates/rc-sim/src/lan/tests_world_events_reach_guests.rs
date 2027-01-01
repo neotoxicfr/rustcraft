@@ -11,7 +11,7 @@ use super::tests_g3f05::{
     FLOOR, G, T, body, drain, feet, guest_packets, guest_ready, host_ready, id_of, ids, join, open, publish,
     server_tick, sound_id, sounds_in,
 };
-use rc_proto_v777::play::{BossEvent, BossOp, read_boss_event};
+use rc_packets::play::{BossEvent, BossOp, read_boss_event};
 
 use crate::mobs::end::fight::{Fight, Stage};
 use crate::mobs::jrand::JRand;
@@ -350,7 +350,7 @@ fn guest_wither_news(t: &T, g: &G) -> Vec<WitherNews> {
         if id_of(p) != ids.boss_event {
             return None;
         }
-        let bar = rc_proto_v777::play::read_boss_event(&mut rc_proto::Reader::new(body(p))).expect("bar read back");
+        let bar = rc_packets::play::read_boss_event(&mut rc_proto::Reader::new(body(p))).expect("bar read back");
         bar_news(&bar.op)
     };
     guest_packets(g).iter().filter_map(news).collect()

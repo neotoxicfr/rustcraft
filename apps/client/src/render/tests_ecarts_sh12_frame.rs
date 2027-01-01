@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use glam::{Mat4, Vec3};
 use rc_data::{Aabb, VersionData};
 use rc_mesh::wire::MeshJob;
-use rc_proto_v777::entity::AddEntity;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::AddEntity;
+use rc_packets::item::ItemStack;
 use rc_world::{Column, Container, LIGHT_BYTES, Section, block_index};
 use winit::dpi::PhysicalSize;
 use winit::event_loop::EventLoop;
@@ -147,7 +147,7 @@ impl View {
             fog,
             sky: [0.3, 0.5, 1.0, 1.0],
             dome: !self.end && shows("sky"),
-            disc: false,
+            occluder: None,
             bodies,
             far: 512.0,
             render_distance: COLUMNS,
@@ -220,7 +220,7 @@ impl Blocks {
             Section {
                 non_empty: states.iter().filter(|state| **state != 0).count() as i16,
                 blocks: Container::pack(&states, 4, 8, direct_bits),
-                biomes: Container::pack(&[0; 64], 1, 3, 6),
+                biomes: Container::pack(&[0; 4096], 1, 8, 6),
             }
         };
         let layers = SECTIONS as usize + 2;
@@ -262,11 +262,11 @@ struct Stage {
 
 impl Stage {
     fn new(window: Arc<winit::window::Window>, gpu: crate::gpu_backend::GpuContext, folder: &Path) -> (Stage, OfAPack) {
-        let data = Arc::new(rc_data::load_or_prepare("26.3", |_| {}).expect("26.3 data"));
+        let data = Arc::new(rc_data::load_or_prepare(rc_data::game::VERSION, |_| {}).expect("game data"));
         let lang = crate::resources::LanguageToLoad { code: "en_us", in_use: None };
         let packs = [folder.to_owned()];
         let atlases = crate::pack_shaders::atlas::settings(&Default::default(), 8192);
-        let options = crate::resources::LoadOptions { lang, atlases };
+        let options = crate::resources::LoadOptions { lang, atlases, reload: crate::pack_shaders::USUAL };
         let loaded =
             crate::resources::load(&data, &packs, &options, &Default::default(), &mut |_| {}).expect("resources");
         let Loaded {
@@ -562,7 +562,7 @@ impl Stage {
         let upright = [[-3.0, -0.6, 3.0], [2.9, 0.4, 3.0]].map(|p| (Kind::TrialDetection, p));
         spawn("upright particles", plain(), 5, &upright);
         let goal = world(at(-3.0, 6.0, 1.0)).map(|c| c.floor() as i32);
-        let signal = Options { vib: Some((rc_proto_v777::entity::VibDest::Block(goal), 20)), ..plain() };
+        let signal = Options { vib: Some((rc_packets::entity::VibDest::Block(goal), 20)), ..plain() };
         spawn("vibration", signal, 3, &[(Kind::Vibration, [-1.8, -1.0, 3.0])]);
         self.particles.show_only(&born);
         let grid = rc_world::ChunkGrid::new(2);

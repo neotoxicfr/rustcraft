@@ -9,7 +9,7 @@ use rc_client::Event;
 use rc_commands::Tree;
 use rc_commands::suggest::{Builder, Suggestions, Tooltip, fast_suggestions};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::commands::{ArgType, Kind};
+use rc_packets::commands::{ArgType, CustomSuggestions, Kind};
 
 use super::cmds_s9a::escape_if_required;
 use crate::server::Server;
@@ -40,7 +40,7 @@ impl Server {
                 (s.text.clone(), tip)
             })
             .collect();
-        let _ = self.send(Event::CommandSuggestions(rc_proto_v777::commands::ServerSuggestions {
+        let _ = self.send(Event::CommandSuggestions(rc_packets::commands::ServerSuggestions {
             id: tx,
             start,
             length: end - start,
@@ -87,8 +87,8 @@ impl Server {
                 }
                 _ => {
                     let Some(ty) = &n.arg else { continue };
-                    match n.suggestions.as_deref() {
-                        Some("minecraft:ask_server") => {
+                    match &n.suggestions {
+                        Some(CustomSuggestions::FromServer) => {
                             self.provider(&root_name, &path, &n.name, ty, &read, &mut b);
                         }
                         Some(id) => {
@@ -114,7 +114,7 @@ impl Server {
                 let names: Vec<String> = self.cmd.scores.objectives.iter().map(|o| o.name.clone()).collect();
                 b.suggest_matching(names);
             }
-            ArgType::Resource(reg) | ArgType::ResourceKey(reg) | ArgType::ResourceSelector(reg) => {
+            ArgType::Resource(reg) | ArgType::ResourceSelector(reg) => {
                 if let Some(e) = self.cmd.server_regs.get(reg) {
                     b.suggest_resources(e);
                 }
@@ -133,6 +133,7 @@ impl Server {
         read: &[(String, String)],
         b: &mut Builder<'_>,
     ) {
+        let read_arg = |name: &str| read.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone()).unwrap_or_default();
         let head = if root.is_empty() { path.first().map(String::as_str).unwrap_or("") } else { root };
         match (head, name) {
             ("trigger", "objective") => {
@@ -154,13 +155,61 @@ impl Server {
                 b.suggest_resources(v);
             }
             ("tag", "name") => {
-                let t = read.iter().find(|(n, _)| n == "targets").map(|(_, v)| v.clone()).unwrap_or_default();
+                let t = read_arg("targets");
                 let src = self.player_source();
                 let mut tags: Vec<String> =
                     self.arg_entities_opt(&src, &t).into_iter().flat_map(|e| self.ent_tags(e)).collect();
                 tags.sort();
                 tags.dedup();
                 b.suggest_matching(tags);
+            }
+            // Modifiers of the attribute on the entity named, each id once.
+            ("attribute", "id") => {
+                let src = self.player_source();
+                let target = read_arg("target");
+                let attr = super::args::id(&read_arg("attribute"));
+                let mut ids: Vec<String> = Vec::new();
+                for e in self.arg_entities_opt(&src, &target) {
+                    ids.extend(self.attr_all_mods(e, &attr).into_iter().map(|m| m.0));
+                }
+                ids.sort();
+                ids.dedup();
+                b.suggest_resources(ids);
+            }
+            // Triggers at least one of the holders may not use yet.
+            ("scoreboard", "objective") if path.iter().any(|p| p == "enable") => {
+                let src = self.player_source();
+                let holders = self.arg_score_holders(&src, &read_arg("targets")).unwrap_or_default();
+                let scores = &self.cmd.scores;
+                let locked = |o: &str| holders.iter().any(|h| scores.score(h, o).is_none_or(|s| s.locked));
+                let triggers = scores.objectives.iter().filter(|o| o.criteria == "trigger" && locked(&o.name));
+                b.suggest_matching(triggers.map(|o| o.name.clone()).collect::<Vec<_>>());
+            }
+            ("advancement", "criterion") => {
+                let id = super::args::id(&read_arg("advancement"));
+                let tree = &self.prog.tree;
+                if let Some(a) = tree.get(&id) {
+                    b.suggest_matching(tree.list[a].criteria.iter().map(|c| c.name.clone()).collect::<Vec<_>>());
+                }
+            }
+            // Recipes a book can hold.
+            ("recipe", "recipe") => {
+                let all = self.cmd.server_regs.get("minecraft:recipe").cloned().unwrap_or_default();
+                let learnable =
+                    |id: &String| self.life.pack.get("recipe", id).is_some_and(|v| !super::cmds_more::special(&v));
+                b.suggest_resources(all.into_iter().filter(learnable).collect::<Vec<_>>());
+            }
+            ("random", "sequence") => {
+                b.suggest_matching(self.life.seqs.names().cloned().collect::<Vec<_>>());
+            }
+            ("stopwatch", "id") => {
+                b.suggest_resources(self.cmd.s9.stopwatches.keys().cloned().collect::<Vec<_>>());
+            }
+            ("execute", "id") if path.last().is_some_and(|p| p == "stopwatch") => {
+                b.suggest_resources(self.cmd.s9.stopwatches.keys().cloned().collect::<Vec<_>>());
+            }
+            ("bossbar" | "execute", "id") => {
+                b.suggest_resources(self.cmd.bars.iter().map(|x| x.id.clone()).collect::<Vec<_>>());
             }
             (_, "target" | "source") if matches!(ty, ArgType::ResourceLocation) => {
                 let keys: Vec<String> = self.cmd.storage.keys().cloned().collect();

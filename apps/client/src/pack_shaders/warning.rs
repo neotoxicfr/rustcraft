@@ -33,7 +33,8 @@ pub(crate) enum Case {
 /// them: [`PARTLY_DRAWN`] are not.
 const DRAWN: &[&str] = &[
     EFFECTS,
-    "blit_depth",
+    "blit_clouds",
+    "blit_depth_bounds",
     "blit_screen",
     "block",
     "clouds",
@@ -58,8 +59,9 @@ const DRAWN: &[&str] = &[
     "rendertype_lines",
     "rendertype_outline",
     "rendertype_water_mask",
-    "screenquad",
+    "screentriangle",
     "sky",
+    "sky_occluder",
     "stars",
     "terrain",
     "text",
@@ -85,8 +87,8 @@ fn case_of(name: &str, drawn: &[&str]) -> Option<Case> {
     let cost = match name {
         "terrain" => Some(Case::Terrain),
         // Whole screen, light and sky: drawn like ours, nothing to notice.
-        EFFECTS | "screenquad" | "blit_depth" | "blit_screen" | "integrate_depth" | "lightmap" | "sky" | "stars"
-        | "clouds" | "position_tex" => None,
+        EFFECTS | "screentriangle" | "blit_clouds" | "blit_depth_bounds" | "blit_screen" | "integrate_depth"
+        | "lightmap" | "sky" | "sky_occluder" | "stars" | "clouds" | "position_tex" => None,
         "animate_sprite"
         | "animate_sprite_blit"
         | "animate_sprite_interpolate"
@@ -140,7 +142,8 @@ pub(crate) fn case_of_pack(path: &Path) -> Option<Case> {
     }
     let install = rc_data::locate(VERSION_NAME).ok()?;
     let assets = Assets::lazy(&install.client_jar, &[path.to_owned()], None);
-    let shaders = super::accepted(&assets, |replaced| super::verdict_of_the_game(&install, replaced)).ok()??;
+    let shaders =
+        super::accepted(&assets, |replaced| super::verdict_of_the_game(&install, replaced, super::USUAL)).ok()??;
     case(&shaders, shaders.replaced.by_pack.first()?, DRAWN)
 }
 

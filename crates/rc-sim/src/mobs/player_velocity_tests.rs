@@ -50,29 +50,29 @@ fn near(a: f64, b: f64) -> bool {
     (a - b).abs() < 1.0e-3
 }
 
-/// A zombie hits a player standing still: nothing goes out during the tick of the hit; the next
-/// one sends a single velocity, the knockback after one simulated tick (0.4 × 0.6 × 0.91 along the
-/// ground, (0.3608 − 0.08) × 0.98 upwards). Before: 0.4 and 0.4, at once.
+/// A zombie hits a player standing still: the tick of the hit sends a single velocity, the knockback
+/// as given (0.4 along the ground, 0.4 − 0.0392 upwards), before the player's own tick simulates it.
+/// Before 26.4: at the next tick, after that simulation.
 #[test]
-fn mob_hit_velocity_is_sent_after_one_simulated_tick() {
+fn mob_hit_velocity_is_sent_in_the_tick_of_the_hit() {
     let mut p = world("m12-velocity-hit");
     assert!(near(p.s.mobs.player_vel[1], -0.0784), "at rest: {:?}", p.s.mobs.player_vel);
     let zombie = p.s.new_mob(Kind::Zombie, [0.5, G, 3.0], 180.0);
     p.s.add_mob(zombie);
     let _ = p.take_events();
+    let mut hit = Vec::new();
     for _ in 0..200 {
-        let before = ticked(&mut p);
-        assert!(before.is_empty(), "sent during the tick of the hit: {before:?}");
+        hit = ticked(&mut p);
         if p.s.life.vit.health < 20.0 {
             break;
         }
+        assert!(hit.is_empty(), "sent before the hit: {hit:?}");
     }
     assert!(p.s.life.vit.health < 20.0, "setup: the zombie hits");
-    let after = ticked(&mut p);
-    assert_eq!(after.len(), 1, "one velocity: {after:?}");
-    let [x, y, z] = after[0];
-    assert!(near((x * x + z * z).sqrt(), 0.2184) && z < 0.0, "along the ground: {after:?}");
-    assert!(near(y, 0.2752), "upwards: {after:?}");
+    assert_eq!(hit.len(), 1, "one velocity: {hit:?}");
+    let [x, y, z] = hit[0];
+    assert!(near((x * x + z * z).sqrt(), 0.4) && z < 0.0, "along the ground: {hit:?}");
+    assert!(near(y, 0.3608), "upwards: {hit:?}");
     assert!(ticked(&mut p).is_empty(), "sent again");
 }
 
@@ -82,10 +82,9 @@ fn mob_hit_velocity_is_sent_after_one_simulated_tick() {
 fn a_hit_in_the_air_keeps_the_fall() {
     let mut p = world("m12-velocity-air");
     let up = [0.5, G + 30.0, 0.5];
+    p.s.on_ground = false; // no jump
     p.s.on_move(Some(up), None, false, false);
     p.s.pos = up;
-    p.s.on_ground = false;
-    p.s.life.attrs.motion.told_on_ground(false);
     for _ in 0..12 {
         ticked(&mut p);
     }
@@ -123,6 +122,7 @@ fn a_jump_and_a_ride_change_the_server_velocity() {
     let mut p = world("m12-velocity-jump");
     let jump = |p: &mut Probe| {
         p.s.on_move(Some([0.5, G, 0.5]), Some((0.0, 0.0)), true, false);
+        p.s.mobs.player_vel = [0.0; 3]; // the jump before is over
         ticked(p);
         let before = p.s.pos;
         p.s.on_move(Some([0.5, G + 0.42, 0.5]), None, false, false);

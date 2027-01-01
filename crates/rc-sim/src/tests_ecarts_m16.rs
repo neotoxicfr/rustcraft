@@ -2,7 +2,7 @@
 //! every kind of entity. Fresh flat world, grass top at −60 (26.3 version data mandatory).
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::play::SoundRef;
 
 use crate::blocks::probe::Probe;
 use crate::mobs::mob::Mob;
@@ -215,8 +215,10 @@ fn others(p: &Probe, ty: &str) -> Vec<i32> {
     let fangs = p.s.mobs.ill.fangs.iter().filter(|f| !f.removed && ty == "minecraft:evoker_fangs").map(|f| f.id);
     let crystals = &p.s.mobs.end.crystals;
     let crystals = crystals.iter().filter(|c| !c.removed && ty == "minecraft:end_crystal").map(|c| c.id);
+    let ominous = p.s.mobs.spawners.blocks.items.iter();
+    let ominous = ominous.filter(|o| !o.removed && ty == "minecraft:ominous_item_spawner").map(|o| o.id);
     let mut ids: Vec<i32> =
-        kept.chain(carts).chain(sims.map(|e| e.id)).chain(items).chain(fangs).chain(crystals).collect();
+        kept.chain(carts).chain(sims.map(|e| e.id)).chain(items).chain(fangs).chain(crystals).chain(ominous).collect();
     ids.sort_unstable();
     ids
 }
@@ -582,10 +584,11 @@ fn a_summoned_mob_faces_south_exactly() {
     finish(p, dir);
 }
 
-/// The mobs of a natural group look a random way, but their head stays to the south but for a few
-/// degrees and their body too, until they walk or look at something. Before: both turned at once.
+/// The mobs of a natural group look a random way, their head another one, anywhere on the circle
+/// (up to 26.3: to the south but for a few degrees), and their body stays to the south until they walk or
+/// look at something. Before: all turned at once.
 #[test]
-fn a_naturally_spawned_mob_keeps_its_head_to_the_south() {
+fn a_naturally_spawned_mob_keeps_its_body_to_the_south() {
     let (mut p, dir) = open("m16-natural-facing");
     cmd(&mut p, "gamerule spawn_mobs true");
     p.s.mobs.list.iter_mut().for_each(|m| m.removed = true);
@@ -597,11 +600,12 @@ fn a_naturally_spawned_mob_keeps_its_head_to_the_south() {
     let born: Vec<&Mob> = p.s.mobs.list.iter().filter(|m| !m.removed).collect();
     assert!(born.len() >= 3, "setup: {} animals", born.len());
     for m in &born {
-        assert!((0.0..std::f32::consts::TAU).contains(&m.head_yaw), "head of {:?}: {}", m.kind, m.head_yaw);
+        assert!((0.0..360.0).contains(&m.head_yaw), "head of {:?}: {}", m.kind, m.head_yaw);
         // A slime that took another size than the smallest turned as a whole to its head.
         let body = if m.kind == Kind::Slime && m.cube.size != 1 { m.head_yaw } else { 0.0 };
         assert_eq!(m.body_yaw, body, "body of {:?}", m.kind);
     }
+    assert!(born.iter().any(|m| m.head_yaw > 10.0), "every head to the south");
     assert!(born.iter().any(|m| m.head_yaw != 0.0), "heads a few degrees off");
     assert!(born.iter().any(|m| m.yaw > std::f32::consts::TAU), "yaws of any value");
     finish(p, dir);
@@ -659,7 +663,7 @@ fn a_spawner_leaves_the_head_of_its_mobs_as_read() {
 
 use crate::lan::tests_ecarts_m09::{Told, add_guest, guest_told, host_told, open as open_lan, step};
 use rc_client::{EntityEvent, Event};
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 /// Summons `text` at a server command: its id.
 fn summoned(p: &mut Probe, text: &str) -> i32 {
@@ -763,7 +767,7 @@ fn primed_tnt_sends_its_fuse_and_its_place_every_tick() {
             _ => {}
         }
     }
-    let burnt: Vec<(u8, Meta)> = (53..58).rev().map(|fuse| (8, Meta::Int(fuse))).collect();
+    let burnt: Vec<(u8, Meta)> = (52..57).rev().map(|fuse| (8, Meta::Int(fuse))).collect();
     assert_eq!(fuses, burnt);
     assert_eq!(places, [([5.3, -60.0, 0.3], 0); 5]);
 }

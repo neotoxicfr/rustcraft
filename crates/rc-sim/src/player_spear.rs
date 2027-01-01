@@ -1,5 +1,5 @@
 //! The player's spear on the integrated server, after game 26.3: the stab of a left click
-//! (`player_action` 8, `piercing_weapon` component), the charge while the use is held
+//! (`player_action` 9, `piercing_weapon` component), the charge while the use is held
 //! (`kinetic_weapon` component), and the weapon's enchantment effects after a piercing attack
 //! (Lunge, `ench_fx::player_post_piercing_attack`). Both find their targets along the weapon's
 //! reach like the spears of mobs (`mobs::piglins::spear`).
@@ -38,7 +38,7 @@ mod charge_alloc_tests {
     /// every tick).
     #[test]
     fn charge_tick_with_nothing_in_reach_allocates_nothing() {
-        let data = Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+        let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
         let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-spear-alloc-{}", std::process::id())));
         let mut w = crate::newworld::NewWorld::new("spear");
         w.preset = crate::newworld::Preset::Flat;
@@ -132,9 +132,9 @@ struct WeaponReach {
     margin: f64,
 }
 
-/// Sound of a component field: an identifier, or an object with `sound_id`.
+/// Sound of a component field.
 fn sound_name(v: &serde_json::Value) -> Option<String> {
-    v.as_str().or_else(|| v["sound_id"].as_str()).map(crate::commands::args::id)
+    crate::sound_word::sound_word(v).map(std::borrow::Cow::into_owned)
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -535,7 +535,7 @@ impl Server {
 
     // ---------- Stab ----------
 
-    /// Stab of a left click (`player_action` 8): nothing for a spectator, nor with an item that
+    /// Stab of a left click (`player_action` 9): nothing for a spectator, nor with an item that
     /// cannot attack yet or carries no piercing weapon. Otherwise every target along the weapon's
     /// reach is stabbed with the player's attack damage; then the attack charge restarts, whether or
     /// not the arm is free to swing, the weapon's after-stab enchantment effects run (Lunge), the

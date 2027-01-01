@@ -1,0 +1,23 @@
+# Back beside its bed, then at the spawn of the world once the bed is gone.
+region 0 -61 0 16 -54 16
+random mid
+setblock 5 -60 5 minecraft:red_bed[part=foot,facing=south]
+setblock 5 -60 6 minecraft:red_bed[part=head,facing=south]
+tp AgentS6 6.5 -60 5.5 30 10
+tick 1
+client click 5 -60 6 up main
+tick 3
+tp AgentS6 8.5 -60 8.5
+tick 1
+kill AgentS6
+tick 25
+client respawn
+tick 10
+seed 60
+fill 5 -60 5 5 -60 6 minecraft:air
+tick 5
+kill @e[type=!minecraft:player]
+kill AgentS6
+tick 25
+client respawn
+tick 10

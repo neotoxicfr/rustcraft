@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rc_data::VersionData;
-use rc_proto_v777::item::ItemStack;
-use rc_proto_v777::play::Tags;
+use rc_packets::item::ItemStack;
+use rc_packets::play::Tags;
 use rc_sim::component_test::ComponentTests;
 
 /// What the server sent, and the tests built from it at the first definition that asks for one. A

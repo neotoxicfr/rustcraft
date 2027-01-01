@@ -5,7 +5,7 @@
 
 use rc_client::Event;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::play::SoundRef;
 
 use crate::bench_kit::cmd;
 use crate::blocks::probe::{Probe, state_string};
@@ -188,8 +188,8 @@ fn kept(p: &Probe, id: &str) -> Vec<Nbt> {
     p.s.entities.values().flatten().filter(|(_, e)| is(e)).map(|(_, e)| e.clone()).collect()
 }
 
-/// A frame well beyond the world border stays up, one across it falls at its next check. Fails on
-/// the code before: both fell.
+/// A frame stays up well beyond the world border and across it: since 26.4.1 only hanging one minds the
+/// border. Fails on the code before: the one across it fell.
 #[test]
 fn a_frame_beyond_the_border_stays_up() {
     let (mut p, _dir) = open("m23-frame-border");
@@ -205,9 +205,10 @@ fn a_frame_beyond_the_border_stays_up() {
         p.s.game_tick();
         p.s.tick += 1;
     }
-    let left: Vec<i32> =
+    let mut left: Vec<i32> =
         kept(&p, "minecraft:item_frame").iter().map(|e| crate::decoration::block_pos_of(e)[0]).collect();
-    assert_eq!(left, [60]);
+    left.sort_unstable();
+    assert_eq!(left, [5, 60]);
 }
 
 fn frame_id(p: &Probe) -> i32 {

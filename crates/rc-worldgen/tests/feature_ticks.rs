@@ -11,10 +11,10 @@ use rc_worldgen::decor_blocks::State;
 use rc_worldgen::decor_region::{DecoChunk, FLUID_TICK_NAMES, Region};
 
 fn overworld() -> DimGen {
-    let jar = rc_data::locate("26.3").expect("installed game 26.3").client_jar;
-    assert!(jar.is_file(), "jar 26.3 absent : {}", jar.display());
-    let v = rc_data::load_cached("26.3").expect("cache rc-data 26.3");
-    let reports = rc_data::cache_root().join("26.3").join("generated").join("reports");
+    let jar = rc_data::locate(rc_data::game::VERSION).expect("installed game").client_jar;
+    assert!(jar.is_file(), "client jar absent : {}", jar.display());
+    let v = rc_data::load_cached(rc_data::game::VERSION).expect("rc-data cache");
+    let reports = rc_data::cache_root().join(rc_data::game::VERSION).join("generated").join("reports");
     let w = WorldData::load(&jar, Some(&reports), &v).expect("world data");
     let spec = GenSpec::Noise {
         settings: "minecraft:overworld".into(),
@@ -80,8 +80,8 @@ fn springs_schedule_their_fluid_tick() {
         put(&mut cs, o, air);
         put(&mut cs, [8, 64, 9], air);
         assert!(place(&dg, &mut cs, feature, 0, o), "{feature} not placed");
-        let ticks: Vec<_> = cs[4].fluid_ticks.iter().map(|&(p, k)| (p, FLUID_TICK_NAMES[usize::from(k)])).collect();
-        assert_eq!(ticks, vec![(o, kind)], "{feature}");
+        let ticks: Vec<_> = cs[4].fluid_ticks.iter().map(|&(p, k, flows)| (p, FLUID_TICK_NAMES[usize::from(k)], flows)).collect();
+        assert_eq!(ticks, vec![(o, kind, false)], "{feature}");
         assert!(cs.iter().enumerate().all(|(i, c)| i == 4 || c.fluid_ticks.is_empty()));
     }
 }
@@ -209,7 +209,7 @@ fn geode_crack_ticks_neighbouring_fluids() {
         assert!(place(&dg, &mut second, "minecraft:amethyst_geode", seed, o));
         let mut ticked = BTreeSet::new();
         for c in &second {
-            for &(p, k) in &c.fluid_ticks {
+            for &(p, k, _) in &c.fluid_ticks {
                 assert_eq!(FLUID_TICK_NAMES[usize::from(k)], "minecraft:water");
                 ticked.insert(p);
             }
@@ -372,9 +372,9 @@ fn fortress_lava_well_ticks_lava() {
     use rc_worldgen::structure::Piece;
     use rc_worldgen::structure_coded::CodedPiece;
     use rc_worldgen::structure_fortress::FKind;
-    let jar = rc_data::locate("26.3").expect("installed game 26.3").client_jar;
-    let v = rc_data::load_cached("26.3").expect("cache rc-data 26.3");
-    let reports = rc_data::cache_root().join("26.3").join("generated").join("reports");
+    let jar = rc_data::locate(rc_data::game::VERSION).expect("installed game").client_jar;
+    let v = rc_data::load_cached(rc_data::game::VERSION).expect("rc-data cache");
+    let reports = rc_data::cache_root().join(rc_data::game::VERSION).join("generated").join("reports");
     let w = WorldData::load(&jar, Some(&reports), &v).expect("world data");
     let spec = GenSpec::Noise {
         settings: "minecraft:nether".into(),
@@ -418,8 +418,8 @@ fn fortress_lava_well_ticks_lava() {
     let lava = dg.blocks.block_id("lava").unwrap();
     assert!(dg.blocks.is(at(&cs, well), lava), "no lava at the well {well:?}");
     let c = &cs[4];
-    assert!(c.fluid_ticks.iter().any(|&(p, _)| p == well), "no tick at the well {well:?}");
-    for &(p, k) in &c.fluid_ticks {
+    assert!(c.fluid_ticks.iter().any(|&(p, ..)| p == well), "no tick at the well {well:?}");
+    for &(p, k, _) in &c.fluid_ticks {
         let name = FLUID_TICK_NAMES[usize::from(k)];
         assert!(dg.blocks.is(at(&cs, p), lava) && name.ends_with("lava"), "tick {name} at {p:?}");
     }

@@ -15,28 +15,11 @@
             id: "minecraft:area_effect_cloud"
         },
         {
-            Particle: {
-                type: "minecraft:item",
-                item: {
-                    count: 1,
-                    components: {
-                        "minecraft:enchantments": {levels: {"minecraft:sharpness": 5}},
-                        "minecraft:damage": 3
-                    },
-                    id: "minecraft:diamond_sword"
-                }
-            },
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:diamond_sword"}},
             id: "minecraft:area_effect_cloud"
         },
         {
-            Particle: {
-                type: "minecraft:item",
-                item: {
-                    count: 1,
-                    components: {"minecraft:container": [{item: {count: 1, id: "minecraft:stone"}, slot: 0}]},
-                    id: "minecraft:shulker_box"
-                }
-            },
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:shulker_box"}},
             id: "minecraft:area_effect_cloud"
         },
         {
@@ -90,7 +73,7 @@
             id: "minecraft:area_effect_cloud"
         },
         {
-            Particle: {type: "minecraft:block", block_state: {Name: "Bad Name"}},
+            Particle: {type: "minecraft:block", block_state: {Name: "minecraft:Bad Name"}},
             id: "minecraft:area_effect_cloud"
         },
         {
@@ -134,7 +117,7 @@
         {Particle: {type: "minecraft:shriek"}, id: "minecraft:area_effect_cloud"},
         {Particle: {type: "minecraft:flame"}, id: "minecraft:area_effect_cloud"},
         {Particle: {type: "othermod:thing"}, id: "minecraft:area_effect_cloud"},
-        {Particle: {type: "Bad"}, id: "minecraft:area_effect_cloud"},
+        {Particle: {type: "minecraft:Bad"}, id: "minecraft:area_effect_cloud"},
         {Particle: {type: "minecraft:"}, id: "minecraft:area_effect_cloud"},
         {Particle: {type: "minecraft:"}, id: "minecraft:area_effect_cloud"}
     ]

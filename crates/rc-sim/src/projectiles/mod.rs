@@ -36,7 +36,7 @@ mod weapon_tests;
 use paths::{ProjectilePaths, Sabotage};
 
 use rc_client::{EntityEvent, Event};
-use rc_proto_v777::entity::{AddEntity, Delta, Meta, Move, PositionPath, PositionSync};
+use rc_packets::entity::{AddEntity, Delta, Meta, Move, PositionPath, PositionSync};
 
 use crate::mobs::jrand::JRand;
 use crate::mobs::mob::Ent;
@@ -53,6 +53,8 @@ pub enum PKind {
     SpectralArrow,
     Trident,
     Snowball,
+    /// A snowball that hurts.
+    IceBall,
     Egg,
     EnderPearl,
     SplashPotion,
@@ -79,11 +81,12 @@ pub enum PKind {
 }
 
 impl PKind {
-    pub const ALL: [PKind; 19] = [
+    pub const ALL: [PKind; 20] = [
         PKind::Arrow,
         PKind::SpectralArrow,
         PKind::Trident,
         PKind::Snowball,
+        PKind::IceBall,
         PKind::Egg,
         PKind::EnderPearl,
         PKind::SplashPotion,
@@ -107,6 +110,7 @@ impl PKind {
             PKind::SpectralArrow => "minecraft:spectral_arrow",
             PKind::Trident => "minecraft:trident",
             PKind::Snowball => "minecraft:snowball",
+            PKind::IceBall => "minecraft:ice_ball",
             PKind::Egg => "minecraft:egg",
             PKind::EnderPearl => "minecraft:ender_pearl",
             PKind::SplashPotion => "minecraft:splash_potion",
@@ -143,6 +147,7 @@ impl PKind {
                 | PKind::SpectralArrow
                 | PKind::Firework
                 | PKind::Snowball
+                | PKind::IceBall
                 | PKind::LargeFireball
                 | PKind::SmallFireball
                 | PKind::Egg
@@ -159,6 +164,7 @@ impl PKind {
         matches!(
             self,
             PKind::Snowball
+                | PKind::IceBall
                 | PKind::Egg
                 | PKind::EnderPearl
                 | PKind::SplashPotion
@@ -248,6 +254,7 @@ impl PKind {
             PKind::SpectralArrow => "minecraft:spectral_arrow",
             PKind::Trident => "minecraft:trident",
             PKind::Snowball => "minecraft:snowball",
+            PKind::IceBall => "minecraft:ice_ball",
             PKind::Egg => "minecraft:egg",
             PKind::EnderPearl => "minecraft:ender_pearl",
             PKind::SplashPotion => "minecraft:splash_potion",
@@ -262,6 +269,12 @@ impl PKind {
             PKind::EyeOfEnder => "minecraft:ender_eye",
         }
     }
+}
+
+/// Damage of an ice ball flying at `vel`: its speed × 1.3, rounded up.
+pub(crate) fn ice_ball_damage(vel: [f64; 3]) -> f32 {
+    let speed = (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]).sqrt() as f32;
+    (speed * 1.3).ceil()
 }
 
 /// Pickup of an arrow.
@@ -381,6 +394,9 @@ pub struct Proj {
     pub(crate) own_tick: crate::common_fields::OwnTick,
 }
 
+/// The source of a damage as a command names it: the author, the entity that touched, the place.
+pub type CommandSource = (Option<i32>, Option<i32>, Option<[f64; 3]>);
+
 /// State of the open world's projectiles (exchanged with the dimension, like mobs).
 #[derive(Debug, Default)]
 pub struct Projs {
@@ -403,6 +419,13 @@ pub struct Projs {
     /// During the damage dealt by a projectile: that projectile, the direct entity the
     /// `player_hurt_entity` and kill criteria describe (copied only while one of them is open).
     pub direct_hit: Option<Box<Proj>>,
+    /// During the damage dealt through an entity (projectile, blast, fangs, cloud, falling block):
+    /// that entity, which the clients are told of.
+    pub hitting: Option<i32>,
+    /// During `/damage`: what it names.
+    pub command_source: Option<CommandSource>,
+    /// Entity about to explode that is not a projectile: taken by the explosion as `hitting`.
+    pub blast_id_next: Option<i32>,
     /// L10-COMBAT: entity about to explode that is not a projectile (crystal, primed TNT, TNT
     /// minecart), with its compound: taken by the explosion as the direct entity of its damage.
     pub blast_next: Option<(i32, rc_proto::nbt::Nbt)>,
@@ -415,6 +438,15 @@ pub struct Projs {
     /// That entity, or the exploding mob, during its explosion: it spares the members of its team
     /// without friendly fire.
     pub blast_by: Option<u128>,
+    /// Displayed name of the entity about to explode with nobody behind it: taken by the explosion.
+    pub blast_name_next: Option<rc_text::Component>,
+    /// What is about to explode is silent: so is its explosion (a mob says it by itself).
+    pub blast_silent_next: bool,
+    /// Particle of the next wind burst when the effect that causes it names its own, or none.
+    pub burst_particle_next: Option<Option<String>>,
+    /// That name during its explosion, for the deaths it causes; `None`: somebody is behind it, or
+    /// no entity explodes (bed, respawn anchor).
+    pub blast_name: Option<rc_text::Component>,
     /// Local network: a hit on another player while it is resolved on that player's side
     /// (`other_players.rs`).
     pub other_player_hit: Option<Box<other_players::OtherPlayerHit>>,
@@ -569,7 +601,7 @@ fn unpack(b: i8) -> f32 {
 }
 
 fn enc(v: f64) -> i64 {
-    rc_proto_v777::entity::delta_unit(v)
+    rc_packets::entity::delta_unit(v)
 }
 
 impl Proj {
@@ -972,9 +1004,11 @@ impl Server {
         }
     }
 
-    /// End of tick.
+    /// End of tick; one born during it is shown first.
     pub(crate) fn proj_send_changes(&self, p: &mut Proj) {
-        self.proj_update_observers(p);
+        if p.track.tick == 0 {
+            self.proj_update_observers(p);
+        }
         if !p.track.observers.any() {
             p.discard_changes();
             p.track.tick += 1;
@@ -1014,9 +1048,10 @@ impl Server {
             let sync = |s: &Server, p: &Proj| {
                 let ps = PositionSync {
                     id: p.id,
-                    path: PositionPath { linear: true, steps: vec![(p.pos, 0)] },
+                    path: PositionPath::straight(p.pos),
                     yaw: p.yaw,
                     pitch: p.pitch,
+                    head_yaw: 0.0,
                     on_ground: p.on_ground,
                 };
                 let _ = s.send(Event::Entity(EntityEvent::Sync(ps)));
@@ -1093,20 +1128,33 @@ impl Server {
         // Frozen (`tick freeze`): projectiles, clouds and floats wait.
         let runs = self.cmd.ticking.runs();
         let mask = if runs { bit(Fam::Proj) | bit(Fam::Cloud) | bit(Fam::Hook) } else { 0 };
-        self.walk_alone(mask, move |s| s.proj_pre(runs), move |s| s.proj_post(true));
+        self.walk_alone(mask, move |s| s.proj_pre(runs), |s| {
+            s.proj_post(true);
+            s.proj_track();
+        });
     }
 
-    /// Before the entity walk: network tracking, like the official server (the client receives
-    /// the state of the previous tick then does the current tick itself), then the chunks ahead
+    /// Before the entity walk: who sees each projectile (what it changes goes after the walk,
+    /// `proj_track`), then the chunks ahead
     /// of the players' flying pearls. The player's own projectile state (cooldowns, stuck arrows,
     /// gliding, item in use) ticks after the walk (`proj_post`).
     pub(crate) fn proj_pre(&mut self, runs: bool) {
-        self.proj_track();
+        self.proj_show();
         if runs {
             self.load_pearl_chunks(); // G3-F13: a pearl beyond the loaded chunks keeps flying
         }
     }
 
+    /// Before the walk: who sees each projectile.
+    pub(crate) fn proj_show(&mut self) {
+        let mut list = std::mem::take(&mut self.proj.list);
+        for p in &mut list {
+            self.proj_update_observers(p);
+        }
+        self.proj.list = list;
+    }
+
+    /// Network tracking once the world has ticked, like the official server.
     pub(crate) fn proj_track(&mut self) {
         let mut list = std::mem::take(&mut self.proj.list);
         for p in list.iter_mut().filter(|p| !p.removed) {
@@ -1462,6 +1510,13 @@ impl Server {
         self.proj_player.moved_this_tick = false;
     }
 
+    /// A projectile of `kind` hitting in a test, nobody behind it.
+    #[cfg(test)]
+    pub(crate) fn test_proj(&mut self, kind: PKind) -> Proj {
+        let item = Stack { id: kind.default_item().into(), count: 1, components: None };
+        Proj::new(kind, self.proj_new_id(), self.pos, item)
+    }
+
     /// One tick of a projectile according to its kind.
     fn proj_tick(&mut self, p: &mut Proj) {
         match p.kind {
@@ -1478,7 +1533,7 @@ impl Server {
 
     /// The player touches the stuck arrows (the pickup area of the items).
     pub(crate) fn proj_player_touch(&mut self) {
-        if self.life.vit.dead || self.game_mode == 3 || !self.player_ready() {
+        if self.life.vit.dead || self.game_mode == 3 || self.player_is_hidden() {
             return;
         }
         let reach = self.player_pickup_area();

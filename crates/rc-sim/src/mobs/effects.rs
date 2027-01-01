@@ -44,29 +44,16 @@ pub fn can_affect(kind: Kind, id: &str) -> bool {
     if super::wither::refuses_effects(kind) {
         return false;
     }
-    // F12: the wither skeleton is immune to the wither effect.
-    if super::nether::refuses_effect(kind, id) {
-        return false;
+    match id {
+        "minecraft:infested" => kind != Kind::Silverfish,
+        "minecraft:freezing" => !kind.freeze_immune(),
+        "minecraft:oozing" => kind != Kind::Slime,
+        "minecraft:regeneration" => !kind.undead(),
+        "minecraft:poison" => !kind.immune_to_poison(),
+        "minecraft:wither" => !kind.immune_to_wither(),
+        "minecraft:weakness" => kind != Kind::Parched,
+        _ => true,
     }
-    // The silverfish is immune to "infested": poison tag test skipped (like the game).
-    if kind == Kind::Silverfish {
-        return id != "minecraft:infested";
-    }
-    if matches!(kind, Kind::Spider | Kind::CaveSpider) && id == "minecraft:poison" {
-        return false;
-    }
-    if kind == Kind::Parched && id == "minecraft:weakness" {
-        return false;
-    }
-    // Slime: immune to "oozing" (game tag, without the magma cube).
-    if kind == Kind::Slime {
-        return id != "minecraft:oozing";
-    }
-    // F09: nautiluses are never poisoned.
-    if super::sealife::is_nautilus(kind) && id == "minecraft:poison" {
-        return false;
-    }
-    !(kind.undead() && (id == "minecraft:poison" || id == "minecraft:regeneration"))
 }
 
 /// Mob attribute touched by an effect modifier; `None` for an attribute the mob does not hold
@@ -100,7 +87,8 @@ pub fn apply_mob_modifiers(m: &mut Mob) {
                 m.attrs.by_name_mut(a);
             }
             if let Some(attr) = mob_attr(m, a) {
-                attr.set_mod(id, per * f64::from(e.amp + 1), *op);
+                // Saved with the attribute: the health read back is held within that maximum.
+                attr.set_perm_mod(id, per * f64::from(e.amp + 1), *op);
             }
         }
     }
@@ -183,7 +171,11 @@ impl Server {
             return false;
         }
         let (id, amp) = (e.id.clone(), e.amp);
+        let sound = def(&id).and_then(|d| d.sound).filter(|_| m.x.effects.iter().all(|e| e.id != id));
         let shown = add(&mut m.x.effects, e);
+        if let Some(sound) = sound {
+            self.mob_sound(m, sound, 1.0, 1.0);
+        }
         if shown.is_some() {
             apply_mob_modifiers(m);
         }
@@ -260,7 +252,7 @@ impl Server {
     /// Entity data of the effects: particles (10), ambient (11); invisibility and
     /// glowing go through the flags copied into `sync_data`.
     pub(crate) fn mob_effect_data(&self, m: &mut Mob) {
-        use rc_proto_v777::entity::Meta;
+        use rc_packets::entity::Meta;
         let (parts, ambient) = self.effect_particles(&m.x.effects);
         m.set(10, Meta::Particles(parts));
         // Like the game, a mob left without effects only has its list emptied: the ambient flag
@@ -338,6 +330,9 @@ impl Server {
             }
             // Over as soon as its reserve is used up.
             "minecraft:absorption" => return m.x.absorption > 0.0,
+            "minecraft:freezing" if self.mob_can_freeze(m) => {
+                m.ticks_frozen = (m.ticks_frozen + 1).min(crate::inside_blocks::FREEZE_REQUIRED);
+            }
             _ => {}
         }
         true

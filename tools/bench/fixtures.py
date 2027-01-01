@@ -9,15 +9,17 @@ import os
 import shutil
 import socket
 import struct
+import sys
 import threading
 import zipfile
 import zlib
 
-import nbt
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from game_version import PROTOCOL, VERSION  # noqa: E402
+import nbt  # noqa: E402
 
 STATUS_PORT = 25601
 PROXY_PORT = 25621
-PROTOCOL = 777
 
 
 # --- Images ---------------------------------------------------------------------------------
@@ -91,9 +93,9 @@ def packet(packet_id, body):
 
 
 def status_json(k):
-    """Status of fake server `k`: version 26.3, 3 + k players of 20, MOTD, favicon."""
+    """Status of fake server `k`: the game's version, 3 + k players of 20, MOTD, favicon."""
     return json.dumps({
-        "version": {"name": "26.3", "protocol": PROTOCOL},
+        "version": {"name": VERSION, "protocol": PROTOCOL},
         "players": {"max": 20, "online": 3 + k, "sample": [{"name": f"Player{k}{i}", "id": f"00000000-0000-3000-8000-{k:06d}{i:06d}"}
                                                           for i in range(3)]},
         "description": {"text": f"Perf server {k + 1}", "color": "gold"},

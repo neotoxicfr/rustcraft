@@ -5,21 +5,17 @@
 
 use std::path::PathBuf;
 
-/// Folder of the references (`RUSTCRAFT_WORLDGEN_REF`, otherwise `%LOCALAPPDATA%\rustcraft-re\26.3\worldgen-ref`).
-/// `None` (test skipped) if it does not exist; failure under `RUSTCRAFT_OPT_REQUIRE=1`.
+/// Folder of the references, written by this version of the game; `None` (test skipped) if it does
+/// not exist, failure under `RUSTCRAFT_OPT_REQUIRE=1`.
 pub fn ref_dir() -> Option<PathBuf> {
-    let p = std::env::var_os("RUSTCRAFT_WORLDGEN_REF").map(PathBuf::from).or_else(|| {
-        std::env::var_os("LOCALAPPDATA")
-            .map(|l| PathBuf::from(l).join("rustcraft-re").join("26.3").join("worldgen-ref"))
-    });
-    rc_testdata::need(p.filter(|p| p.is_dir()), "worldgen probe references (RUSTCRAFT_WORLDGEN_REF)")
+    rc_testdata::worldgen_reference()
 }
 
-/// Installed client jar 26.3 (`RUSTCRAFT_MC_DIR` or `%APPDATA%\.minecraft`); `None` (test skipped)
+/// Installed client jar (`RUSTCRAFT_MC_DIR` or `%APPDATA%\.minecraft`); `None` (test skipped)
 /// if missing, failure under `RUSTCRAFT_OPT_REQUIRE=1`.
 pub fn client_jar() -> Option<PathBuf> {
-    let jar = rc_data::locate("26.3").ok().map(|i| i.client_jar);
-    rc_testdata::need(jar.filter(|j| j.is_file()), "jar client 26.3")
+    let jar = rc_data::locate(rc_data::game::VERSION).ok().map(|i| i.client_jar);
+    rc_testdata::need(jar.filter(|j| j.is_file()), "client jar")
 }
 
 pub fn read_lines(name: &str) -> Option<Vec<String>> {
@@ -46,7 +42,7 @@ pub fn hex_f32(s: &str) -> f32 {
 }
 
 /// Game data: installed client jar (`RUSTCRAFT_MC_DIR` or `%APPDATA%\.minecraft`) and official
-/// reports (`%LOCALAPPDATA%\rustcraft-re\26.3\reports\reports`, or the rc-data cache, `RUSTCRAFT_CACHE`).
+/// reports (`%LOCALAPPDATA%\rustcraft-re\<version>\reports\reports`, or the rc-data cache, `RUSTCRAFT_CACHE`).
 pub fn data_pack() -> Option<rc_worldgen::data::DataPack> {
     use std::sync::OnceLock;
     static PACK: OnceLock<Option<rc_worldgen::data::DataPack>> = OnceLock::new();
@@ -55,8 +51,8 @@ pub fn data_pack() -> Option<rc_worldgen::data::DataPack> {
         let mut pack = rc_worldgen::data::DataPack::from_jar(&jar).expect("jar read");
         let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default());
         let candidates = [
-            local.join("rustcraft-re").join("26.3").join("reports").join("reports"),
-            rc_data::cache_root().join("26.3").join("generated").join("reports"),
+            local.join("rustcraft-re").join(rc_data::game::VERSION).join("reports").join("reports"),
+            rc_data::cache_root().join(rc_data::game::VERSION).join("generated").join("reports"),
         ];
         if let Some(r) = candidates.iter().find(|p| p.join("biome_parameters").is_dir()) {
             pack.add_reports(r).expect("reports");

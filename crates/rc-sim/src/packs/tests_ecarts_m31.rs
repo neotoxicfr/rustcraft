@@ -72,7 +72,7 @@ fn linked_packs_follow_the_allowed_list() {
 fn data_pack_formats_are_compared() {
     let root = scratch("formats");
     let cases = [
-        ("current", r#","min_format":121,"max_format":121"#, Compat::Compatible),
+        ("current", r#","min_format":129,"max_format":129"#, Compat::Compatible),
         ("old", r#","pack_format":48"#, Compat::TooOld),
         ("new", r#","min_format":130,"max_format":130"#, Compat::TooNew),
         ("silent", "", Compat::Unknown),
@@ -177,7 +177,7 @@ fn a_pack_dimension_of_another_shape_is_experimental() {
 /// On the game's real data: a choice loads or not, for a new world and for an existing one.
 #[test]
 fn choices_that_cannot_load_are_refused() {
-    let data = rc_testdata::version_data().expect("26.3 data cache missing");
+    let data = rc_testdata::version_data().expect("game data cache missing");
     let root = scratch("check");
     folder_pack(&root.join("p"), "");
     let recipe = root.join("p/data/x/recipe/a.json");
@@ -247,7 +247,7 @@ fn registry_data_is_seen_through_a_linked_namespace() {
 #[test]
 fn a_reload_that_cannot_load_changes_nothing() {
     use crate::newworld::{NewWorld, Preset, create_world};
-    let data = Arc::new(rc_testdata::version_data().expect("26.3 data cache missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("game data cache missing"));
     let dir = scratch("reload");
     let mut w = NewWorld::new("reload");
     w.seed = 1;
@@ -283,7 +283,7 @@ fn a_reload_that_cannot_load_changes_nothing() {
 #[test]
 fn files_of_other_editors_are_read() {
     use crate::newworld::{NewWorld, Preset, create_world};
-    let data = Arc::new(rc_testdata::version_data().expect("26.3 data cache missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("game data cache missing"));
     let dir = scratch("encodings");
     let mut w = NewWorld::new("encodings");
     w.seed = 1;

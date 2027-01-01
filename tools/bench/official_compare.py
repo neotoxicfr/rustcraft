@@ -1,4 +1,4 @@
-"""Compare Rustcraft with the official Minecraft 26.3 client on the same flights (Windows only).
+"""Compare Rustcraft with the official Minecraft client on the same flights (Windows only).
 
 Both games open the same fresh world (seed 1234, no regions: terrain is generated while flying), with the
 same options.txt and the same small data pack that drives the camera: it holds the player at the start of
@@ -22,11 +22,12 @@ default JVM options) from the player's own .minecraft; nothing is downloaded.
 import argparse, csv, ctypes, datetime, hashlib, json, os, re, shutil, statistics, struct, subprocess, sys, time, uuid
 from ctypes import wintypes
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.dirname(HERE)]
 import nbt  # noqa: E402
+from game_version import DATA_PACK, VERSION  # noqa: E402
 
 MC = os.path.join(os.environ.get("APPDATA", ""), ".minecraft")
-VERSION = "26.3"
 NAME = "Perf"
 # Same paths as the scenes of scenes.py: start, end (192 blocks along +z or +x), pitch.
 PATHS = {
@@ -87,7 +88,7 @@ def stage(game_dir, model, scene, rd, load=False):
     os.makedirs(fn)
     os.makedirs(tags)
     files = {
-        os.path.join(pack, "pack.mcmeta"): json.dumps({"pack": {"description": "flight bench", "pack_format": 121, "min_format": 121, "max_format": 121}}),
+        os.path.join(pack, "pack.mcmeta"): json.dumps({"pack": {"description": "flight bench", "pack_format": DATA_PACK[0], "min_format": DATA_PACK[0], "max_format": DATA_PACK[0]}}),
         os.path.join(tags, "tick.json"): json.dumps({"values": ["flight:tick"]}),
         os.path.join(fn, "tick.mcfunction"): (
             "execute as @a[tag=!flight_init] run function flight:init\n"

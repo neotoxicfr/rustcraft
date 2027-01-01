@@ -54,7 +54,7 @@ fn assert_near(found: &[Vertex], expected: &[([f32; 3], [f32; 2])]) {
 #[test]
 fn the_vertices_of_the_sky_are_the_game_s() {
     let still = |positions: &[[f32; 3]]| positions.iter().map(|p| (*p, [0.0; 2])).collect::<Vec<_>>();
-    // A middle, then the eight sides from the west, and the first again; turned the other way under the eyes.
+    // A middle, then the eight sides from the west, and the first again.
     let d = 362.04;
     let over = [
         [0.0, 16.0, 0.0],
@@ -68,8 +68,7 @@ fn the_vertices_of_the_sky_are_the_game_s() {
         [-d, 16.0, d],
         [-512.0, 16.0, 0.0],
     ];
-    assert_near(&disc(16.0), &still(&over));
-    assert_near(&disc(-16.0), &still(&over.map(|[x, _, z]| [-x, -16.0, z])));
+    assert_near(&disc(), &still(&over));
 
     let fan = sunrise();
     let quarter = |i: usize| fan[1 + i * 4];
@@ -157,6 +156,7 @@ impl Lit {
                 format: FORMAT,
                 usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             }),
             colors: device.create_buffer(&wgpu::BufferDescriptor {
                 label: None,

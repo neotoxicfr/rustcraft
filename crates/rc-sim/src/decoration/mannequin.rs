@@ -13,7 +13,7 @@
 use rc_client::{EntityEvent, Event};
 use rc_physics::Aabb;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::{DKind, flag, set_dbl};
 use crate::commands::ents::E;
@@ -218,7 +218,9 @@ impl Server {
         };
         let pos = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
         if full {
-            let _ = self.send(Event::Entity(EntityEvent::Hurt { id, yaw: 0.0 }));
+            if let Some(e) = self.damage_told(id, ty, self.id_of(by), src) {
+                let _ = self.send(Event::Entity(EntityEvent::Damage(e)));
+            }
             if !self.dmg_tag(ty, "minecraft:no_impact") {
                 self.deco.live[i].track.sync_velocity = true;
             }
@@ -611,6 +613,11 @@ impl Server {
                 _ => ends = true,
             }
         }
+        let freezing = has_effect(e, "minecraft:freezing") && self.deco_can_freeze_at(i);
+        if freezing {
+            self.deco_set_frozen_at(i, (self.deco_frozen_at(i) + 1).min(crate::inside_blocks::FREEZE_REQUIRED));
+        }
+        let Some(e) = self.live_nbt(i) else { return };
         if ends {
             let mut effects = crate::effects::saved(e);
             let before: Vec<String> = effects.iter().map(|x| x.id.clone()).collect();

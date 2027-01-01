@@ -154,7 +154,22 @@ impl App {
             // Debug options (F3+F6): alone over the panorama, drawn below.
             _ if debug_options => {}
             crate::reload::ScreenOutsideWorld::Menus => {
-                self.menus.draw(&mut r.gui, &q, &self.options, mouse, time, &mut |_, _, _, _| {});
+                let shown = self.menus.top().filter(|id| crate::world_options::is_social(*id));
+                if shown.is_some_and(crate::world_options::is_overlay) {
+                    // Friends opened from the title screen: it stays around the panel.
+                    self.front.draw(&mut r.gui, &q, &self.options, None, time);
+                    crate::widgets::take_cursor();
+                }
+                if shown.is_some() {
+                    let er = r.entities.as_mut();
+                    crate::app_frame::take_skins(&self.skins, &mut self.spectator, &mut self.tab_list, &mut r.gui, &q, er);
+                }
+                let (faces, tab_list, assets) = (&self.spectator, &mut self.tab_list, &self.assets);
+                let mut heads = |gui: &mut crate::gui::Gui, q: &wgpu::Queue, row: (usize, u128), (x, y): (i32, i32)| {
+                    let default = |u| crate::spectator::default_face(assets, u);
+                    tab_list.social_head(gui, q, row, faces.face(row.1), &default, (x, y, 24));
+                };
+                self.menus.draw(&mut r.gui, &q, &self.options, mouse, time, &mut heads);
             }
             crate::reload::ScreenOutsideWorld::Front if dialog_open => {}
             crate::reload::ScreenOutsideWorld::Front => self.front.draw(&mut r.gui, &q, &self.options, mouse, time),
@@ -510,7 +525,7 @@ impl App {
 pub(crate) struct Pending {
     rx: crossbeam_channel::Receiver<Result<Session, String>>,
     name: String,
-    info: rc_proto_v777::play::ClientInformation,
+    info: rc_packets::play::ClientInformation,
 }
 
 /// Channel of a connection result, without capacity: a result is handed over only to a
@@ -543,6 +558,8 @@ fn quick_play_entry(list: &mut crate::servers::ServerList, address: &str, defaul
 /// Connection asked by the server (`transfer`): its address, and the cookies of the connection left.
 pub(crate) struct Transfer {
     pub address: String,
+    /// Told to the server joined ([`rc_client::status::ServerAddress::properties`]).
+    pub properties: Vec<(String, String)>,
     pub cookies: rc_client::Cookies,
 }
 
@@ -603,9 +620,13 @@ impl App {
             self.front.lan_guest = entry.lan;
         }
         let address = network_address(&entry, transfer.as_ref()).to_owned();
-        let addr = rc_client::status::ServerAddress::parse(&address);
+        let mut addr = rc_client::status::ServerAddress::parse(&address);
+        let cookies = transfer.map(|t| {
+            addr.properties = t.properties;
+            t.cookies
+        });
         self.front.login_finished = false;
-        self.front.transfer_connection = transfer.is_some();
+        self.front.transfer_connection = cookies.is_some();
         // Set again by `quick_play_join` for its own connection.
         self.front.quick_play_connection = false;
         self.debug.logs.place = entry.name.clone(); // F3+L archive name
@@ -617,10 +638,11 @@ impl App {
         let cfg = Config {
             host: addr.host,
             port: addr.port,
+            properties: addr.properties,
             name: name.clone(),
             info: info.clone(),
-            transfer: transfer.is_some(),
-            cookies: transfer.map(|t| t.cookies).unwrap_or_default(),
+            transfer: cookies.is_some(),
+            cookies: cookies.unwrap_or_default(),
             uuid: Some(uuid),
             token,
             lan: self.front.lan_guest,
@@ -870,6 +892,8 @@ impl App {
         eprintln!("singleplayer: opening {}", dir.display());
         // World name (F3+L archive, quick play log: folder and level name).
         self.debug.logs.place = rc_sim::level::Level::read(dir).map(|l| l.name).unwrap_or_default();
+        // Title of the other players once it is open to the LAN: its announcement to the network.
+        self.menus.world.server_name = format!("{name} - {}", self.debug.logs.place);
         let id = dir.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         self.quick_log.set_world(crate::quickplay::Kind::Singleplayer, &id, Some(&self.debug.logs.place));
         // Like the game, the integrated server speaks the client's language from its first text.
@@ -1017,6 +1041,7 @@ impl App {
         self.last_death = None;
         self.biome_names.clear();
         self.pending_registries.clear();
+        self.restore_block_sounds();
         self.relight.clear();
         self.relight_sky.clear();
         self.light_recv.clear();

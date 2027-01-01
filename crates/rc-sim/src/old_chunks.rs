@@ -14,14 +14,15 @@ use hashbrown::HashMap;
 use rayon::prelude::*;
 
 use rc_proto::nbt::Nbt;
-use rc_worldgen::blend::{AROUND, EdgeBlocks, NewSides, OldChunk, OldTerrain, REACH_CHUNKS};
+use rc_worldgen::blend::{AROUND, EdgeBlocks, NewSides, OldChunk, OldStage, OldTerrain, REACH_CHUNKS};
 use rc_worldgen::chunkgen::{OldNeighbour, OldSurroundings};
 use rc_worldgen::decor_region::DecoChunk;
 use rc_worldgen::structure::DrawnStarts;
 use rc_worldgen::terrain::BiomeCache;
 
 use super::{Out, Slot, Stage, Worker};
-use crate::generation_nbt::{RANK_FULL, RANK_TERRAIN, status_rank};
+use crate::chunk::Skip;
+use crate::generation_nbt::{RANK_FEATURES, RANK_FULL, RANK_TERRAIN, is_below_zero, status_rank};
 
 /// Old chunks that count for a new one: its surface reads the biomes of its neighbours, which the
 /// old chunks in reach of them bend.
@@ -92,19 +93,20 @@ struct Found {
     /// `None`: the thread holds it.
     chunk: Option<Box<DecoChunk>>,
     terrain: Option<OldTerrain>,
-    /// Full: its surface is looked for from the top.
-    finished: bool,
+    /// Those it was left with before its terrain was made.
+    biomes: Option<Vec<u16>>,
+    stage: OldStage,
     without_band: bool,
 }
 
 /// `None`: `chunk` is not an old one.
-fn describe(chunk: &DecoChunk, finished: bool, without_band: bool) -> Option<Found> {
+fn describe(chunk: &DecoChunk, stage: OldStage, without_band: bool) -> Option<Found> {
     let kept = |key: &str| chunk.keep.iter().find(|(k, _)| k == key).map(|(_, v)| v);
     let terrain = kept("blending_data").and_then(OldTerrain::read);
     if terrain.is_none() && chunk.retro.is_none() {
         return None;
     }
-    Some(Found { chunk: None, terrain, finished, without_band })
+    Some(Found { chunk: None, terrain, biomes: None, stage, without_band })
 }
 
 impl OldChunks {
@@ -185,12 +187,15 @@ impl Worker {
             .par_iter()
             .filter_map(|&p| {
                 let f = found.get(&p)?;
+                if let Some(biomes) = f.biomes.clone() {
+                    return Some((p, OldNeighbour { edges: None, biomes, without_band: false }));
+                }
                 let c = match &f.chunk {
                     Some(c) => c,
                     None => &self.map.get(&p)?.c,
                 };
                 let edges = f.terrain.clone().map(|terrain| {
-                    Arc::new(OldChunk::read(terrain, c, old.new_sides(p), f.finished, b, &old.blocks))
+                    Arc::new(OldChunk::read(terrain, c, old.new_sides(p), f.stage, b, &old.blocks))
                 });
                 Some((p, OldNeighbour { edges, biomes: c.biomes.to_vec(), without_band: f.without_band }))
             })
@@ -210,7 +215,12 @@ impl Worker {
     fn read_old_chunks(&self, list: &[(i32, i32)], without_band: &[(i32, i32)]) -> Vec<((i32, i32), Option<Found>)> {
         let held = |p: &(i32, i32)| {
             let s: &Slot = self.map.get(p)?;
-            let found = describe(&s.c, s.stage == Stage::Full, without_band.contains(p))?;
+            let stage = match s.stage {
+                Stage::Terrain => OldStage::Undecorated,
+                Stage::Decorated => OldStage::Decorated,
+                Stage::Full => OldStage::Full,
+            };
+            let found = describe(&s.c, stage, without_band.contains(p))?;
             let drawn = if s.c.retro.is_some() { DrawnStarts::BelowZero } else { DrawnStarts::Nothing };
             self.dg.limit_starts(*p, s.c.structures.as_ref(), drawn);
             Some((*p, Some(found)))
@@ -222,14 +232,13 @@ impl Worker {
         }
         let conv = self.conv();
         let convert = |p: (i32, i32), mut root: Nbt| {
-            crate::chunk::upgrade(&mut root, &self.dim.name, self.dim.generator.as_deref()).ok()?;
             let newer = super::of_a_newer_version(&root);
             // Damaged: made again as if it had never been saved, its structures drawn again too.
             if !newer && !crate::chunk::sections_are_readable(&mut root, self.height) {
                 return None;
             }
-            let rank = status_rank(root.get("Status")?.as_str()?);
-            let band = root.get("below_zero_retrogen").is_some();
+            let rank = status_rank(root.get("status")?.as_str()?);
+            let band = is_below_zero(&root);
             let drawn = if band {
                 DrawnStarts::BelowZero
             } else if rank == Some(0) || rank.is_none() && !newer {
@@ -239,10 +248,17 @@ impl Worker {
             };
             self.dg.limit_starts(p, root.get("structures"), drawn);
             if !band && root.get("blending_data").is_none() {
-                return None;
+                // Without terrain it still keeps its biomes, those of another noise in an older version.
+                let biomes = Some(conv.biomes_before_terrain(&root)?);
+                return Some(Found { chunk: None, terrain: None, biomes, stage: OldStage::Undecorated, without_band: false });
             }
             let (mut c, rank, _) = conv.from_nbt(&root).filter(|(c, _, _)| (c.cx, c.cz) == p)?;
-            let mut found = describe(&c, rank >= RANK_FULL, c.retro.is_some() && rank < RANK_TERRAIN)?;
+            let stage = match rank {
+                RANK_FULL.. => OldStage::Full,
+                RANK_FEATURES.. => OldStage::Decorated,
+                _ => OldStage::Undecorated,
+            };
+            let mut found = describe(&c, stage, c.retro.is_some() && rank < RANK_TERRAIN)?;
             self.server_changes_not_on_disk(p, &mut c.blocks);
             found.chunk = Some(Box::new(c));
             Some(found)
@@ -250,7 +266,12 @@ impl Worker {
         // Without any start, a chunk only matters where the seed may place one.
         let wanted = |p| self.dg.may_start_a_structure(p);
         read.par_extend(self.dim.read_maybe_old(&on_disk, wanted).into_par_iter().filter_map(|(p, raw)| match raw {
-            Ok(root) => Some((p, root.and_then(|root| convert(p, root)))),
+            Ok(None) => Some((p, None)),
+            Ok(Some(mut root)) => match self.dim.upgrade_chunk(p, &mut root) {
+                Ok(_) => Some((p, convert(p, root))),
+                Err(Skip::BesideUnread(_)) => None,
+                Err(_) => Some((p, None)),
+            },
             Err(why) => (!why.may_pass()).then_some((p, None)),
         }));
         read

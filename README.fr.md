@@ -1,10 +1,10 @@
 # Rustcraft
 
-**Minecraft: Java Edition 26.3 réécrit en Rust : le client et son serveur intégré, pour jouer au même jeu, en plus rapide.**
+**Minecraft: Java Edition 26.4.1 réécrit en Rust : le client et son serveur intégré, pour jouer au même jeu, en plus rapide.**
 
 ![Rust 1.99](https://img.shields.io/badge/Rust-1.99-orange?logo=rust)
-![Minecraft Java 26.3](https://img.shields.io/badge/Minecraft_Java-26.3-62B47A)
-![Protocole 777](https://img.shields.io/badge/protocole-777-blue)
+![Minecraft Java 26.4.1](https://img.shields.io/badge/Minecraft_Java-26.4.1-62B47A)
+![Protocole 779](https://img.shields.io/badge/protocole-779-blue)
 ![wgpu : Vulkan ou DX12](https://img.shields.io/badge/rendu-Vulkan_%7C_DX12-AC162C?logo=vulkan)
 ![Windows et Linux](https://img.shields.io/badge/plateforme-Windows_%7C_Linux-0078D6)
 
@@ -33,7 +33,7 @@ de cette liste.
 | Fidélité au jeu officiel | toutes les missions d'audit sont corrigées et intégrées ; il reste des détails mineurs, et les différences trouvées en jouant les mêmes scènes dans les deux jeux ([tools/compare](tools/compare/README.md)) |
 | Optimisation | **133 missions sur 236** de la passe d'optimisation en cours faites, chacune mesurée |
 | Tests | environ **7 800** tests automatiques, dont beaucoup comparés bit à bit avec le jeu officiel |
-| Conversion des anciens mondes | tous les mondes depuis la 1.2.1 sont mis à niveau en 26.3 comme le fait le jeu ; un monde d'avant la 1.2 est refusé, comme dans le jeu |
+| Conversion des anciens mondes | tous les mondes depuis la 1.2.1 sont mis à niveau en 26.4.1 comme le fait le jeu ; un monde d'avant la 1.2 est refusé, comme dans le jeu |
 | Narrateur | fait : écrans, discussion, annonces |
 | Shaders et effets d'écran des packs de ressources | faits, terrain compris ; Rustcraft prévient quand il en laisse de côté. Les packs de shaders OptiFine et Iris sont autre chose et ne sont pas pris en charge |
 | Distance de rendu au-delà de 32 chunks, terrain lointain | prévus en options supplémentaires, désactivées par défaut ; pas commencés |
@@ -168,7 +168,7 @@ Il te faut :
 
 ### 1. Préparer le jeu officiel
 
-Dans le lanceur, lance **une fois** la version officielle **26.3**, puis ferme-la. Le lanceur
+Dans le lanceur, lance **une fois** la version officielle **26.4.1**, puis ferme-la. Le lanceur
 télécharge alors les fichiers du jeu, que Rustcraft lit sur ta machine.
 
 ### 2. Obtenir Rustcraft
@@ -181,7 +181,7 @@ pas, par exemple `%LOCALAPPDATA%\rustcraft\bin\rustcraft.exe` sous Windows, ou
 ### 3. L'ajouter au lanceur
 
 1. Dans le lanceur, ouvre **Installations**, puis **Nouvelle installation**.
-2. **Nom** : `Rustcraft`. **Version** : `release 26.3`.
+2. **Nom** : `Rustcraft`. **Version** : `release 26.4.1`.
 3. Ouvre **Plus d'options**. Dans **Exécutable Java**, choisis `rustcraft.exe` sous Windows, ou
    `rustcraft.sh` sous Linux.
 4. Clique sur **Créer**, puis sur **Jouer**.
@@ -218,7 +218,7 @@ aussi les paquets de développement d'ALSA et d'udev). Le script de lancement Li
 | `rc-app` ([`apps/client`](apps/client)) | le client : fenêtre, rendu, interface, boucle de jeu |
 | `rc-sim`, `rc-light` | la simulation du serveur intégré, l'éclairage |
 | `rc-worldgen` | la génération du monde |
-| `rc-net`, `rc-proto`, `rc-proto-v777`, `rc-client` | réseau, chiffrement, protocole 777 |
+| `rc-net`, `rc-proto`, `rc-packets`, `rc-client` | réseau, chiffrement, protocole 779 |
 | `rc-world`, `rc-mesh`, `rc-physics`, `rc-env` | données du monde, maillage, physique, environnement |
 | `rc-assets`, `rc-data` | ressources et données lues dans l'installation du joueur |
 | `rc-text`, `rc-audio`, `rc-commands` | texte et traductions, son, arbre des commandes |

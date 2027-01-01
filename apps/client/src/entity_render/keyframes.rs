@@ -182,7 +182,7 @@ pub(super) mod testkit {
     use super::*;
     use crate::entities::Entities;
     use rc_client::EntityEvent;
-    use rc_proto_v777::entity::AddEntity;
+    use rc_packets::entity::AddEntity;
 
     /// An entity of kind `kind` (network id 7) in an empty client world.
     pub fn spawn(kind: &str) -> Entities {

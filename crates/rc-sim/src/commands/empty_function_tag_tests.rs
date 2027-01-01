@@ -1,6 +1,6 @@
-//! A function tag that holds no function, unknown or defined empty: the game looks tags up with an
-//! empty list as default, so `function` answers that the tag holds no function, `execute if|unless
-//! function` queues nothing (the chain stops there) and `debug function` traces nothing.
+//! A function tag that holds no function: `function` answers that the tag holds no function, `execute
+//! if|unless function` queues nothing (the chain stops there) and `debug function` traces nothing.
+//! Since 26.4.1 a tag nobody defined is refused by the three instead of holding no function.
 //! Fresh flat world: the 26.3 data cache and the client jar are required (absent: FAILURE).
 
 use std::sync::Arc;
@@ -8,14 +8,14 @@ use std::sync::Arc;
 use crate::blocks::probe::Probe;
 use crate::newworld::{NewWorld, Preset, create_world};
 
-const PACK_META: &str = r#"{"pack":{"description":"empty tag","min_format":121,"max_format":121}}"#;
+const PACK_META: &str = r#"{"pack":{"description":"empty tag","min_format":129,"max_format":129}}"#;
 
 /// Flat world with pack `lt`, whose function tag `lt:empty` lists nothing, opened from
 /// `<scratch>/saves/world`: `debug function` writes its trace in the game folder, the world's
 /// grandparent, here inside the scratch folder.
 fn new_world(tag: &str) -> Probe {
-    let data = Arc::new(rc_testdata::version_data().expect("empty function tag tests: 26.3 data cache missing"));
-    assert!(crate::registries::client_jar(&data).is_some(), "empty function tag tests: 26.3 client jar missing");
+    let data = Arc::new(rc_testdata::version_data().expect("empty function tag tests: game data cache missing"));
+    assert!(crate::registries::client_jar(&data).is_some(), "empty function tag tests: client jar missing");
     let game = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-empty-tag-{tag}-{}", std::process::id())));
     let world = game.join("saves").join("world");
     let mut w = NewWorld::new(tag);
@@ -51,21 +51,23 @@ fn operator(p: &mut Probe, text: &str) -> (bool, i32, String) {
     (ok, value, sent.join("\n"))
 }
 
-/// `function` on a tag holding no function fails with the game's "no functions" reply. Before: an
-/// unknown tag got the argument's "unknown tag" error instead.
+/// `function` on a tag holding no function fails with the game's "no functions" reply, on an unknown
+/// one with the argument's "unknown tag" error.
 #[test]
 fn function_on_a_tag_holding_no_function_answers_no_functions() {
     let mut p = new_world("function");
-    for tag in ["lt:missing", "lt:empty"] {
+    for (tag, key) in
+        [("lt:missing", "arguments.function.tag.unknown"), ("lt:empty", "commands.function.scheduled.no_functions")]
+    {
         let (ok, _, sent) = operator(&mut p, &format!("function #{tag}"));
         assert!(!ok, "{tag}: accepted");
-        assert!(sent.contains("commands.function.scheduled.no_functions") && sent.contains(tag), "{tag}: {sent}");
+        assert!(sent.contains(key) && sent.contains(tag), "{tag}: {sent}");
     }
 }
 
 /// `execute if|unless function` on a tag holding no function stops the chain, whatever the
-/// condition expects. Before: `unless` on the empty tag passed and ran its command, and an unknown
-/// tag was refused with "unknown tag".
+/// condition expects; an unknown one stops it too, untold like every failure of a forking step.
+/// Before: `unless` on the empty tag passed and ran its command.
 #[test]
 fn a_function_condition_on_a_tag_holding_no_function_stops_the_chain() {
     let mut p = new_world("condition");
@@ -81,11 +83,13 @@ fn a_function_condition_on_a_tag_holding_no_function_stops_the_chain() {
 }
 
 /// `debug function` on a tag holding no function traces nothing and answers with zero functions,
-/// like the game. Before: an unknown tag was refused with "unknown tag".
+/// like the game; an unknown tag is refused.
 #[test]
 fn debug_function_on_a_tag_holding_no_function_traces_nothing() {
     let mut p = new_world("debug");
-    let (ok, value, sent) = operator(&mut p, "debug function #lt:missing");
+    let (ok, _, sent) = operator(&mut p, "debug function #lt:missing");
+    assert!(!ok && sent.contains("arguments.function.tag.unknown"), "{sent}");
+    let (ok, value, sent) = operator(&mut p, "debug function #lt:empty");
     assert!(ok, "{sent}");
     assert_eq!(value, 0);
     assert!(sent.contains("commands.debug.function.success.multiple"), "{sent}");

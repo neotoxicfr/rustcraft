@@ -163,14 +163,19 @@ pub fn init(s: &Server, m: &mut Mob) {
     // saved one is gone: it is what is saved back and what a loot table reads on a frog's kill.
     m.bm.frog_variant = reg.get(m.variant as usize).cloned();
     if let Some(d) = m.data.iter_mut().find(|d| d.index == 18) {
-        d.default = rc_proto_v777::entity::Meta::Variant(temperate, 27);
-        d.value = rc_proto_v777::entity::Meta::Variant(m.variant, 27);
+        d.default = rc_packets::entity::Meta::Variant(temperate, 27);
+        d.value = rc_packets::entity::Meta::Variant(m.variant, 27);
         d.dirty = false;
     }
 }
 
 pub fn variant_name(m: &Mob) -> Option<String> {
     m.bm.frog_variant.clone()
+}
+
+/// What the loot of its victim reads of it.
+pub fn loot_components(m: &Mob) -> Vec<(String, String)> {
+    variant_name(m).map(|v| vec![("minecraft:frog/variant".to_owned(), v)]).unwrap_or_default()
 }
 
 /// Finalization: biome variant, memories (jump 100..140, world random).
@@ -304,8 +309,7 @@ pub(crate) fn eat_entity(s: &mut Server, m: &mut Mob) {
         return;
     }
     // Variant component of the killer, read by the loot table (`damage_source_properties`).
-    let comps = variant_name(m).map(|v| vec![("minecraft:frog/variant".to_owned(), v)]).unwrap_or_default();
-    s.mobs.brainy.killer = Some((m.id, comps));
+    s.mobs.brainy.killer = Some((m.id, loot_components(m)));
     super::melee_hit(s, m, Ent::Mob(id));
     s.mobs.brainy.killer = None;
     // "Killed" removal: the removal effects (burst, cobwebs, slimes) happen as at the end of the
@@ -435,7 +439,9 @@ pub fn tadpole_interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) ->
             "minecraft:item.golden_dandelion.unuse"
         };
         let p = m.block_pos().map(|v| f64::from(v) + 0.5);
-        s.world_sound(snd, 7, p, 1.0, 1.0);
+        if !m.x.silent {
+            s.world_sound(snd, 7, p, 1.0, 1.0);
+        }
         return Some(true);
     }
     super::bucket_pickup(s, m, slot, item)

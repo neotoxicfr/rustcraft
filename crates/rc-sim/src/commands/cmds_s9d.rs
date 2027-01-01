@@ -201,6 +201,8 @@ impl Server {
         let cells: Vec<(i32, i32)> = (0..h).flat_map(|dz| (0..w).map(move |dx| (gx0 + dx, gz0 + dz))).collect();
         let mut grid = self.copy_chunks(&cells, dg, wd);
         let mut rng = rc_worldgen::decor_rng::DecoRng::legacy(seed);
+        // The draws of the world, the same ones from chunk to chunk.
+        let mut world_rng = rc_worldgen::rng::Rng::xoroshiro(seed);
         let (min_y, top) = (self.dim.height.min_y, self.top_y());
         let idx = |x: i32, z: i32| ((z - gz0) * w + (x - gx0)) as usize;
         let mut ops: Vec<LiveOp> = Vec::new();
@@ -211,10 +213,12 @@ impl Server {
                 let Ok(refs) = grid.get_disjoint_mut(ids) else { continue };
                 let mut r = Region::new(refs, &wd.blocks, dg.sea_level, dg.seed);
                 r.live_log = Some(std::mem::take(&mut ops));
+                r.region_rng = world_rng;
                 let mut ctx = rc_worldgen::decor::Ctx::new(&mut r, deco);
                 let zone = BBox::new([cx * 16, min_y, cz * 16], [cx * 16 + 15, top, cz * 16 + 15]);
                 rc_worldgen::structure_place::place_start_zone(&mut ctx, sg, st, &mut rng, zone, keep, reference);
                 ops = r.live_log.take().unwrap_or_default();
+                world_rng = r.region_rng.clone();
             }
         }
         (grid, ops)
@@ -324,10 +328,8 @@ impl Server {
         if let Some(c) = live {
             for (si, sec) in c.sections.iter().enumerate() {
                 sec.blocks.unpack_into(&mut dc.blocks[si * 4096..(si + 1) * 4096]);
-                for i in 0..64 {
-                    let reg = sec.biomes.get(i);
-                    dc.biomes[si * 64 + i] = conv.reg_to_biome.get(&reg).copied().unwrap_or(0);
-                }
+                let biomes = conv.section_block_biomes(&sec.biomes);
+                conv.set_section_biomes(&mut dc, si, biomes);
             }
         }
         use rc_worldgen::decor_region::Hm;
@@ -365,10 +367,11 @@ impl Server {
             }
             // Ticks scheduled by the feature (sources, geode cracks, flowers…), with the requested
             // delay: in the live world, it is not brought back to 0.
-            for &(p, k) in &dc.fluid_ticks {
+            for &(p, k, flows) in &dc.fluid_ticks {
                 let name = FLUID_TICK_NAMES[usize::from(k)];
                 if let Some(f) = crate::blocks::ticks::FLUID_NAMES.iter().position(|n| *n == name) {
-                    self.schedule_fluid_tick(p, f as u8, 0);
+                    let delay = if flows { self.fluid_delay(1 + k) } else { 0 };
+                    self.schedule_fluid_tick(p, f as u8, delay);
                 }
             }
             for &(p, k, delay) in &dc.block_ticks {
@@ -541,7 +544,7 @@ impl Server {
         let id = args::id(&p.arg(seg, "structure").unwrap_or_default());
         let Some((wd, dg)) = self.structured_gen() else { return Err(Fail(tr!("commands.place.structure.failed"))) };
         if !dg.structures.as_ref().is_some_and(|sg| sg.defs.iter().any(|d| d.id == id)) {
-            return Err(Fail(tr!("commands.place.structure.invalid", id)));
+            return Err(Fail(tr!("argument.resource.not_found", id, "minecraft:worldgen/structure")));
         }
         let pos = self.place_position(s, p.arg(seg, "pos"))?;
         let Some(st) = dg.structure_start_anywhere(&id, pos[0] >> 4, pos[2] >> 4) else {
@@ -570,7 +573,7 @@ impl Server {
             .structured_gen()
             .is_some_and(|(_, dg)| dg.structures.as_ref().is_some_and(|sg| sg.pools.get(&pool).is_some()));
         if !known {
-            return Err(Fail(tr!("commands.place.jigsaw.invalid", pool)));
+            return Err(Fail(tr!("argument.resource.not_found", pool, "minecraft:worldgen/template_pool")));
         }
         let pos = self.place_position(s, p.arg(seg, "position"))?;
         if !self.chunk_loaded_xz(pos[0], pos[2]) {
@@ -582,7 +585,7 @@ impl Server {
                 Ok(1)
             }
             Some(false) => Err(Fail(tr!("commands.place.jigsaw.failed"))),
-            None => Err(Fail(tr!("commands.place.jigsaw.invalid", pool))),
+            None => Err(Fail(tr!("argument.resource.not_found", pool, "minecraft:worldgen/template_pool"))),
         }
     }
 

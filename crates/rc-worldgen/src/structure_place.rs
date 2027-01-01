@@ -606,7 +606,7 @@ pub fn is_loot_container(name: &str) -> bool {
 /// into the air the template left next to it).
 fn soak(r: &mut Region, p: [i32; 3], waterlogged: State) {
     r.set_p(p, waterlogged, 3);
-    r.schedule_fluid_tick(p, waterlogged);
+    r.schedule_flow(p, waterlogged);
 }
 
 /// Placement of a template (§ 10.3). `flags`: placement flags; `rng`: placement randomness (loot seeds).
@@ -671,7 +671,11 @@ pub fn place_template(
             if loot && let Nbt::Compound(f) = &mut n
             {
                 f.retain(|(k, _)| k != "LootTableSeed");
-                f.push(("LootTableSeed".into(), Nbt::Long(rng.next_long())));
+                let seed = rng.next_long();
+                // Drawn whatever the container holds; without a table, the game forgets it.
+                if f.iter().any(|(k, _)| k == "LootTable") {
+                    f.push(("LootTableSeed".into(), Nbt::Long(seed)));
+                }
             }
             r.note_block_entity(bi.pos, BeData::Raw(n));
         }
@@ -756,7 +760,7 @@ const FINALIZED_MOBS: [&str; 13] = [
 ];
 
 /// Entities of the template (§ 10.3): position and look transformed, identifier removed; the
-/// villagers take the biome's type when the placement prepares them.
+/// villagers whose data does not say their type take the biome's when the placement prepares them.
 fn place_entities(r: &mut Region, t: &Template, pos: [i32; 3], s: &Placing, villagers: Option<&[&'static str]>) {
     for e in &t.entities {
         let bp = crate::template::transform(e.block_pos, s.mirror, s.rot, s.pivot);
@@ -775,23 +779,24 @@ fn place_entities(r: &mut Region, t: &Template, pos: [i32; 3], s: &Placing, vill
             && matches!(id.as_str(), "minecraft:villager" | "minecraft:zombie_villager")
             && !f.iter().any(|(k, v)| k == "VillagerDataFinalized" && matches!(v, Nbt::Byte(1)))
         {
+            // The data of the template says its type: read, it is final, whatever the biome (the villagers of
+            // the game's villages all have it).
+            let given = matches!(f.iter().find(|(k, _)| k == "VillagerData"), Some((_, Nbt::Compound(_))));
             let b = [wp[0].floor() as i32, wp[1].floor() as i32, wp[2].floor() as i32];
-            let ty = types.get(r.biome(b[0], b[1], b[2]) as usize).copied().unwrap_or("minecraft:plains");
-            let mut vd = match f.iter().find(|(k, _)| k == "VillagerData").map(|(_, v)| v.clone()) {
-                Some(Nbt::Compound(v)) => v,
-                _ => Vec::new(),
-            };
-            vd.retain(|(k, _)| k != "type");
-            vd.push(("type".into(), Nbt::String(ty.into())));
-            f.retain(|(k, _)| k != "VillagerData" && k != "VillagerDataFinalized");
-            f.push(("VillagerData".into(), Nbt::Compound(vd)));
+            if !given {
+                let ty = types.get(r.biome(b[0], b[1], b[2]) as usize).copied().unwrap_or("minecraft:plains");
+                f.retain(|(k, _)| k != "VillagerData");
+                f.push(("VillagerData".into(), Nbt::Compound(vec![("type".into(), Nbt::String(ty.into()))])));
+            }
+            f.retain(|(k, _)| k != "VillagerDataFinalized");
             f.push(("VillagerDataFinalized".into(), Nbt::Byte(1)));
         }
         // Finalising placement (pool elements): every mob goes through the game's finalisation
         // (variants and colours by biome, babies, bonus, hand); the server does it at
         // the first load of the entity, marker removed.
         if villagers.is_some() && FINALIZED_MOBS.contains(&id.as_str()) {
-            f.push(("rc_finalize_structure".into(), Nbt::Byte(1)));
+            f.push(crate::structure_entities::finalize_later(r));
+            r.region_rng_lost = true;
         }
         r.add_entity(wp[0].floor() as i32, wp[2].floor() as i32, Nbt::Compound(f));
     }

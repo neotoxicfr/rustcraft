@@ -18,7 +18,7 @@ pub(crate) fn decoration_sound_rng() -> JRand {
 }
 
 /// An effect among the saved active effects of a compound.
-fn has_effect(e: &Nbt, id: &str) -> bool {
+pub(super) fn has_effect(e: &Nbt, id: &str) -> bool {
     nbtio::list(e.get("active_effects")).iter().any(|x| x.get("id").and_then(Nbt::as_str) == Some(id))
 }
 
@@ -85,12 +85,15 @@ impl Server {
                 nbtio::remove(n, "TicksFrozen");
             }
         });
-        self.deco_data(self.deco.live[i].id, vec![(7, rc_proto_v777::entity::Meta::Int(v))]);
+        self.deco_data(self.deco.live[i].id, vec![(7, rc_packets::entity::Meta::Int(v))]);
     }
 
-    /// Can freeze: neither kind is freeze-immune, so only a worn `#freeze_immune_wearables` piece
-    /// (feet, legs, chest, head, body) protects it.
+    /// Can freeze: neither kind is freeze-immune, so only its fire or a worn
+    /// `#freeze_immune_wearables` piece (feet, legs, chest, head, body) protects it.
     pub(crate) fn deco_can_freeze_at(&self, i: usize) -> bool {
+        if self.deco_fire_at(i) > 0 {
+            return false;
+        }
         let Some(e) = self.live_nbt(i) else { return false };
         let Some(Nbt::Compound(slots)) = e.get("equipment") else { return true };
         !slots.iter().any(|(slot, s)| {
@@ -116,6 +119,11 @@ impl Server {
             self.deco_set_fire_at(i, t);
         }
         self.deco_set_frozen_at(i, 0);
+    }
+
+    /// Network id of the decoration, and whether it is silent.
+    pub(crate) fn deco_id_and_silence(&self, i: usize) -> Option<(i32, bool)> {
+        Some((self.deco.live.get(i)?.id, flag(self.live_nbt(i)?, "Silent")))
     }
 
     /// Sound of the decoration at its place; `unmuted`: played even when it is silent.
@@ -177,8 +185,8 @@ impl Server {
 
     /// On the ground, the block 0.2 under its feet (its main supporting block first): magma burns
     /// a mannequin (`hot_floor`), a slime block holds back its sideways speed, redstone ore lights
-    /// up, turtle eggs may crack (one chance in 100, `mob_griefing`), an inactive sculk sensor
-    /// feels a step.
+    /// up, turtle eggs may crack (one chance in 100, `mob_griefing`), brittle ice cracks, an
+    /// inactive sculk sensor feels a step.
     pub(super) fn deco_step_on(&mut self, i: usize) {
         let Some(e) = self.live_nbt(i) else { return };
         let pos = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
@@ -198,6 +206,9 @@ impl Server {
             self.redstone_ore_touch(p, s);
         } else if b == ids.turtle_egg {
             self.turtle_egg_crush_by_living(p, 100);
+        } else if b == ids.brittle_ice {
+            let who = if self.deco.live[i].kind == DKind::Stand { "minecraft:armor_stand" } else { "minecraft:mannequin" };
+            self.brittle_ice_step_on(p, s, who);
         }
         if !self.mobs.rec.vib_blocks.is_empty() {
             self.sensor_entity_on(pos, support, crate::mobs::recent::vibration::Src::Other, false);

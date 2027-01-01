@@ -216,11 +216,11 @@ impl DeathScreen {
         Some(Action::Respawn)
     }
 
-    /// Esc: only in the confirmation, once the buttons are active.
-    pub fn escape(&mut self) -> Option<Action> {
-        match self.confirm {
-            Some(d) if d <= 0 && !self.hidden => self.confirm_respawn(),
-            _ => None,
+    /// Esc: only in the confirmation, once the buttons are active; back to the death screen, whose
+    /// buttons wait again like when it opened.
+    pub fn escape(&mut self) {
+        if self.confirm.is_some_and(|d| d <= 0) {
+            (self.confirm, self.delay) = (None, 0);
         }
     }
 
@@ -283,8 +283,9 @@ impl crate::App {
         {
             return;
         }
-        let action = self.death.as_mut().and_then(DeathScreen::escape);
-        self.death_action(action);
+        if let Some(d) = &mut self.death {
+            d.escape();
+        }
     }
 
     /// Entity data of the local player: absorption (17) and score (18); critical hits
@@ -300,8 +301,8 @@ impl crate::App {
         }
         for (i, v) in values {
             match (i, v) {
-                (17, rc_proto_v777::entity::Meta::Float(a)) => self.hud.absorption = *a,
-                (18, rc_proto_v777::entity::Meta::Int(s)) => self.hud.score = *s,
+                (17, rc_packets::entity::Meta::Float(a)) => self.hud.absorption = *a,
+                (18, rc_packets::entity::Meta::Int(s)) => self.hud.score = *s,
                 _ => {}
             }
         }
@@ -312,6 +313,26 @@ impl crate::App {
 mod tests {
     use super::*;
     use crate::gui::tests_opt;
+
+    /// Escape on the confirmation gives the death screen back instead of respawning, once its buttons
+    /// are active; those of the death screen then wait for their second again.
+    #[test]
+    fn escape_on_the_confirmation_goes_back() {
+        let mut d = DeathScreen::new(None, false, 0);
+        let wait = |d: &mut DeathScreen, ticks| (0..ticks).for_each(|_| d.tick());
+        wait(&mut d, 30);
+        d.escape();
+        assert!(d.active() && d.confirm.is_none(), "nothing to leave");
+        d.confirm = Some(20);
+        wait(&mut d, 19);
+        d.escape();
+        assert_eq!(d.confirm, Some(1), "buttons still inactive");
+        wait(&mut d, 1);
+        d.escape();
+        assert_eq!((d.confirm, d.hidden, d.respawn_active, d.active()), (None, false, true, false));
+        wait(&mut d, 20);
+        assert!(d.active());
+    }
 
     /// A label that fits is centered; a wider one (translation of a resource pack) scrolls between
     /// the 2 px margins instead of stopping the game, active or not. Without an installed game or a

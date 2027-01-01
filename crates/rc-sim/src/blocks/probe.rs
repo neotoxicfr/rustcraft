@@ -40,7 +40,7 @@ impl Probe {
             world: world.to_owned(),
             name: "S3".into(),
             uuid,
-            info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+            info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
             sim_distance: 12,
             packs: Default::default(),
         };
@@ -59,7 +59,10 @@ impl Probe {
     pub(crate) fn take_events(&self) -> Vec<rc_client::Event> {
         let mut out = Vec::new();
         while let Ok(e) = self.session.events.try_recv() {
-            out.push(e);
+            match e {
+                rc_client::Event::Bundle(all) => out.extend(all),
+                e => out.push(e),
+            }
         }
         out
     }

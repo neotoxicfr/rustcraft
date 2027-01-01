@@ -10,7 +10,7 @@ use rc_client::Event;
 use rc_proto::nbt::Nbt;
 use rc_proto::varint::read_varint;
 use rc_proto::{Decode, Reader};
-use rc_proto_v777::container::FingerprintedStack;
+use rc_packets::container::FingerprintedStack;
 
 use crate::datapack::DataPack;
 use crate::items::Items;
@@ -29,7 +29,7 @@ pub(crate) fn s2log() -> bool {
 
 /// An item a menu lets fall in front of the player.
 pub struct MenuDrop {
-    stack: Stack,
+    pub(crate) stack: Stack,
     /// Thrown on purpose: counted in the statistics.
     thrown: bool,
     /// The player's client throws it too, and swings its own arm.
@@ -94,6 +94,12 @@ pub struct Life {
 }
 
 impl Life {
+    /// What the cursor holds in the open menu, or in the player's own.
+    pub(crate) fn cursor(&mut self, open: bool) -> Option<&mut Option<Stack>> {
+        let menu = if open { self.menu.as_mut()? } else { &mut self.inv_menu };
+        Some(&mut menu.carried)
+    }
+
     pub(crate) fn new(
         jar: &crate::registries::Jar,
         data: &std::sync::Arc<rc_data::VersionData>,
@@ -182,7 +188,8 @@ pub struct MenuEnv<'a> {
     pub xp_level: i32,
     pub rng: &'a mut Rng,
     /// S8: loaded maps (cartography table).
-    pub maps: &'a crate::maps::Maps,
+    pub maps: &'a mut crate::maps::Maps,
+    pub world: &'a std::path::Path,
     /// Definitions of the enchantments.
     pub(crate) pack: &'a crate::datapack::DataPack,
 }
@@ -203,6 +210,9 @@ impl Env for MenuEnv<'_> {
     fn map_info(&self, id: i32) -> Option<(bool, u8)> {
         self.maps.maps.get(&id).map(|m| (m.locked, m.scale))
     }
+    fn finish_map(&mut self, s: &mut Stack) -> bool {
+        self.maps.post_process_stack(self.world, s)
+    }
     fn items(&self) -> &Items {
         self.items
     }
@@ -222,7 +232,7 @@ impl Env for MenuEnv<'_> {
         self.pending.dropped.push(MenuDrop { stack: s, thrown: false, predicted: true });
     }
     fn craft(&mut self, grid: &[Option<Stack>], w: usize) -> Option<Stack> {
-        let maps = self.maps;
+        let maps = &*self.maps;
         let (i, s) = self.recipes.craft(self.items, grid, w, &|id| maps.scale_of(id))?;
         *self.last_recipe = Some(i);
         if let Some(known) = self.limited {
@@ -238,11 +248,11 @@ impl Env for MenuEnv<'_> {
         Some(s)
     }
     fn crafter_result(&mut self, grid: &[Option<Stack>]) -> Option<Stack> {
-        let maps = self.maps;
+        let maps = &*self.maps;
         self.recipes.craft(self.items, grid, 3, &|id| maps.scale_of(id)).map(|r| r.1)
     }
     fn remaining(&mut self, grid: &[Option<Stack>], _w: usize) -> Vec<Option<Stack>> {
-        let maps = self.maps;
+        let maps = &*self.maps;
         self.recipes.remaining(self.items, grid, &|id| maps.scale_of(id))
     }
     fn crafted(&mut self, _result: &Stack, _count: i32) {
@@ -332,7 +342,8 @@ impl Server {
             pending,
             last_recipe,
             limited: if limited { Some(known) } else { None },
-            maps: &self.maps, // S8
+            maps: &mut self.maps, // S8
+            world: &self.world,
             pack,
         };
         let m = if open { menu.as_mut()? } else { inv_menu };
@@ -385,26 +396,31 @@ impl Server {
             }
             true
         } else if id == ids.player_action {
-            // 26.3 numbering: 0 start, 1 face change, 2 abort, 3 end of mining (milestone 1),
-            // 4 drop all, 5 drop one, 6 release use, 7 swap hands, 8 stab.
+            // 0 start, 1 face change, 2 abort, 3 end of mining (milestone 1), 4 drop all,
+            // 5 drop one, 6 release use, 7 give up the use, 8 swap hands, 9 stab.
             let Ok(action) = read_varint(r) else { return false };
-            if action == 8 {
-                // Stab of a piercing weapon, once the player's client has loaded.
-                if self.player_ready() {
-                    self.player_stab();
-                }
+            if !(4..=9).contains(&action) {
+                return false;
+            }
+            // Dead, or its client still loading: no hand moves.
+            if !self.player_ready() {
                 return true;
             }
-            if !(4..=7).contains(&action) {
-                return false;
+            if action == 9 {
+                self.player_stab();
+                return true;
             }
             if action == 6 {
                 self.proj_release(); // S8: bow, trident
             }
-            self.on_hand_action(action - 1);
+            // Given up, a use only stops.
+            self.on_hand_action(action);
             true
         } else if id == ids.use_item {
             let (Ok(hand), Ok(seq)) = (read_varint(r), read_varint(r)) else { return false };
+            if !self.player_ready() {
+                return true;
+            }
             self.acknowledge(seq);
             // S8: rotation of the packet applied before use.
             if let (Ok(y), Ok(x)) = (f32::decode(r), f32::decode(r))
@@ -454,13 +470,20 @@ impl Server {
             let _ = read_varint(r);
             let action = read_varint(r);
             let data = read_varint(r).unwrap_or(0);
+            if !self.player_ready() {
+                return true;
+            }
             match action {
                 Ok(0) => self.wake_up(),
                 Ok(1) => {
                     self.life.vit.sprinting = true;
                     self.life.attrs.sprint_started();
+                    self.send_attributes(); // its speed goes with the flag, in the same tracking
                 }
-                Ok(2) => self.life.vit.sprinting = false,
+                Ok(2) => {
+                    self.life.vit.sprinting = false;
+                    self.send_attributes();
+                }
                 Ok(6) => self.start_fall_flying(),    // S8: elytra
                 Ok(a) => self.mount_command(a, data), // F04: mount jump, inventory
                 _ => {}
@@ -506,7 +529,7 @@ impl Server {
         for _ in 0..n_rem {
             removed.push(read_varint(r).ok()? as u16);
         }
-        let s = rc_proto_v777::item::ItemStack { item, count, added, removed };
+        let s = rc_packets::item::ItemStack { item, count, added, removed };
         self.life.codec.from_net(&self.life.items, &s)
     }
 
@@ -562,14 +585,18 @@ impl Server {
         }
         // Armour and off hand of the inventory before the click (equipment sound and event).
         let worn_before = (!open).then(|| EQUIP_SLOTS.map(|k| self.slots[k].clone()));
-        self.with_menu(open, |m, inv, env| {
+        let resync = self.with_menu(open, |m, inv, env| {
             let resync = state != m.state;
             m.click(env, inv, slot, button, mode);
+            resync
+        });
+        self.finish_taken_maps(open);
+        self.with_menu(open, |m, inv, env| {
             for (s, h) in changed {
                 m.set_remote(s, h);
             }
             m.set_remote_carried(carried);
-            if resync {
+            if resync == Some(true) {
                 m.send_all(inv);
             } else {
                 m.broadcast(env, inv);
@@ -635,19 +662,19 @@ impl Server {
         for (window, list) in outs {
             for o in list {
                 let ev = match o {
-                    Out::Slot { state, slot, stack } => rc_proto_v777::item::Inventory::Slot {
+                    Out::Slot { state, slot, stack } => rc_packets::item::Inventory::Slot {
                         container: window,
                         state,
                         slot,
                         stack: self.net(stack.as_ref()),
                     },
-                    Out::Content { state, slots, carried } => rc_proto_v777::item::Inventory::Content {
+                    Out::Content { state, slots, carried } => rc_packets::item::Inventory::Content {
                         container: window,
                         state,
                         slots: slots.iter().map(|s| self.net(s.as_ref())).collect(),
                         carried: self.net(carried.as_ref()),
                     },
-                    Out::Cursor(s) => rc_proto_v777::item::Inventory::Cursor(self.net(s.as_ref())),
+                    Out::Cursor(s) => rc_packets::item::Inventory::Cursor(self.net(s.as_ref())),
                     Out::Data { prop, value } => {
                         let _ = self.send(Event::ContainerData { window, prop, value });
                         continue;
@@ -682,15 +709,15 @@ impl Server {
         for o in packets.drain(..) {
             let ev = match o {
                 Out::Slot { state, slot, stack } => {
-                    rc_proto_v777::item::Inventory::Slot { container: window, state, slot, stack: self.net(stack.as_ref()) }
+                    rc_packets::item::Inventory::Slot { container: window, state, slot, stack: self.net(stack.as_ref()) }
                 }
-                Out::Content { state, slots, carried } => rc_proto_v777::item::Inventory::Content {
+                Out::Content { state, slots, carried } => rc_packets::item::Inventory::Content {
                     container: window,
                     state,
                     slots: slots.iter().map(|s| self.net(s.as_ref())).collect(),
                     carried: self.net(carried.as_ref()),
                 },
-                Out::Cursor(s) => rc_proto_v777::item::Inventory::Cursor(self.net(s.as_ref())),
+                Out::Cursor(s) => rc_packets::item::Inventory::Cursor(self.net(s.as_ref())),
                 Out::Data { prop, value } => {
                     let _ = self.send(Event::ContainerData { window, prop, value });
                     continue;
@@ -700,7 +727,7 @@ impl Server {
         }
     }
 
-    pub(crate) fn net(&self, s: Option<&Stack>) -> Option<rc_proto_v777::item::ItemStack> {
+    pub(crate) fn net(&self, s: Option<&Stack>) -> Option<rc_packets::item::ItemStack> {
         s.and_then(|s| self.life.codec.to_net(&self.life.items, s))
     }
 
@@ -853,7 +880,6 @@ impl Server {
         self.vitals_tick();
         self.sign_editors_tick(); // W8a: sign editors too far away forgotten
         self.sync_attributes(); // W8a: attributes changed (equipment, effects, mode)
-        self.player_velocity_tick();
         if self.life.menu.is_some() && !self.menu_valid() {
             self.close_menu(true);
         }
@@ -874,7 +900,7 @@ mod tests {
     fn a_recipe_named_twice_is_learned_once() {
         let Some(data) = rc_testdata::version_data().map(Arc::new) else { return };
         if crate::registries::client_jar(&data).is_none() {
-            eprintln!("missing data: 26.3 client jar, test skipped");
+            eprintln!("missing data: client jar, test skipped");
             return;
         }
         let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-life-recipe-twice-{}", std::process::id())));

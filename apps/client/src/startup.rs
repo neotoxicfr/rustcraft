@@ -109,7 +109,7 @@ pub(crate) fn run() {
     boot::mark("entering main");
     // Driver, adapter and device opened while the resources load (`gpu_backend/early_open.rs`).
     let early_gpu = gpu_backend::EarlyGpuOpen::start();
-    let data = Arc::new(rc_data::load_or_prepare("26.3", |s| eprintln!("data: {s}")).unwrap_or_else(|e| {
+    let data = Arc::new(rc_data::load_or_prepare(rc_data::game::VERSION, |s| eprintln!("data: {s}")).unwrap_or_else(|e| {
         eprintln!("version data: {e}");
         std::process::exit(1);
     }));
@@ -149,6 +149,7 @@ pub(crate) fn run() {
         lang: resources::LanguageToLoad { code: opts.s("lang"), in_use: None },
         // The card is not known yet.
         atlases: crate::pack_shaders::atlas::settings(&opts, u32::MAX),
+        reload: crate::pack_shaders::reload(&opts),
     };
     let (loaded, dropped) =
         resources::load_recovering(&data, &server_paths, &player_paths, &[], &options, &progress, &mut |assets| {
@@ -261,6 +262,7 @@ pub(crate) fn run() {
         storage: Default::default(),
         fx: Default::default(),
         ev: Default::default(),
+        own_data: None,
         block_anim: block_anim::BlockAnim::new(&data),
         packs: reload::Packs::new(pack_stack, pack_load_failed),
         progress: Default::default(),
@@ -289,7 +291,7 @@ pub(crate) fn run() {
         cooldowns: Default::default(),
         inventory: inventory::PlayerInventory::default(),
         component_ids: stack::ComponentIds::new(&data),
-        screens: screens::Screens::new(rc_proto_v777::container::ComponentHasher {
+        screens: screens::Screens::new(rc_packets::container::ComponentHasher {
             components: data.registry("minecraft:data_component_type").map(|r| r.entries.clone()).unwrap_or_default(),
             enchantments: Vec::new(),
             potions: data.registry("minecraft:potion").map(|r| r.entries.clone()).unwrap_or_default(),

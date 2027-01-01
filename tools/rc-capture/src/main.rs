@@ -38,7 +38,7 @@ fn re_dir() -> Option<PathBuf> {
 }
 
 fn parse_args(args: impl IntoIterator<Item = String>, re_dir: Option<PathBuf>) -> Result<Args, String> {
-    let mut packets = re_dir.as_ref().map(|d| d.join("26.3").join("reports").join("reports").join("packets.json"));
+    let mut packets = re_dir.as_ref().map(|d| d.join(rc_data::game::VERSION).join("reports").join("reports").join("packets.json"));
     let mut out = re_dir.map(|d| d.join("captures"));
     let mut save = true;
     let (mut listen, mut target, mut verbose) = ("127.0.0.1:25566".to_owned(), "127.0.0.1:25565".to_owned(), false);

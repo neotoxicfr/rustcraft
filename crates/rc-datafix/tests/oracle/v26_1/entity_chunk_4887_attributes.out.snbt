@@ -75,7 +75,7 @@
         },
         {
             Item: {
-                components: {attribute_modifiers: [{type: "minecraft:nameplate_distance"}]},
+                components: {"minecraft:attribute_modifiers": [{type: "minecraft:nameplate_distance"}]},
                 id: "minecraft:stick"
             },
             id: "minecraft:item"

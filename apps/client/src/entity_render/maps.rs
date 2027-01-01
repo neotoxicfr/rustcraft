@@ -71,7 +71,7 @@ impl EntityRenderer {
     }
 
     /// Id of the map carried by `stack`, if its data is known to the client.
-    pub(super) fn known_map(&self, stack: &rc_proto_v777::item::ItemStack) -> Option<i32> {
+    pub(super) fn known_map(&self, stack: &rc_packets::item::ItemStack) -> Option<i32> {
         let id = crate::maps::map_id(&self.ids, stack)?;
         crate::maps::store().get(id).map(|_| id)
     }
@@ -127,7 +127,7 @@ impl EntityRenderer {
 
     /// Map in hand (`hand-camera.md` § 2.9): `m` = 0..128 frame after C(…); checkered background
     /// if the data is known, otherwise plain background; then the contents, all decorations.
-    pub fn push_hand_map(&mut self, stack: &rc_proto_v777::item::ItemStack, m: Mat4, light: u32) {
+    pub fn push_hand_map(&mut self, stack: &rc_packets::item::ItemStack, m: Mat4, light: u32) {
         let id = self.known_map(stack);
         let bg = if id.is_some() { "map/map_background_checkerboard" } else { "map/map_background" };
         if let Some(r) = self.atlas.rect(bg) {

@@ -1,6 +1,6 @@
 # DX12 rendering compared with Vulkan
 
-Rustcraft draws with wgpu 30. It tries Vulkan first, and falls back to DX12 only if Vulkan
+Rustcraft draws with wgpu 31. It tries Vulkan first, and falls back to DX12 only if Vulkan
 offers no hardware adapter compatible with the window (`apps/client/src/gpu_backend.rs`).
 Exception: with the "Graphics API" setting on OpenGL (`preferredGraphicsBackend:opengl`, read at
 startup), DX12 stands in for the game's OpenGL and is tried first, so it is chosen even when Vulkan
@@ -8,7 +8,7 @@ has a hardware adapter. `RUSTCRAFT_BACKEND=vulkan|dx12` forces an API, whatever 
 
 ## Adapter choice
 
-- A single Vulkan + DX12 instance is not enough: wgpu 30 sorts adapters by **type** only
+- A single Vulkan + DX12 instance is not enough: wgpu 31 sorts adapters by **type** only
   (discrete, integrated, other, virtual, software), and the API order only breaks ties.
   A card classed "other" by Vulkan and "discrete" by DX12 would therefore end up on DX12, and both
   APIs would be initialised on every launch.

@@ -27,8 +27,9 @@ pub(crate) mod rel {
     pub const Y_ROT: i32 = 1 << 3;
     pub const X_ROT: i32 = 1 << 4;
     pub const ROTATION: i32 = Y_ROT | X_ROT;
+    pub const ROTATE_DELTA: i32 = 1 << 8;
     /// Velocity kept (three axes) and rotated with the yaw.
-    pub const DELTA: i32 = (1 << 5) | (1 << 6) | (1 << 7) | (1 << 8);
+    pub const DELTA: i32 = (1 << 5) | (1 << 6) | (1 << 7) | ROTATE_DELTA;
 }
 
 /// Entity an entity packet is about; `None` for a removal list (entities of a world).
@@ -39,15 +40,16 @@ fn entity_event_subject(e: &EntityEvent) -> Option<i32> {
         EntityEvent::Move(m) => Some(m.id),
         EntityEvent::Teleport(t) => Some(t.id),
         EntityEvent::Sync(s) => Some(s.id),
+        EntityEvent::Damage(d) => Some(d.id),
         EntityEvent::Passengers { vehicle: id, .. }
         | EntityEvent::Head { id, .. }
         | EntityEvent::Motion { id, .. }
+        | EntityEvent::Push { id, .. }
         | EntityEvent::Data { id, .. }
         | EntityEvent::Equipment { id, .. }
         | EntityEvent::Event { id, .. }
         | EntityEvent::Swing { id, .. }
         | EntityEvent::Hurt { id, .. }
-        | EntityEvent::Damage { id, .. }
         | EntityEvent::Effect { id, .. }
         | EntityEvent::RemoveEffect { id, .. }
         | EntityEvent::Animate { id, .. } => Some(*id),
@@ -638,8 +640,6 @@ pub(crate) struct Dims {
     pub seen_credits: bool,
     pub won_game: bool,
     pub entered_nether: Option<[f64; 3]>,
-    /// Click the dispensers of every dimension keep from one shot to the next.
-    pub dispenser_clicks: crate::blocks::dispense_behaviors::KeptClicks,
     /// Other entities (items, falling blocks, mobs) by identifier.
     pub ents: HashMap<i32, EntPortal>,
     /// End gateway delays: (dimension, position) → remaining ticks.
@@ -803,7 +803,9 @@ impl Server {
 
     fn new_world(&self, name: &str) -> World {
         let height = self.wgs.height(&self.data, &self.life.pack, name);
-        let dim = Dimension::new(&self.world, name, height).with_generator(self.wgs.generator_type(name));
+        let dim = Dimension::new(&self.world, name, height)
+            .with_generator(self.wgs.generator_type(name))
+            .with_seed(self.wgs.seed());
         let forced = crate::commands::cmds_world::read_forced(&dim.dir);
         let portal_tickets = crate::commands::cmds_world::read_portal_tickets(&dim.dir);
         World {
@@ -1249,10 +1251,12 @@ impl Server {
             self.broadcast_changed_blocks();
         }
         self.bs.handling_tick = false;
-        self.tick_entities_with(with_player && !self.player_left_the_ticking_world());
-        if runs {
-            self.tick_block_entities();
-        }
+        self.tick_entities_with(with_player && !self.player_left_the_ticking_world(), |s| {
+            if runs {
+                s.tick_block_entities();
+            }
+            s.tell_players_changes();
+        });
         if !portals_already_ticked {
             let others_tick = runs || self.others_carry_player();
             if others_tick {
@@ -1486,7 +1490,7 @@ impl Server {
     /// Height and flags of the active dimension type (`login`/`respawn` packets). The shading is
     /// read like the height, from the pack stack's file of the type (none named there: the default
     /// one), from the version's types only without such a file.
-    pub(crate) fn current_height(&self) -> rc_proto_v777::config::DimensionHeight {
+    pub(crate) fn current_height(&self) -> rc_packets::config::DimensionHeight {
         let nether_light = match self.dim_type_json(&self.dim.name) {
             Some(t) => t.get("cardinal_light").and_then(|v| v.as_str()) == Some("nether"),
             None => {
@@ -1494,7 +1498,7 @@ impl Server {
                 self.data.dimension_types.iter().any(|d| d.name == t && d.nether_light)
             }
         };
-        rc_proto_v777::config::DimensionHeight {
+        rc_packets::config::DimensionHeight {
             min_y: self.dim.height.min_y,
             height: self.dim.height.sections as i32 * 16,
             nether_light,
@@ -1581,13 +1585,14 @@ impl Server {
         }
         bars.extend(self.untrack_installed_player().1);
         for bar in bars {
-            let remove = rc_proto_v777::play::BossOp::Remove;
-            self.send_personal(Event::Boss(rc_proto_v777::play::BossEvent { id: bar, op: remove }));
+            let remove = rc_packets::play::BossOp::Remove;
+            self.send_personal(Event::Boss(rc_packets::play::BossEvent { id: bar, op: remove }));
         }
     }
 
     /// Player passage to `t` (same dimension: simple teleportation).
     pub(crate) fn teleport_player(&mut self, t: Transition) {
+        self.life.vit.moved_once_accepted = false;
         self.player_remove_vehicle(); // no longer a passenger
         if t.dim == self.dim.name {
             self.send_relative_teleport(t.pos, t.yaw, t.pitch, t.relative);
@@ -1603,10 +1608,15 @@ impl Server {
     pub(crate) fn send_relative_teleport(&mut self, pos: [f64; 3], yaw: f32, pitch: f32, relative: i32) {
         let ayaw = if relative & rel::Y_ROT != 0 { self.yaw + yaw } else { yaw };
         let apitch = if relative & rel::X_ROT != 0 { self.pitch + pitch } else { pitch };
-        self.begin_teleport(pos);
+        self.begin_teleport(pos, relative);
+        // The momentum kept turns with the view, whose pitch no portal changes.
+        if relative & rel::ROTATE_DELTA != 0 {
+            let turn = f64::from(self.yaw - ayaw).to_radians() as f32;
+            self.mobs.player_vel = crate::mobs::leash::y_rot(self.mobs.player_vel, turn);
+        }
         self.yaw = ayaw;
         self.pitch = apitch;
-        let _ = self.send(Event::Teleport(rc_proto_v777::play::PlayerPosition {
+        let _ = self.send(Event::Teleport(rc_packets::play::PlayerPosition {
             id: self.teleport_id,
             pos,
             delta: [0.0; 3],
@@ -1666,7 +1676,10 @@ impl Server {
         let _ = self.send(Event::Abilities(self.abilities()));
         self.send_level_info();
         self.life_send_inventory();
-        let _ = self.send(Event::HeldSlot(self.held));
+        // Not after the end credits: the client of a new player starts from the first slot.
+        if keep == KEEP_ALL_DATA {
+            let _ = self.send(Event::HeldSlot(self.held));
+        }
         if t.sound {
             let _ = self.send(Event::LevelEvent { kind: 1032, pos: [0, 0, 0], data: 0, global: false });
         }

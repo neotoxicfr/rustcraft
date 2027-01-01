@@ -110,6 +110,7 @@ prop_keys! {
     Part = "part",
     Persistent = "persistent",
     Pickles = "pickles",
+    PlaylistMode = "playlist_mode",
     PotentSulfurState = "potent_sulfur_state",
     Power = "power",
     Powered = "powered",

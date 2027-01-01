@@ -402,7 +402,7 @@ fn bench_section_count() {
     let mut sections: Vec<Nbt> = Vec::new();
     for (_, nbt) in dim.load_raw_split_with("region", &all_positions(&dim), usize::MAX, LoadPlan::OLD) {
         let Ok(Some(root)) = nbt else { continue };
-        if root.get("Status").and_then(Nbt::as_str) != Some("minecraft:full") {
+        if root.get("status").and_then(Nbt::as_str) != Some("minecraft:full") {
             continue;
         }
         sections.extend(crate::nbtio::list(root.get("sections")).iter().filter_map(|s| s.get("block_states").cloned()));

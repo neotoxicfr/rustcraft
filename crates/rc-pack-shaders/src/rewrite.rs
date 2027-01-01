@@ -3,7 +3,7 @@
 
 use hashbrown::{HashMap, HashSet};
 
-use crate::reflect::{self, DIMENSION_BUFFER};
+use crate::reflect::{self, DIMENSION_BUFFER, DIMENSION_SUBPASS};
 
 /// A buffer of texels becomes an image with rows of this many texels.
 pub const TEXELS_PER_ROW: u32 = 1 << ROW_SHIFT;
@@ -25,6 +25,7 @@ mod op {
     pub const SAMPLER: u32 = 26;
     pub const SAMPLED_IMAGE_TYPE: u32 = 27;
     pub const ARRAY: u32 = 28;
+    pub const RUNTIME_ARRAY: u32 = 29;
     pub const STRUCT: u32 = 30;
     pub const POINTER: u32 = 32;
     pub const CONSTANT: u32 = 43;
@@ -49,13 +50,14 @@ mod op {
     pub const SAMPLE_COMPARE_LOD: u32 = 90;
     pub const LAST_SAMPLE: u32 = 97;
     pub const FETCH: u32 = 95;
+    pub const READ: u32 = 98;
     pub const IMAGE: u32 = 100;
     pub const SIZE_LOD: u32 = 103;
     pub const SIZE: u32 = 104;
+    pub const TO_INT: u32 = 110;
     pub const NEGATE: u32 = 127;
     pub const INT_SUBTRACT: u32 = 130;
     pub const SUBTRACT: u32 = 131;
-    pub const DIVIDE: u32 = 136;
     pub const SHIFT_RIGHT: u32 = 195;
     pub const AND: u32 = 199;
     /// Vertical derivatives: plain, fine, coarse.
@@ -64,6 +66,7 @@ mod op {
     pub const NO_LINE: u32 = 317;
 }
 
+const CAPABILITY_ATTACHMENT: u32 = 40;
 const CAPABILITY_BUFFER: u32 = 46;
 
 const STORAGE_CONSTANT: u32 = 0;
@@ -71,15 +74,19 @@ const STORAGE_INPUT: u32 = 1;
 const STORAGE_UNIFORM: u32 = 2;
 const STORAGE_OUTPUT: u32 = 3;
 const STORAGE_PRIVATE: u32 = 6;
+const STORAGE_BUFFER: u32 = 12;
 
 const SPEC_ID: u32 = 1;
 const BLOCK: u32 = 2;
+const ARRAY_STRIDE: u32 = 6;
 const BUILTIN: u32 = 11;
 const INVARIANT: u32 = 18;
+const NON_WRITABLE: u32 = 24;
 const LOCATION: u32 = 30;
 const BINDING: u32 = 33;
 const SET: u32 = 34;
 const OFFSET: u32 = 35;
+const ATTACHMENT: u32 = 43;
 const FLAT: u32 = 14;
 /// `noperspective`, `flat`, `centroid`, `sample`.
 const INTERPOLATION: [u32; 4] = [13, FLAT, 16, 17];
@@ -117,8 +124,7 @@ pub(crate) struct Links<'a> {
     pub height: u32,
     /// The target starts from its top row, and so do these resources; `None`: every image starts from the bottom one.
     pub screen: Option<&'a [&'a str]>,
-    /// DX12 has no size of points, and gives `w` where the program expects `1 / w` (naga 31 knows, naga 30 does not:
-    /// the test that draws the position fails when this one is no longer needed).
+    /// DX12 has no size of points.
     pub dx12: bool,
     /// How the fragment program reads each location.
     pub interpolation: HashMap<u32, Vec<u32>>,
@@ -158,6 +164,12 @@ impl<'a> Program<'a> {
 
     fn decoration(&self, id: u32, decoration: u32) -> Option<u32> {
         self.decorations.get(&(id, decoration)).copied()
+    }
+
+    /// Image that is a buffer of texels of whole 32-bit numbers without a sign.
+    fn is_wide(&self, image: u32) -> bool {
+        let (_, w) = self.types[&image];
+        w[1] == DIMENSION_BUFFER && matches!(self.types.get(&w[0]), Some((op::INT, [32, 0])))
     }
 
     /// Element and length of an array, column and number of columns of a matrix.
@@ -202,7 +214,9 @@ impl<'a> Program<'a> {
 
     /// The module, changed:
     /// - each image and its sampler are two resources, joined again just before they are read;
-    /// - a buffer of texels is an image of two dimensions, [`TEXELS_PER_ROW`] wide;
+    /// - a buffer of texels is an image of two dimensions, [`TEXELS_PER_ROW`] wide, or a storage buffer if it holds
+    ///   whole 32-bit numbers without a sign;
+    /// - an attachment of the running pass is an image, read at the pixel of the fragment;
     /// - resources have the bindings of `links`, in group 0;
     /// - arrays and matrices between the programs are split, one variable per location (naga has no other), and an
     ///   output of the fragment program always has four components (wgpu asks for those of the target);
@@ -251,6 +265,13 @@ struct Rewriter<'a> {
     again: HashSet<u32>,
     /// Image variable to its type and the variable of its sampler.
     images: HashMap<u32, (u32, u32)>,
+    /// Variables of buffers of texels that are storage buffers.
+    buffers: HashSet<u32>,
+    /// The program reads attachments of the running pass, at the pixel this variable gives.
+    attachments: bool,
+    pixel: Option<u32>,
+    /// That variable, if the program does not have it.
+    added_input: Option<u32>,
     /// Value loaded from an image variable, to this variable.
     loaded: HashMap<u32, u32>,
     inputs: Vec<Moved>,
@@ -288,6 +309,10 @@ impl<'a> Rewriter<'a> {
             body: Vec::new(),
             again: HashSet::new(),
             images: HashMap::new(),
+            buffers: HashSet::new(),
+            attachments: false,
+            pixel: None,
+            added_input: None,
             loaded: HashMap::new(),
             inputs: Vec::new(),
             outputs: Vec::new(),
@@ -357,12 +382,18 @@ impl<'a> Rewriter<'a> {
             let named = |id| program.names.get(&id).filter(|name| !name.is_empty());
             let own = if kind == op::STRUCT { named(ty) } else { None };
             let name = own.or_else(|| named(id)).map(String::as_str).unwrap_or_default();
-            if !matches!(kind, op::STRUCT | op::SAMPLED_IMAGE_TYPE) {
+            let attachment = kind == op::IMAGE_TYPE && w[1] == DIMENSION_SUBPASS;
+            if !attachment && !matches!(kind, op::STRUCT | op::SAMPLED_IMAGE_TYPE) {
                 return Err(format!("{name}: array, or resource of another kind"));
             }
             let binding = *self.links.bindings.get(name).ok_or_else(|| format!("{name}: unknown resource"))?;
             self.bind(id, binding);
-            if kind == op::SAMPLED_IMAGE_TYPE {
+            self.attachments |= attachment;
+            if kind == op::SAMPLED_IMAGE_TYPE && self.program.is_wide(w[0]) {
+                self.again.insert(id);
+                self.buffers.insert(id);
+                self.declare_buffer(id);
+            } else if kind == op::SAMPLED_IMAGE_TYPE {
                 self.again.insert(id);
                 self.declare(id, w[0], STORAGE_CONSTANT);
                 let (sampler, ty) = (self.id(), self.global(op::SAMPLER, &[]));
@@ -372,6 +403,20 @@ impl<'a> Rewriter<'a> {
             }
         }
         Ok(())
+    }
+
+    fn declare_buffer(&mut self, id: u32) {
+        let uint = self.global(op::INT, &[32, 0]);
+        let texel = self.global(op::VECTOR, &[uint, 4]);
+        let (texels, block) = (self.id(), self.id());
+        put(&mut self.added, op::RUNTIME_ARRAY, &[texels, texel]);
+        self.decorate(texels, ARRAY_STRIDE, &[16]);
+        put(&mut self.added, op::STRUCT, &[block, texels]);
+        self.decorate(block, BLOCK, &[]);
+        put(&mut self.annotations, op::MEMBER_DECORATE, &[block, 0, OFFSET, 0]);
+        self.declare(id, block, STORAGE_BUFFER);
+        // On the variable: naga does not take it from the member.
+        self.decorate(id, NON_WRITABLE, &[]);
     }
 
     fn interface(&mut self) -> Result<(), String> {
@@ -411,8 +456,10 @@ impl<'a> Rewriter<'a> {
         let is_coord = |&&(id, _, storage): &&(u32, u32, u32)| {
             storage == STORAGE_INPUT && program.decoration(id, BUILTIN) == Some(FRAG_COORD)
         };
-        if (links.screen.is_some() || links.dx12)
-            && let Some(&(id, ty, _)) = program.variables.iter().find(is_coord)
+        let coord = program.variables.iter().find(is_coord);
+        self.pixel = coord.map(|(id, ..)| *id);
+        if links.screen.is_some()
+            && let Some(&(id, ty, _)) = coord
         {
             let input = self.id();
             self.make_private(id, ty);
@@ -428,6 +475,15 @@ impl<'a> Rewriter<'a> {
                 height
             });
             self.frag_coord = Some((id, input, height));
+            self.pixel = Some(input);
+        }
+        if self.attachments && self.pixel.is_none() {
+            let (input, float) = (self.id(), self.float());
+            let four = self.four(float);
+            self.declare(input, four, STORAGE_INPUT);
+            self.decorate(input, BUILTIN, &[FRAG_COORD]);
+            self.pixel = Some(input);
+            self.added_input = Some(input);
         }
         Ok(())
     }
@@ -469,12 +525,6 @@ impl<'a> Rewriter<'a> {
                 let y = self.value(op::EXTRACT, float, &[coord, 1]);
                 let y = self.value(op::SUBTRACT, float, &[height, y]);
                 coord = self.value(op::INSERT, four, &[y, coord, 1]);
-            }
-            if self.links.dx12 {
-                let one = self.global(op::CONSTANT, &[float, 1.0f32.to_bits()]);
-                let w = self.value(op::EXTRACT, float, &[coord, 3]);
-                let w = self.value(op::DIVIDE, float, &[one, w]);
-                coord = self.value(op::INSERT, four, &[w, coord, 3]);
             }
             put(&mut self.body, op::STORE, &[private, coord]);
         }
@@ -530,9 +580,9 @@ impl<'a> Rewriter<'a> {
         }
         match op {
             op::LINE | op::NO_LINE => {}
-            op::CAPABILITY if w[0] == CAPABILITY_BUFFER => {}
+            op::CAPABILITY if matches!(w[0], CAPABILITY_BUFFER | CAPABILITY_ATTACHMENT) => {}
             op::ENTRY_POINT => self.entry_point(w),
-            op::DECORATE if self.again.contains(&w[0]) || matches!(w[1], BINDING | SET | SPEC_ID) => {}
+            op::DECORATE if self.again.contains(&w[0]) || matches!(w[1], BINDING | SET | SPEC_ID | ATTACHMENT) => {}
             op::DECORATE if !self.program.fragment && INTERPOLATION.contains(&w[1]) => {}
             op::MEMBER_DECORATE if w[2..] == [BUILTIN, POSITION] => {
                 put(&mut self.head, op, w);
@@ -540,6 +590,10 @@ impl<'a> Rewriter<'a> {
             }
             op::IMAGE_TYPE if w[2] == DIMENSION_BUFFER => {
                 put(&mut self.globals, op, &[&w[..2], &[1], &w[3..]].concat());
+            }
+            // Its texels are then fetched like those of any image.
+            op::IMAGE_TYPE if w[2] == DIMENSION_SUBPASS => {
+                put(&mut self.globals, op, &[&w[..2], &[1], &w[3..6], &[1], &w[7..]].concat());
             }
             op::VARIABLE if self.again.contains(&w[1]) => {}
             _ if op::SPEC_CONSTANTS.contains(&op) => put(&mut self.globals, op - 7, w),
@@ -551,6 +605,7 @@ impl<'a> Rewriter<'a> {
                 put(&mut self.body, op, w);
             }
             _ if self.function == 0 => put(&mut self.head, op, w),
+            op::LOAD if self.buffers.contains(&w[2]) => _ = self.loaded.insert(w[1], w[2]),
             op::LOAD if self.images.contains_key(&w[2]) => {
                 let (image, sampler) = self.images[&w[2]];
                 let sampler_type = self.global(op::SAMPLER, &[]);
@@ -572,6 +627,7 @@ impl<'a> Rewriter<'a> {
                 let down = self.value(op, w[0], &w[2..]);
                 put(&mut self.body, op::NEGATE, &[w[0], w[1], down]);
             }
+            op::READ => self.read_attachment(w)?,
             op::SAMPLE..=op::SIZE if self.loaded.contains_key(&w[2]) => self.image(op, w)?,
             op::CALL if w[3..].iter().any(|a| self.images.contains_key(a) || self.loaded.contains_key(a)) => {
                 return Err("image given to a function the compiler keeps".into());
@@ -595,6 +651,7 @@ impl<'a> Rewriter<'a> {
                 None => out.push(self.frag_coord.filter(|(old, ..)| old == id).map_or(*id, |(_, input, _)| input)),
             }
         }
+        out.extend(self.added_input);
         put(&mut self.head, op::ENTRY_POINT, &out);
     }
 
@@ -607,10 +664,39 @@ impl<'a> Rewriter<'a> {
         })
     }
 
+    /// Read of an attachment: result type, result, image, then the distance to the pixel, always zero. The images of a
+    /// pass all start from the same row: nothing is turned over.
+    fn read_attachment(&mut self, w: &[u32]) -> Result<(), String> {
+        let pixel = self.pixel.filter(|_| self.attachments).ok_or("image read without a sampler")?;
+        let float = self.float();
+        let (four, (int, two, zero)) = (self.four(float), self.int(0));
+        let pixel = self.value(op::LOAD, four, &[pixel]);
+        let [x, y] = [0, 1].map(|i| {
+            let at = self.value(op::EXTRACT, float, &[pixel, i]);
+            self.value(op::TO_INT, int, &[at])
+        });
+        let at = self.value(op::CONSTRUCT, two, &[x, y]);
+        put(&mut self.body, op::FETCH, &[w[0], w[1], w[2], at, LOD, zero]);
+        Ok(())
+    }
+
     /// Read of an image: result type, result, image, then the coordinates and the rest.
     fn image(&mut self, op: u32, w: &[u32]) -> Result<(), String> {
         let (program, variable) = (self.program, self.loaded[&w[2]]);
         let name = program.names.get(&variable).map(String::as_str).unwrap_or_default();
+        if self.buffers.contains(&variable) {
+            match op {
+                op::IMAGE => _ = self.loaded.insert(w[1], variable),
+                op::FETCH => {
+                    let (_, _, zero) = self.int(0);
+                    let pointer = self.global(op::POINTER, &[STORAGE_BUFFER, w[0]]);
+                    let texel = self.value(op::ACCESS_CHAIN, pointer, &[variable, zero, w[3]]);
+                    put(&mut self.body, op::LOAD, &[w[0], w[1], texel]);
+                }
+                _ => return Err(format!("{name}: size of a buffer of texels")),
+            }
+            return Ok(());
+        }
         if op == op::IMAGE {
             self.loaded.insert(w[1], variable);
             put(&mut self.body, op, w);

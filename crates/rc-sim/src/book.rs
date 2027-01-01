@@ -321,7 +321,7 @@ impl Server {
                 m.get(inv, 0).is_some_and(|s| env.recipes.cook_matches(ridx, env.items, s))
             } else {
                 let cells: Vec<Option<crate::player::Stack>> = grid.iter().map(|&i| m.get(inv, i).cloned()).collect();
-                let maps = env.maps;
+                let maps = &*env.maps;
                 env.recipes.craft_matches(ridx, env.items, &cells, side, &|id| maps.scale_of(id))
             };
             let plan = crate::book::place::Plan {
@@ -400,7 +400,7 @@ impl Server {
             ids.dedup();
             sets.push((key.to_owned(), ids));
         }
-        let mut rec = rc_proto_v777::special::Recipes { sets, stonecutter: Vec::new() };
+        let mut rec = rc_packets::special::Recipes { sets, stonecutter: Vec::new() };
         self.station_recipe_sets(&mut rec); // S7
         let _ = self.send(Event::UpdateRecipes(Box::new(rec)));
     }

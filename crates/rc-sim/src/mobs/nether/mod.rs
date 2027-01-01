@@ -15,7 +15,7 @@ mod tests;
 mod world_tests;
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::goals::{Goal, TBase, Who};
 use super::mob::{Ent, Mob};
@@ -212,7 +212,10 @@ pub fn sync_data(m: &mut Mob) {
 pub fn load(m: &mut Mob, e: &Nbt) {
     match m.kind {
         Kind::Ghast => m.neth.explosion_power = int(e, "ExplosionPower").map_or(1, |v| i32::from(v as i8)),
-        Kind::Strider => m.mount.age_locked = int(e, "AgeLocked").is_some_and(|v| v != 0),
+        Kind::Strider => {
+            m.mount.age_locked = int(e, "AgeLocked").is_some_and(|v| v != 0);
+            strider::load_boost(m, e);
+        }
         _ => {}
     }
 }
@@ -220,7 +223,10 @@ pub fn load(m: &mut Mob, e: &Nbt) {
 pub fn save(m: &Mob, e: &mut Nbt) {
     match m.kind {
         Kind::Ghast => nbtio::set(e, "ExplosionPower", Nbt::Byte(m.neth.explosion_power as i8)),
-        Kind::Strider => nbtio::set(e, "AgeLocked", Nbt::Byte(i8::from(m.mount.age_locked))),
+        Kind::Strider => {
+            nbtio::set(e, "AgeLocked", Nbt::Byte(i8::from(m.mount.age_locked)));
+            strider::save_boost(m, e);
+        }
         _ => {}
     }
 }
@@ -319,11 +325,6 @@ pub fn step_sound(m: &Mob) -> Option<(&'static str, f32)> {
 /// Next step: strider every 0.6 of distance traveled.
 pub fn next_step(m: &Mob) -> Option<f32> {
     (m.kind == Kind::Strider).then_some(m.move_dist + 0.6)
-}
-
-/// The wither skeleton refuses the wither effect.
-pub fn refuses_effect(k: Kind, id: &str) -> bool {
-    k == Kind::WitherSkeleton && id == "minecraft:wither"
 }
 
 /// Maximum size of a spawn group (ghast: 1).

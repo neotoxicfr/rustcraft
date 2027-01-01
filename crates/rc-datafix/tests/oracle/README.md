@@ -14,10 +14,10 @@ else is a pair of text files, described below.
 
 | Part | Meaning |
 |---|---|
-| `<step>` | `v26_1`, `v1_21_5`, `v1_21_2`, `v1_20_5`, `v1_20`, `v1_18`, `v1_16`, `v1_14`, `v1_13`, `v1_12` or `v1_2`: the public versions whose worlds the case comes from |
+| `<step>` | `v26_3`, `v26_1`, `v1_21_5`, `v1_21_2`, `v1_20_5`, `v1_20`, `v1_18`, `v1_16`, `v1_14`, `v1_13`, `v1_12` or `v1_2`: the public versions whose worlds the case comes from |
 | `<type>` | the kind of file, below |
 | `<version>` | the data version the converter is told; `-1` is allowed (`level_-1_no_version`) |
-| `_to<version>` | the version to stop at; without it, the current one (5023) |
+| `_to<version>` | the version to stop at; without it, the current one (5141) |
 | `<name>` | what the case shows: lower case letters, digits, `_`, not starting with `to` and a digit |
 
 | `<type>` | `FileKind` | What the root is |
@@ -86,7 +86,7 @@ many lines as wanted, without comments.
 
 ## Writing the outputs
 
-From the root of the repository, with the official game 26.3 installed:
+From the root of the repository, with the official game 26.4.1 installed:
 
 ```
 python -I tools/extractor/datafix_oracle/oracle.py cases crates/rc-datafix/tests/oracle/<step>

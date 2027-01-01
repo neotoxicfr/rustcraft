@@ -1,0 +1,2 @@
+--seed -42 --preset minecraft:large_biomes --dimension minecraft:overworld --chunks -6253 4200 -6249 4204
+order replayed

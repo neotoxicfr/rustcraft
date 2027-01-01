@@ -1,7 +1,7 @@
 //! Tooltip lines against the component id lookups: the same lines whichever way the ids are
 //! found, and what each way costs per tooltip.
 
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 use crate::stack::ComponentLookup;
 use crate::tooltips::test_fixture::TooltipWorld;

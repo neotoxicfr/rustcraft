@@ -5,13 +5,13 @@ use rc_data::CreativeKind;
 use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::KeyCode;
 
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 use crate::App;
 use crate::creative::{Params, Received};
 use crate::creative_screen::{CreativeScreen, Hit, Release, SearchNames};
 use crate::hotbars::HotbarSources;
-use crate::screens::ScreenButton;
+use crate::screens::{FocusKey, ScreenButton};
 
 /// Shift + click on slot `i` of the hotbar in a grid tab: the slot is cleared, by the left and right
 /// buttons only, like every click handled by the menu.
@@ -52,6 +52,8 @@ impl App {
     pub(crate) fn open_creative(&mut self) {
         self.screens.hide();
         self.screens.clicks = Default::default();
+        self.screens.focus = None;
+        crate::input_mode::mouse();
         let rows = self.hotbar_rows();
         let params = self.creative_params();
         self.creative_ui.open_remembered_tab(&self.data, &self.creative_rec, params, &rows);
@@ -75,9 +77,6 @@ impl App {
     /// search text again (cursor at the end, no selection).
     pub(crate) fn screen_resized(&mut self) {
         self.bed.leave_focused = false;
-        if let Some(crate::special::Overlay::Sign(s)) = &mut self.special.overlay {
-            s.resized();
-        }
         if !(self.screens.open || self.creative_ui.open) {
             return;
         }
@@ -272,11 +271,13 @@ impl App {
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let Some(b) = crate::keys::mouse_index(*button) else { return true };
-                let rows = self.hotbar_rows();
                 let (Some(r), Some(m)) = (&self.renderer, self.gui_mouse()) else { return true };
                 self.creative_ui.search_drag = false;
                 if *state == ElementState::Pressed {
-                    if b == 0 && self.creative_ui.tab_at(&r.gui, &self.data, m).is_some() {
+                    if b == 0
+                        && let Some(k) = self.creative_ui.tab_at(&r.gui, &self.data, m)
+                    {
+                        self.creative_select(k);
                         return true;
                     }
                     if b == 0 && self.creative_ui.bar_press(&r.gui, &self.data, m) {
@@ -293,15 +294,9 @@ impl App {
                     self.creative_press(b, m);
                 } else {
                     self.creative_ui.bar_drag &= b != 0;
-                    // The tab under the mouse is chosen, wherever the press was.
-                    if b == 0
-                        && let Some(k) = self.creative_ui.tab_at(&r.gui, &self.data, m)
-                    {
-                        self.creative_ui.select(&self.data, k, &rows);
-                        if self.creative_ui.kind(&self.data) == CreativeKind::Search {
-                            self.creative_search_changed();
-                        }
-                        return true;
+                    // Whatever was pressed, the search takes the focus back.
+                    if b == 0 && !self.creative_ui.outside(&r.gui, &self.data, m) {
+                        self.creative_ui.editing = true;
                     }
                     self.creative_release(b, m);
                 }
@@ -312,7 +307,7 @@ impl App {
                     return true;
                 }
                 let Some(k) = crate::widgets::edit_key(event, self.mods) else { return true };
-                let search = self.creative_ui.kind(&self.data) == CreativeKind::Search;
+                let search = self.creative_ui.typing(&self.data);
                 if k == KeyCode::Escape {
                     self.close_creative();
                     return true;
@@ -327,11 +322,11 @@ impl App {
                         return true;
                     }
                     // "Chat" key: search tab, typing ignored (§ 4.3).
-                    if self.binds.is(crate::keys::CHAT, inp) {
+                    let searching = self.creative_ui.kind(&self.data) == CreativeKind::Search;
+                    if !searching && self.binds.is(crate::keys::CHAT, inp) {
                         if let Some(s) = self.data.creative.tabs.iter().position(|t| t.kind == CreativeKind::Search) {
-                            let rows = self.hotbar_rows();
-                            self.creative_ui.select(&self.data, s, &rows);
-                            self.creative_search_changed();
+                            self.creative_show(s);
+                            self.creative_ui.editing = true;
                         }
                         return true;
                     }
@@ -354,6 +349,22 @@ impl App {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// Tab `k` clicked, or reached by the keyboard; nothing if it is already shown.
+    pub(crate) fn creative_select(&mut self, k: usize) {
+        if self.creative_ui.tab != k {
+            self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
+            self.creative_show(k);
+        }
+    }
+
+    fn creative_show(&mut self, k: usize) {
+        let rows = self.hotbar_rows();
+        self.creative_ui.select(&self.data, k, &rows);
+        if self.creative_ui.kind(&self.data) == CreativeKind::Search {
+            self.creative_search_changed();
         }
     }
 
@@ -579,18 +590,23 @@ impl App {
     }
 
     fn creative_press(&mut self, index: u8, m: (f32, f32)) {
-        let Some(r) = &self.renderer else { return };
-        let hit = self.creative_ui.hovered(&r.gui, &self.data, m);
-        let outside = self.creative_ui.outside(&r.gui, &self.data, m);
-        let (holds, shift, quick) = (self.inventory.carried.is_some(), self.mods.shift_key(), self.screens.clicks.quick);
         let input = crate::keys::Input::Mouse(index);
         let swaps = self.binds.screen_swaps(input);
         let button = ScreenButton { index, picks: self.binds.is(crate::keys::PICK, input), swaps: &swaps };
+        self.creative_press_with(button, m, self.screens.clicks.quick);
+    }
+
+    fn creative_press_with(&mut self, button: ScreenButton<'_>, m: (f32, f32), quick: bool) {
+        let Some(r) = &self.renderer else { return };
+        let ScreenButton { index, swaps, .. } = button;
+        let hit = self.creative_ui.hovered(&r.gui, &self.data, m);
+        let outside = self.creative_ui.outside(&r.gui, &self.data, m);
+        let (holds, shift) = (self.inventory.carried.is_some(), self.mods.shift_key());
         if let Some(mode) = self.creative_ui.press_at(button, (hit, outside), holds, shift, quick) {
             self.creative_mouse_click(hit, outside, button.number() as u8, mode);
         } else if index > 1 && !button.picks && !holds && hit.is_some() {
             // Neither a click nor a clone: like the hotbar keys bound to this button.
-            for &to in &swaps {
+            for &to in swaps {
                 self.creative_click(hit, false, to as u8, 2);
             }
         }
@@ -628,19 +644,41 @@ impl App {
 
     fn creative_release(&mut self, index: u8, m: (f32, f32)) {
         let picks = self.binds.is(crate::keys::PICK, crate::keys::Input::Mouse(index));
-        let button = ScreenButton { index, picks, swaps: &[] };
-        let Some(r) = &self.renderer else { return };
-        let hit = self.creative_ui.hovered(&r.gui, &self.data, m);
-        let outside = self.creative_ui.outside(&r.gui, &self.data, m);
-        let (holds, shift) = (self.inventory.carried.is_some(), self.mods.shift_key());
         // Any press since undoes the double click, even one that a tab or the scroll bar took.
         self.creative_ui.double &= self.screens.clicks.quick;
+        self.creative_release_with(ScreenButton { index, picks, swaps: &[] }, Some(m));
+    }
+
+    fn creative_release_with(&mut self, button: ScreenButton<'_>, m: Option<(f32, f32)>) {
+        let Some(r) = &self.renderer else { return };
+        let hit = m.and_then(|m| self.creative_ui.hovered(&r.gui, &self.data, m));
+        let outside = m.is_some_and(|m| self.creative_ui.outside(&r.gui, &self.data, m));
+        let (holds, shift) = (self.inventory.carried.is_some(), self.mods.shift_key());
         match self.creative_ui.release_at(button, (hit, outside), holds, shift) {
             Release::Nothing => {}
             Release::Click(mode) => self.creative_mouse_click(hit, outside, button.number() as u8, mode),
             Release::Gather(i) => self.creative_double_click(i),
-            Release::Drag(slots) => self.creative_drag_end(&slots, index.min(2)),
+            Release::Drag(slots) => self.creative_drag_end(&slots, button.index.min(2)),
         }
+    }
+
+    /// Key pressed with the keyboard on the slot in the middle of which `m` is: Enter and Space act
+    /// like a button of the mouse there (`Screens::focus_press`), any other key only continues a drag.
+    pub(crate) fn creative_focus_press(&mut self, k: FocusKey, slot: usize, m: (f32, f32)) {
+        let quick = self.screens.double_press(k, Some(slot), std::time::Instant::now());
+        if crate::widgets::selection_key(k.code) && !k.repeat {
+            self.creative_press_with(key_button(k.ctrl, k.alt), m, quick);
+        }
+        if !quick {
+            self.creative_motion(m);
+        }
+    }
+
+    /// Enter or Space comes up there; the end of a drag does not depend on the keys held with it.
+    pub(crate) fn creative_focus_release(&mut self, m: Option<(f32, f32)>) {
+        let dragged = self.creative_ui.drag.as_ref().map(|d| d.0);
+        let button = dragged.map_or_else(|| key_button(self.mods.control_key(), false), |b| key_button(b == 1, b == 2));
+        self.creative_release_with(button, m);
     }
 
     fn creative_motion(&mut self, m: (f32, f32)) {
@@ -673,14 +711,17 @@ impl App {
     /// Keys while hovering outside the search: 1-9 / F swap, Q drops (Ctrl: whole stack), "Pick
     /// Block" clones.
     fn creative_key(&mut self, k: KeyCode) {
-        let Some(m) = self.gui_mouse() else { return };
-        let Some(r) = &self.renderer else { return };
-        let Some(hit) = self.creative_ui.hovered(&r.gui, &self.data, m) else { return };
         // The second step sees the slots as the first one left them.
         for keys in self.screen_key_actions(k).steps() {
-            if let Some((button, mode)) = self.creative_ui.key_on(&self.inventory, hit, &keys) {
-                self.creative_click(Some(hit), false, button as u8, mode);
-            }
+            self.screen_key_step(&keys);
+        }
+    }
+
+    pub(crate) fn creative_key_step(&mut self, m: (f32, f32), keys: &crate::keys::ScreenKeys) {
+        let Some(r) = &self.renderer else { return };
+        let Some(hit) = self.creative_ui.hovered(&r.gui, &self.data, m) else { return };
+        if let Some((button, mode)) = self.creative_ui.key_on(&self.inventory, hit, keys) {
+            self.creative_click(Some(hit), false, button as u8, mode);
         }
     }
 
@@ -688,7 +729,7 @@ impl App {
     /// empty grid slot (§ 4.3); true if the keystroke is consumed.
     fn creative_search_key(&mut self, k: KeyCode) -> bool {
         let Some(to) = self.binds.search_swap(k) else { return false };
-        let (Some(m), Some(r)) = (self.gui_mouse(), &self.renderer) else { return false };
+        let (Some(m), Some(r)) = (self.acting_mouse(), &self.renderer) else { return false };
         let Some(hit) = self.creative_ui.hovered(&r.gui, &self.data, m) else { return false };
         let empty_grid = matches!(hit, Hit::Grid(i) if self.creative_ui.grid_stack(i).is_none());
         if empty_grid || self.inventory.carried.is_some() {
@@ -784,6 +825,12 @@ impl App {
         }
         false
     }
+}
+
+/// Button of the mouse Enter and Space stand for on a slot: Ctrl gives the right one, Alt the copy.
+fn key_button(ctrl: bool, alt: bool) -> ScreenButton<'static> {
+    let index = if alt { 2 } else { u8::from(ctrl) };
+    ScreenButton { index, picks: alt, swaps: &[] }
 }
 
 /// The lists were built with these parameters: [`crate::creative::CreativeLists::is_built_for`]
@@ -901,7 +948,7 @@ mod tests {
     #[test]
     fn creative_click_unselects_the_bundle() {
         use crate::bundle::{CREATIVE_GRID as G, selected, set_selected};
-        use rc_proto_v777::item::ItemStack;
+        use rc_packets::item::ItemStack;
         let st = |item| Some(ItemStack { item, count: 1, added: Vec::new(), removed: Vec::new() });
         // 90 grid stacks scrolled one row down: slot 3 shows the bundle at place 12.
         let mut ui = crate::creative_screen::CreativeScreen::default();

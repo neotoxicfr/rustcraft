@@ -1,0 +1,74 @@
+# The text of each death: hot floor, in fire, in wall, indirect magic, lava, lightning bolt, mace smash, magic, mob attack, mob attack no aggro, mob projectile, on fire, out of world, outside border, player attack, player explosion, sonic boom, spit.
+region 0 -61 0 16 -54 16
+damage AgentS6 100 minecraft:hot_floor
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:in_fire
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:in_wall
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:indirect_magic
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:lava
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:lightning_bolt
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:mace_smash
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:magic
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:mob_attack
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:mob_attack_no_aggro
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:mob_projectile
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:on_fire
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:out_of_world
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:outside_border
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:player_attack
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:player_explosion
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:sonic_boom
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:spit
+tick 2
+client respawn
+tick 3

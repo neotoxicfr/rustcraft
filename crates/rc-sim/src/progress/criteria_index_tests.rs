@@ -95,7 +95,7 @@ fn item_keys_are_full_identifiers() {
 #[test]
 fn base_game_tree_is_mostly_indexed() {
     let Some(data) = rc_testdata::version_data() else { return };
-    let Some(jar) = rc_testdata::need(crate::registries::client_jar(&data), "26.3 client jar") else { return };
+    let Some(jar) = rc_testdata::need(crate::registries::client_jar(&data), "client jar") else { return };
     let t = Tree::load(&crate::registries::Jar::read(&jar).expect("jar"));
     let (ids, tags, always) = t.indexed[INVENTORY_CHANGED].sizes();
     assert!(ids > 400 && (30..=60).contains(&tags) && always <= 10, "inventory index: {ids} {tags} {always}");

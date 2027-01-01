@@ -82,7 +82,7 @@ fn open(tag: &str, pack: &[(&str, &str)]) -> Option<Server> {
     if !pack.is_empty() {
         std::fs::write(
             dir.join("datapacks").join("t").join("pack.mcmeta"),
-            r#"{"pack":{"pack_format":121,"description":"t"}}"#,
+            r#"{"pack":{"pack_format":129,"description":"t"}}"#,
         )
         .unwrap();
     }
@@ -99,7 +99,7 @@ fn step(s: &mut Server, n: usize) {
     for _ in 0..n {
         s.game_tick();
         if s.lan.is_some() {
-            s.lan_tick();
+            s.lan_guests_tick();
         }
         s.tick += 1;
     }

@@ -1,10 +1,12 @@
 //! `terrain` step of a chunk (spec generation-terrain § 1, § 3, § 4, § 7): filling by the
-//! noise and the aquifers, surface rules, carved caves. Same seed → same blocks as the game.
+//! noise and the aquifers, then one walk down each column which gives the solid cells their block
+//! and opens the carved caves. Same seed → same blocks as the game.
 //!
 //! A [`TerrainGenerator`] is prepared once per dimension and seed; it is shareable between
 //! threads. Each chunk has its own sampling context (caches) and its calls follow the game's order,
 //! which guarantees bit-for-bit identical values.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use hashbrown::HashMap;
@@ -12,7 +14,7 @@ use hashbrown::HashMap;
 use rayon::prelude::*;
 
 use crate::aquifer::{Aquifer, AquiferConfig, FluidPicker, SurfaceLevelTile, SurfaceLevelTiles};
-use crate::biome::{BiomeSource, ChunkBiomes, Searcher};
+use crate::biome::{BiomeSource, ChunkBiomes, Searcher, SectionBiomes, block_biomes};
 use crate::blend::Blend;
 use crate::carver::{
     Carver, CarvingMask, CarvingSabotage, LargeFeatureSeed, Target, large_feature_random,
@@ -20,7 +22,7 @@ use crate::carver::{
 use crate::data::{DataPack, full_id};
 use crate::density::{Binary, Df, Resolver, Simple};
 use crate::json::Json;
-use crate::material::{BiomeView, Env, GenContext, MaterialSystem, possible_biomes};
+use crate::material::{BiomeView, Caves, Env, GenContext, MaterialSystem, possible_biomes};
 use crate::palette::{AIR, BlockId, BlockTable};
 use crate::proto::ProtoTerrain;
 use crate::sampler::Ctx;
@@ -34,11 +36,14 @@ pub trait StructureDensity: Sync {
     fn add_to_volume(&self, out: &mut [f32], v: &Volume);
 }
 
-/// Sub-steps of `terrain`.
+/// How far the terrain of a chunk goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
+    /// The noise and its aquifers alone, the default block standing for every solid cell.
     Fill,
+    /// The blocks of the rules, no cave carved.
     Surface,
+    /// Everything.
     Carvers,
 }
 
@@ -54,7 +59,7 @@ pub fn world_height(dimension: &str) -> (i32, i32) {
 /// ([`crate::opt`]); the equivalence tests set them to compare old and new path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TerrainOpts {
-    /// Identifiers dirt, grass, mycelium, water and lava resolved once.
+    /// Identifiers water and lava resolved once.
     pub ids: bool,
     /// Filling: window of the aquifer cells per column.
     pub aq_colwin: bool,
@@ -78,9 +83,6 @@ pub struct TerrainOpts {
     pub carver_reach_box: bool,
     /// Caves: mask read back by runs, a word at a time.
     pub carving_mask_read_by_runs: bool,
-    /// Caves: top material under the grass read from the chunk biomes around (the source outside
-    /// them) instead of the source alone.
-    pub cave_top_from_chunk_biomes: bool,
     /// Biomes of a batch: cave biomes in a dense tile over the batch's rectangle.
     pub batch_biome_tile: bool,
     /// Biomes of a batch: one parallel pass for both kinds.
@@ -108,7 +110,6 @@ impl TerrainOpts {
         carver_start_pretest: false,
         carver_reach_box: false,
         carving_mask_read_by_runs: false,
-        cave_top_from_chunk_biomes: false,
         batch_biome_tile: false,
         merged_biome_phase: false,
         fill_column_tracking: false,
@@ -128,7 +129,6 @@ impl TerrainOpts {
         carver_start_pretest: true,
         carver_reach_box: true,
         carving_mask_read_by_runs: true,
-        cave_top_from_chunk_biomes: true,
         batch_biome_tile: true,
         merged_biome_phase: true,
         fill_column_tracking: true,
@@ -151,7 +151,6 @@ impl TerrainOpts {
             carver_start_pretest: opt::carver_start_pretest(),
             carver_reach_box: opt::carver_reach_box(),
             carving_mask_read_by_runs: opt::carving_mask_read_by_runs(),
-            cave_top_from_chunk_biomes: opt::cave_top_from_chunk_biomes(),
             batch_biome_tile: opt::batch_biome_tile(),
             merged_biome_phase: opt::merged_biome_phase(),
             fill_column_tracking: opt::fill_column_tracking(),
@@ -171,9 +170,6 @@ fn with_eval_context<R>(f: impl FnOnce(&mut Ctx) -> R) -> R {
 struct TerrainIds {
     lava: BlockId,
     water: BlockId,
-    dirt: Option<BlockId>,
-    grass: Option<BlockId>,
-    mycelium: Option<BlockId>,
 }
 
 impl TerrainIds {
@@ -181,9 +177,6 @@ impl TerrainIds {
         TerrainIds {
             lava: b.get("minecraft:lava").unwrap_or(AIR),
             water: b.get("minecraft:water").unwrap_or(AIR),
-            dirt: b.get("minecraft:dirt"),
-            grass: b.get("minecraft:grass_block"),
-            mycelium: b.get("minecraft:mycelium"),
         }
     }
 }
@@ -320,9 +313,6 @@ pub struct BiomeCache {
     /// (`aquifer_surface_tiles`), 1 KiB per tile of 4 × 4 chunks, and as much per climate cache
     /// kept with them (`shared_climate_tiles`); dropped with the cache.
     pub surface_tiles: SurfaceLevelTiles,
-    /// `chunks` holds the biomes the chunks really have, next to old terrain, and not those of the
-    /// source: the top material of the caves, which reads the source, does not look there.
-    pub as_they_are: bool,
 }
 
 /// Sources a target chunk reads the caves of: up to 8 chunks away in x and z.
@@ -430,26 +420,33 @@ impl TerrainGenerator {
         world_min_y: i32,
         world_height: i32,
     ) -> Result<Self, Error> {
-        Self::with_blending(pack, settings_id, source, seed, (world_min_y, world_height), false)
+        let world = (world_min_y, world_height);
+        Self::with_blending(pack, settings_id, source, seed, world, world, false)
     }
 
-    /// [`Self::new`]; `blends`: for the chunks next to old terrain ([`Self::generate_blended`]).
+    /// [`Self::new`]; `blends`: for the chunks next to old terrain ([`Self::generate_blended`]);
+    /// `anchored_to`: bottom and height of the world the vertical anchors of the rules and of the
+    /// caves are measured in, whatever part of it is generated.
     pub fn with_blending(
         pack: &DataPack,
         settings_id: &str,
         source: BiomeSource,
         seed: i64,
         (world_min_y, world_height): (i32, i32),
+        anchored_to: (i32, i32),
         blends: bool,
     ) -> Result<Self, Error> {
         let mut g = Generator::new_blending(pack, settings_id, seed, blends)?;
         let mut blocks = BlockTable::new(pack);
         let s = g.settings.clone();
-        let default_block = blocks.intern(&s.default_block);
+        // What the noise leaves solid stays unnamed until the material rules give it a block (air
+        // where they give none): stone stands for it meanwhile.
+        let default_block = blocks.intern("minecraft:stone");
         let default_fluid = blocks.intern(&s.default_fluid);
         let lava = blocks.intern("minecraft:lava");
         blocks.intern("minecraft:water");
-        let gc = GenContext { min_y: world_min_y.max(s.min_y), depth: world_height.min(s.height), sea: s.sea_level };
+        let gc =
+            GenContext { min_y: anchored_to.0.max(s.min_y), depth: anchored_to.1.min(s.height), sea: s.sea_level };
         let aquifer = match &s.aquifers {
             Some(a) => {
                 let mut f = |k: &str| -> Result<crate::sampler::Sid, Error> {
@@ -518,7 +515,7 @@ impl TerrainGenerator {
         }
         let beard_ok = matches!(&*top, Df::Binary(Binary::Add, _, r) if **r == Df::Simple(Simple::Beardifier));
         let lazy_step = g.program.nodes.iter().fold(8i64, |l, n| match n {
-            crate::sampler::S::Interpolated { cy, .. } => {
+            crate::sampler::S::Interpolated { cell: [_, cy, _], .. } => {
                 let (mut a, mut b) = (l, i64::from(*cy));
                 while b != 0 {
                     (a, b) = (b, a % b);
@@ -564,10 +561,11 @@ impl TerrainGenerator {
 
     /// Generator of the regeneration below y = 0 of an old converted chunk: generation height
     /// −64..−1 (noise, surface, aquifers, caves bounded to the band, no protection at
-    /// the top), same settings and same seed.
+    /// the top), same settings and same seed, vertical anchors of the whole world.
     pub fn retro(pack: &DataPack, settings_id: &str, source: BiomeSource, seed: i64) -> Result<Self, Error> {
         let (lo, hi) = crate::decor_region::RETRO_BAND;
-        let mut t = Self::with_blending(pack, settings_id, source, seed, (lo, hi - lo), true)?;
+        let whole = world_height("minecraft:overworld");
+        let mut t = Self::with_blending(pack, settings_id, source, seed, (lo, hi - lo), whole, true)?;
         t.protect_top = 0;
         Ok(t)
     }
@@ -899,7 +897,7 @@ impl TerrainGenerator {
         chunk
     }
 
-    /// Sub-steps of `terrain` on the chunk up to `stop`, in the context `ctx`.
+    /// Terrain of the chunk up to `stop`, in the context `ctx`.
     fn run_stages(
         &self,
         chunk: &mut ProtoTerrain,
@@ -919,45 +917,47 @@ impl TerrainGenerator {
         if stop == Stage::Fill {
             return;
         }
-        self.surface(chunk, ctx, vol, cache);
-        if stop == Stage::Surface {
-            return;
-        }
-        self.carve(chunk, &mut aquifer, ctx, cache);
+        let mask = (stop == Stage::Carvers).then(|| self.carving_mask_blended(chunk, ctx, cache));
+        let caves = mask.as_ref().filter(|m| !m.is_empty()).map(|mask| Caves {
+            mask,
+            aquifer: &mut aquifer,
+            by_runs: self.opts.carving_mask_read_by_runs,
+        });
+        self.surface(chunk, ctx, vol, cache, caves);
+        chunk.sort_post_processing();
     }
 
-    /// `surface` sub-step: surface rules over the filled chunk.
-    fn surface(&self, chunk: &mut ProtoTerrain, ctx: &mut Ctx, vol: Volume, cache: &BiomeCache) {
-        let (cx, cz) = (chunk.cx, chunk.cz);
-        let owned: Vec<ChunkBiomes>;
-        let mut refs: Vec<&ChunkBiomes> = Vec::with_capacity(9);
-        let missing = (-1..=1).any(|dx| (-1..=1).any(|dz| !cache.chunks.contains_key(&(cx + dx, cz + dz))));
-        if missing {
-            owned = (-1..=1)
-                .flat_map(|dx| (-1..=1).map(move |dz| (dx, dz)))
-                .map(|(dx, dz)| self.chunk_biomes(cx + dx, cz + dz))
-                .collect();
-            refs.extend(owned.iter());
-        } else {
-            for dx in -1..=1 {
-                for dz in -1..=1 {
-                    refs.push(&cache.chunks[&(cx + dx, cz + dz)]);
-                }
-            }
-        }
-        let possible = possible_biomes(self.biome_names.len(), &refs);
-        let chunks: [&ChunkBiomes; 9] = std::array::from_fn(|i| refs[i]);
-        let mut view = BiomeView::Region {
-            chunks,
-            cx,
-            cz,
-            zoom_seed: self.zoom_seed,
-            min_qy: self.world_min_y >> 2,
-            // The whole column, also under the part below 0 of an old chunk made alone.
-            max_qy: (self.world_min_y >> 2) + chunks[0].height_q - 1,
-        };
-        let mut env = Env { g: &self.g, ctx, biomes: &mut view };
-        self.material.build_surface(chunk, &self.blocks, &mut env, vol, Some(&possible));
+    /// Biomes of the chunk `at` and of its eight neighbours (`(dz + 1) · 3 + dx + 1`), those of the
+    /// source where `cache` has none.
+    fn biomes_around<'a>(&self, at: (i32, i32), cache: &'a BiomeCache) -> [Cow<'a, ChunkBiomes>; 9] {
+        std::array::from_fn(|i| {
+            let p = (at.0 + i as i32 % 3 - 1, at.1 + i as i32 / 3 - 1);
+            cache.chunks.get(&p).map_or_else(|| Cow::Owned(self.chunk_biomes(p.0, p.1)), Cow::Borrowed)
+        })
+    }
+
+    fn block_biomes_under(&self, at: (i32, i32), around: &[Cow<'_, ChunkBiomes>; 9]) -> Vec<SectionBiomes> {
+        let quarts = std::array::from_fn(|i| &around[i].data[..]);
+        block_biomes(self.zoom_seed, at, around[4].min_qy, around[4].height_q, quarts)
+    }
+
+    /// The biome of every block of the chunk `at` ([`block_biomes`]), under the biomes `cache`, those
+    /// of the source where it has none.
+    pub fn chunk_block_biomes(&self, at: (i32, i32), cache: &BiomeCache) -> Vec<SectionBiomes> {
+        self.block_biomes_under(at, &self.biomes_around(at, cache))
+    }
+
+    /// Material rules over the filled chunk, and its caves. The biomes of its blocks stay with it.
+    fn surface(&self, chunk: &mut ProtoTerrain, ctx: &mut Ctx, vol: Volume, cache: &BiomeCache, caves: Option<Caves>) {
+        let at = (chunk.cx, chunk.cz);
+        let around = self.biomes_around(at, cache);
+        let possible = possible_biomes(self.biome_names.len(), &std::array::from_fn::<_, 9, _>(|i| &*around[i]));
+        let sections = self.block_biomes_under(at, &around);
+        // The whole column, also under the part below 0 of an old chunk made alone.
+        let biomes = BiomeView { sections: &sections, min_y: around[4].min_qy * 4 };
+        let mut env = Env { g: &self.g, ctx, biomes };
+        self.material.build_surface(chunk, &self.blocks, &mut env, vol, Some(&possible), caves);
+        chunk.block_biomes = sections;
     }
 
     /// "Base" column at (x, z): filling by the noise alone (density, aquifers), without
@@ -1084,10 +1084,10 @@ impl TerrainGenerator {
     }
 
     /// "Base" height (first free y) of a column without decoration or surface: non-air
-    /// (`WORLD_SURFACE_WG`) or blocking movement (`OCEAN_FLOOR_WG`); world bottom if nothing.
+    /// (`WORLD_SURFACE_WG`) or solid (`OCEAN_FLOOR_WG`); world bottom if nothing.
     pub fn base_height(&self, x: i32, z: i32, ocean_floor: bool) -> i32 {
         let b = &self.blocks;
-        let pred = |id: BlockId| if ocean_floor { b.blocks_motion(id) } else { !b.is_air(id) };
+        let pred = |id: BlockId| if ocean_floor { b.is_ground(id) } else { !b.is_air(id) };
         if let Some(layers) = &self.flat {
             return match layers.iter().rposition(|&id| pred(id)) {
                 Some(i) => self.world_min_y + i as i32 + 1,
@@ -1293,12 +1293,10 @@ impl TerrainGenerator {
     #[doc(hidden)]
     pub fn carving_mask_sabotaged(&self, cx: i32, cz: i32, cache: &BiomeCache, sabotage: CarvingSabotage) -> CarvingMask {
         let gc = self.gc;
-        // A world may end below the height of its generator: nothing above the world is written, and
-        // the aquifer has no cells there. (Not cut at the top of the noise: in a world that goes
-        // higher, the game carves above it.)
+        // Neither below nor above the part of the world being generated, less a few blocks at its top.
         let world_top = self.world_min_y + self.world_height - 1;
-        let max_y = (gc.min_y + gc.depth - 1 - self.protect_top).min(world_top);
-        let mut mask = CarvingMask::new(gc.min_y + 1, max_y);
+        let max_y = (gc.min_y + gc.depth - 1).min(world_top) - self.protect_top;
+        let mut mask = CarvingMask::new(gc.min_y.max(self.world_min_y) + 1, max_y);
         {
             let o = self.opts;
             let mut t = Target::new(cx * 16, cz * 16, &mut mask, o.carver_yd, o.carver_widths);
@@ -1346,77 +1344,13 @@ impl TerrainGenerator {
         cache.carver.get(&(sx, sz)).copied().unwrap_or_else(|| self.carver_biome(sx, sz))
     }
 
-    /// Biomes seen by the top material of the caves: the source itself, or with
-    /// `cave_top_from_chunk_biomes` the biomes of the 3 × 3 chunks around when the cache holds
-    /// them all (the source answers outside them).
-    fn cave_top_view<'a>(&'a self, cache: &'a BiomeCache, cx: i32, cz: i32) -> BiomeView<'a> {
-        let source = BiomeView::Source { src: &self.source, zoom_seed: self.zoom_seed, searcher: Searcher::default() };
-        if !self.opts.cave_top_from_chunk_biomes || cache.as_they_are {
-            return source;
+    /// [`Self::carving_mask`] of the chunk, less the cells the old terrain next to it protects.
+    fn carving_mask_blended(&self, chunk: &ProtoTerrain, ctx: &Ctx, cache: &BiomeCache) -> CarvingMask {
+        let mut mask = self.carving_mask(chunk.cx, chunk.cz, cache);
+        if let Some(blend) = &ctx.blend {
+            mask.retain(|x, y, z| blend.lets_carve(x, y, z));
         }
-        // Same order as the surface step: x major, z minor.
-        let around: [Option<&ChunkBiomes>; 9] =
-            std::array::from_fn(|i| cache.chunks.get(&(cx + i as i32 / 3 - 1, cz + i as i32 % 3 - 1)));
-        if around.iter().any(Option::is_none) {
-            return source;
-        }
-        BiomeView::ChunkThenSource {
-            chunks: around.map(|c| c.expect("all nine checked above")),
-            cx,
-            cz,
-            zoom_seed: self.zoom_seed,
-            min_qy: self.world_min_y >> 2,
-            max_qy: (self.world_min_y >> 2) + (self.world_height >> 2) - 1,
-            src: &self.source,
-            searcher: Searcher::default(),
-        }
-    }
-
-    fn carve(&self, chunk: &mut ProtoTerrain, aquifer: &mut Aquifer, ctx: &mut Ctx, cache: &BiomeCache) {
-        let mask = self.carving_mask(chunk.cx, chunk.cz, cache);
-        if mask.is_empty() {
-            return;
-        }
-        let b = &self.blocks;
-        let (dirt, grass, mycelium) = if self.opts.ids {
-            (self.ids.dirt, self.ids.grass, self.ids.mycelium)
-        } else {
-            (b.get("minecraft:dirt"), b.get("minecraft:grass_block"), b.get("minecraft:mycelium"))
-        };
-        let mut view = self.cave_top_view(cache, chunk.cx, chunk.cz);
-        let blend = ctx.blend.clone();
-        let (bx0, bz0) = (chunk.min_x(), chunk.min_z());
-        mask.visit_with(self.opts.carving_mask_read_by_runs, |x, z, bottom, top| {
-            let mut has_grass = false;
-            let (wx, wz) = (bx0 + x, bz0 + z);
-            let mut y = top;
-            while y >= bottom {
-                let old = chunk.get(x, y, z);
-                if !b.uncarvable(old) && blend.as_ref().is_none_or(|b| b.lets_carve(x, y, z)) {
-                    if Some(old) == grass || Some(old) == mycelium {
-                        has_grass = true;
-                    }
-                    let (s, update) = aquifer.compute(&self.g, ctx, wx, y, wz, 0.0);
-                    if let Some(s) = s {
-                        chunk.set(b, x, y, z, s);
-                        if update && b.has_fluid(s) {
-                            chunk.mark_post_processing(x, y, z);
-                        }
-                        if has_grass && dirt.is_some() && Some(chunk.get(x, y - 1, z)) == dirt {
-                            let mut env = Env { g: &self.g, ctx, biomes: &mut view };
-                            if let Some(top) = self.material.top_material(chunk, &mut env, x, y - 1, z, b.has_fluid(s))
-                            {
-                                chunk.set(b, x, y - 1, z, top);
-                                if b.has_fluid(top) {
-                                    chunk.mark_post_processing(x, y - 1, z);
-                                }
-                            }
-                        }
-                    }
-                }
-                y -= 1;
-            }
-        });
+        mask
     }
 }
 
@@ -1428,7 +1362,7 @@ mod tests {
     /// settings): the caves reach up to the height of the generator, but nothing above the world is
     /// read nor written, and the aquifer of a chunk has no cells that high. Under hills the caves
     /// left above the top asked the aquifer for a cell outside its grid (panic). The caves are
-    /// now those of the whole world cut at the top.
+    /// those of the whole world, cut 7 blocks under the top like those of a world as high as its noise.
     #[test]
     fn caves_stop_at_the_top_of_a_world_lower_than_its_noise() {
         let Some(w) = crate::structure::tests::world_data() else { return };
@@ -1438,7 +1372,7 @@ mod tests {
             TerrainGenerator::new(&w.pack, &settings, source, 1, min_y, 384).unwrap()
         };
         let (whole, low) = (generator(-64), generator(-256));
-        let low_top = 127;
+        let low_top = 127 - 7;
         assert_eq!((low.gc.min_y, low.gc.depth), (whole.gc.min_y, whole.gc.depth), "other caves drawn");
         // Hills of the seed 1.
         let targets: Vec<(i32, i32)> = (-210..-194).flat_map(|x| (-36..-28).map(move |z| (x, z))).collect();

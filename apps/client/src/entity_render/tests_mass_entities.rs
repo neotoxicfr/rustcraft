@@ -6,8 +6,8 @@
 use super::tests_c3m11::{digest, prep};
 use super::tests_g2f03::{Kit, kit};
 use super::*;
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::Meta;
+use rc_packets::item::ItemStack;
 
 /// The eight items of the `dropped-items` bench scene.
 const GROUND_ITEMS: [&str; 8] = [
@@ -27,9 +27,9 @@ fn spawn(k: &Kit, kind: &str, id: i32, pos: [f64; 3]) -> Entity {
     let type_id = names
         .iter()
         .position(|n| n.strip_prefix("minecraft:") == Some(kind))
-        .unwrap_or_else(|| panic!("kind {kind} missing from the 26.3 registry"));
+        .unwrap_or_else(|| panic!("kind {kind} missing from the registry"));
     let mut all = crate::entities::Entities { type_names: names, ..Default::default() };
-    let add = rc_proto_v777::entity::AddEntity {
+    let add = rc_packets::entity::AddEntity {
         id,
         uuid: 0x7000_0000 + id as u128 * 7919,
         kind: type_id as i32,
@@ -232,16 +232,20 @@ fn frames(k: &mut Kit, ents: &[Entity], changed: &[Entity], opt: EntOpt) -> [u64
     out
 }
 
-/// Expected fingerprints of the mass scene (26.3 data and game) with the switches of this file
+/// Expected fingerprints of the mass scene (26.4.1 data and game) with the switches of this file
 /// off and every other one on: any change to what `prepare` places or to the batch order makes
 /// the test fail.
+/// 26.4.1: changed for the three rules said at `GOLDEN_LIBRARY_SINE` (`tests_c3m11`) and for the new
+/// numbers of the items, which seed the places of the copies of a stack on the ground. With the rules
+/// and the numbers of 26.3 put back, matrices, instances, shadows and texture sizes are those of 26.3;
+/// what is left is where the vertices and the textures lie, which follows the data.
 const GOLDEN_MASS: [u64; 6] = [
-    0xe34e_bcd5_a0c8_6b96,
-    0xe34e_bcd5_a0c8_6b96,
-    0xf9c2_4628_f45c_df93,
-    0x4fb4_d12c_835f_1193,
-    0x4fb4_d12c_835f_1193,
-    0x7800_10c0_bb41_ba56,
+    0xe724_c60f_41c3_b903,
+    0xe724_c60f_41c3_b903,
+    0x4878_e934_dec8_9d20,
+    0xbc9e_ae35_28f4_a400,
+    0xbc9e_ae35_28f4_a400,
+    0x1883_1bd7_b807_ae74,
 ];
 
 /// Every switch of this file, alone on and alone off, places exactly what its old path places

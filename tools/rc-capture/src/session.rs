@@ -16,8 +16,11 @@ pub const MAGIC: &[u8; 8] = b"RCCAP\x00\x00\x01";
 
 pub struct Shared {
     pub phase: Phase,
-    /// Threshold received from the server; `None` while compression is not enabled.
+    /// Compression threshold in force; `None` while compression is not enabled.
     pub threshold: Option<i32>,
+    /// Threshold announced by the server, in force from the end of the login if it says so there.
+    announced: i32,
+    compressed: bool,
     /// Count and decompressed bytes per packet; the ids missing from the catalog share one
     /// entry per phase and direction (`UNKNOWN_ID`), so a peer cannot grow it id after id.
     stats: HashMap<(Phase, Dir, i32), (u64, u64)>,
@@ -37,6 +40,8 @@ pub fn new_session(out: Option<File>) -> Session {
     let mut s = Shared {
         phase: Phase::Handshake,
         threshold: None,
+        announced: 0,
+        compressed: false,
         stats: HashMap::new(),
         out: out.map(BufWriter::new),
         capture_error: None,
@@ -98,7 +103,7 @@ impl Shared {
         match catalog.transition(phase, dir, id) {
             Some(Transition::Intention) => {
                 let protocol = VarInt::decode(&mut r).map_err(|e| e.to_string())?.0;
-                let _address: &str = rc_proto::read_str(&mut r, 255).map_err(|e| e.to_string())?;
+                let _address: &str = rc_proto::read_str(&mut r, 1024).map_err(|e| e.to_string())?;
                 let _port = u16::decode(&mut r).map_err(|e| e.to_string())?;
                 let intent = VarInt::decode(&mut r).map_err(|e| e.to_string())?.0;
                 self.protocol = Some(protocol);
@@ -109,18 +114,20 @@ impl Shared {
                     other => return Err(format!("unknown intent: {other}")),
                 };
             }
-            Some(Transition::LoginCompression) => {
-                self.threshold = Some(VarInt::decode(&mut r).map_err(|e| e.to_string())?.0);
+            Some(Transition::SetupCompression) => {
+                self.announced = VarInt::decode(&mut r).map_err(|e| e.to_string())?.0;
             }
-            Some(Transition::LoginAcknowledged | Transition::ConfigurationAcknowledged) => {
+            // The options put in force end the packet; compression is bit 1.
+            Some(Transition::LoginFinished) => self.compressed = packet.last().is_some_and(|o| o & 2 != 0),
+            Some(t @ (Transition::LoginAcknowledged | Transition::ConfigurationAcknowledged)) => {
                 self.phase = Phase::Configuration;
+                if t == Transition::LoginAcknowledged && self.compressed {
+                    self.threshold = Some(self.announced);
+                }
             }
             Some(Transition::FinishConfigurationToServer) => self.phase = Phase::Play,
             // The change only happens at the client's acknowledgement.
-            Some(
-                Transition::LoginFinished | Transition::FinishConfigurationToClient | Transition::StartConfiguration,
-            )
-            | None => {}
+            Some(Transition::FinishConfigurationToClient | Transition::StartConfiguration) | None => {}
         }
         Ok(())
     }

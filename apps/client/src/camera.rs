@@ -1,7 +1,7 @@
 //! Camera (`docs/specs/hand-camera.md` § 3 to 5): perspective (F5), third-person
 //! distance, smoothed eye height, field of view, view bobbing and hurt shake.
 
-use glam::{Mat4, Vec3};
+use glam::{DVec3, Mat4, Vec3};
 use rc_data::{Aabb, VersionData};
 
 /// Camera settings (options menu plugged in later).
@@ -174,6 +174,11 @@ fn visual_of(name: &str) -> Visual {
     }
 }
 
+/// Distance of the near plane (blocks).
+const NEAR: f64 = 0.05;
+/// Largest field of view the state of the player may ask for (degrees).
+const MAX_FOV: f32 = 135.0;
+
 static FULL_CUBE: [Aabb; 1] = [Aabb { min: [0.0; 3], max: [1.0; 3] }];
 
 pub struct Camera {
@@ -304,7 +309,8 @@ impl Camera {
     }
 
     /// Camera position (§ 3.2, 3.3): `feet` = interpolated feet, `distance` = scale ×
-    /// `camera_distance` attribute, `state` = world block state.
+    /// `camera_distance` attribute, `aspect` = width over height of the window, `state` = world
+    /// block state.
     #[allow(clippy::too_many_arguments)]
     pub fn place(
         &mut self,
@@ -314,6 +320,7 @@ impl Camera {
         yaw: f32,
         pitch: f32,
         distance: f64,
+        aspect: f32,
         state: &dyn Fn(i32, i32, i32) -> u32,
     ) -> Shot {
         let eye = [feet[0], feet[1] + self.eye_height(pt), feet[2]];
@@ -339,18 +346,31 @@ impl Camera {
                 Visual::Outline => (data.shape(info.outline), crate::crack::shape_shift(data, s, [x, y, z])),
             }
         };
+        // The eight rays start as far as the corners of the near plane, so that a wide view does not see through walls.
+        let half = NEAR * (f64::from(self.cull_fov(self.eased_fov(pt))).to_radians() / 2.0).tan();
+        let spread = DVec3::new(NEAR, half, half * f64::from(aspect)).length().max(0.1);
         for i in 0..8 {
-            let c = [(i & 1) as f64, ((i >> 1) & 1) as f64, ((i >> 2) & 1) as f64].map(|v| v * 0.2 - 0.1);
+            let c = [i & 1, (i >> 1) & 1, (i >> 2) & 1].map(|v| f64::from(v * 2 - 1) * spread);
             let from = [eye[0] + c[0], eye[1] + c[1], eye[2] + c[2]];
             let to = [from[0] - fwd.x * d, from[1] - fwd.y * d, from[2] - fwd.z * d];
             if let Some(crate::pick::Hit::Block { at, .. }) = crate::pick::clip_blocks(from, to, &shape) {
-                let d2: f64 = (0..3).map(|k| (at[k] - eye[k]).powi(2)).sum();
+                let d2: f64 = (0..3).map(|k| (at[k] - from[k]).powi(2)).sum();
                 if d2 < d * d {
                     d = d2.sqrt();
                 }
             }
         }
         Shot { pos: [eye[0] - fwd.x * d, eye[1] - fwd.y * d, eye[2] - fwd.z * d], yaw, pitch }
+    }
+
+    /// Field of view asked for by the player's state, before death and fluids: 135 at most.
+    fn eased_fov(&self, pt: f32) -> f32 {
+        (self.settings.fov * lerp(pt, self.fov_mod.0, self.fov_mod.1)).min(MAX_FOV)
+    }
+
+    /// Field of view of what is kept to be drawn: never below the option.
+    fn cull_fov(&self, fov: f32) -> f32 {
+        fov.max(self.settings.fov)
     }
 
     /// What shakes the view of the local player, `hurt` = (remaining hurt time − pt, direction).
@@ -372,11 +392,11 @@ impl Camera {
     /// `render_view` shaken by the state of the entity the camera is on.
     pub fn render_view_shaken(&self, pt: f32, fluid: bool, shake: &Shake) -> RenderView {
         let s = &self.settings;
-        let mut fov = s.fov * lerp(pt, self.fov_mod.0, self.fov_mod.1);
+        let mut fov = self.eased_fov(pt);
         let mut hud = 70.0f32;
         let dying = shake.death.map(|d| d.min(20.0));
         if let Some(d) = dying {
-            let k = (1.0 - 500.0 / (d + 500.0)) * 2.0 + 1.0;
+            let k = lerp(s.fov_effect_scale, 1.0, (1.0 - 500.0 / (d + 500.0)) * 2.0 + 1.0);
             fov /= k;
             hud /= k;
         }
@@ -406,7 +426,7 @@ impl Camera {
                 * Mat4::from_rotation_z(((w * pi).sin() * b * 3.0).to_radians())
                 * Mat4::from_rotation_x((((w * pi - 0.2).cos() * b).abs() * 5.0).to_radians());
         }
-        RenderView { fov, cull_fov: fov.max(s.fov), hud_fov: hud, tilt, hand: self.view == Perspective::First }
+        RenderView { fov, cull_fov: self.cull_fov(fov), hud_fov: hud, tilt, hand: self.view == Perspective::First }
     }
 
     /// Hand tilt according to the rotation (§ 2.2), view = yaw and pitch of the frame.
@@ -504,5 +524,42 @@ mod tests {
         // Local frame kept: the eye projects to the view origin.
         let (_, local, v) = view_matrix([10.25, 70.0, -3.75], 20.0, 90.0);
         assert!(v.transform_point3(local).length() < 1e-4);
+    }
+
+    /// Quake Pro option and top speed: 110 × 1.5 is cut to 135. The zoom of a death follows the effects scale.
+    #[test]
+    fn a_wide_view_stops_at_135_and_death_zooms_by_the_effects_scale() {
+        let mut c = Camera { fov_mod: (1.5, 1.5), ..Default::default() };
+        c.settings.fov = 110.0;
+        assert_eq!(c.render_view(1.0, false, None).fov, 135.0);
+        c.fov_mod = (1.0, 1.0);
+        c.settings.fov = 70.0;
+        c.death_time = 40;
+        // 20 ticks at most: 1 + 2 × 20 / 520 = 1.076923.
+        let fovs = |c: &Camera| [c.render_view(0.0, false, None).fov, c.render_view(0.0, false, None).hud_fov];
+        c.settings.fov_effect_scale = 1.0;
+        assert!(fovs(&c).iter().all(|f| (f - 65.0).abs() < 0.001), "{:?}", fovs(&c));
+        c.settings.fov_effect_scale = 0.5;
+        assert!(fovs(&c).iter().all(|f| (f - 67.407_41).abs() < 0.001), "{:?}", fovs(&c));
+        c.settings.fov_effect_scale = 0.0;
+        assert_eq!(fovs(&c), [70.0; 2]);
+    }
+
+    /// Camera behind the player, a wall 2 blocks behind the eyes: the back rays leave `spread` nearer to it, and what
+    /// they cover is measured from where they leave. Width 16:9.
+    #[test]
+    fn the_camera_behind_the_player_keeps_the_near_plane_out_of_walls() {
+        let d = rc_testdata::version_data().expect("version data missing");
+        let stone = d.blocks.iter().find(|b| b.name == "minecraft:stone").map(|b| b.default_state).expect("stone");
+        let wall = move |_: i32, _: i32, z: i32| if z < 0 { stone } else { 0 };
+        let mut c = Camera { view: Perspective::Back, ..Default::default() };
+        let mut behind = |fov: f32| {
+            c.settings.fov = fov;
+            2.0 - c.place(&d, 0.0, [0.5, 64.0, 2.0], 0.0, 0.0, 4.0, 16.0 / 9.0, &wall).pos[2]
+        };
+        // 70: the corner is 0.0873 away, less than 0.1.
+        assert!((behind(70.0) - 1.9).abs() < 1e-4, "{}", behind(70.0));
+        // 110: half-height 0.071407, half-width 0.126947, corner 0.153996 away.
+        assert!((behind(110.0) - 1.846_004).abs() < 1e-4, "{}", behind(110.0));
     }
 }

@@ -146,6 +146,19 @@ fn nearest_for(placer: &Placer, replace_clicked: bool, face: Dir) -> [Dir; 6] {
     d
 }
 
+/// The same order for a dispenser facing `f`: down first, then `f`, whatever stands around.
+fn nearest_for_dispenser(f: Dir) -> [Dir; 6] {
+    use Dir::{Down, East, North, South, Up, West};
+    match f {
+        Down => [Down, North, East, South, West, Up],
+        Up => [Down, Up, North, East, South, West],
+        North => [Down, North, East, West, Up, South],
+        South => [Down, South, East, West, Up, North],
+        West => [Down, West, South, Up, North, East],
+        East => [Down, East, South, Up, North, West],
+    }
+}
+
 impl Server {
     /// The player as the placement rules read him.
     pub(crate) fn placer(&self) -> Placer {
@@ -246,8 +259,8 @@ impl Server {
             return true;
         }
         // S6: flint and steel, fire charge, Eye of Ender on a frame.
-        if self.use_igniter(slot, &stack.id, clicked, face) {
-            return true;
+        if let Some(lit) = self.use_igniter(slot, &stack.id, clicked, face) {
+            return lit;
         }
         if stack.id == "minecraft:ender_eye" && self.use_ender_eye(slot, clicked) {
             self.award_stat("minecraft:used", &stack.id, 1);
@@ -390,9 +403,9 @@ impl Server {
             // components, placement reaction, trigger.
             if let Some(st) = &stack {
                 placed = self.apply_block_state_component(pos, placed, st);
-                self.placed_components(pos, st);
+                self.placed_components(pos, st, self.can_use_game_master_blocks());
             }
-            self.set_placed_by(pos, placed, stack.as_ref());
+            self.set_placed_by(pos, placed, stack.as_ref(), true);
             self.trig_location("minecraft:placed_block", pos, stack.as_ref()); // S9
         }
         // Successful placement: sound, then `block_place` event (player, placed state re-read).
@@ -416,6 +429,72 @@ impl Server {
         if !by_use && let Some(st) = &stack {
             self.award_stat("minecraft:used", &st.id, 1);
         }
+        true
+    }
+
+    /// Block item of `stack` placed in the cell `pos` by a dispenser facing `f`: like a click on
+    /// the bottom of the cell, by nobody, looking down then towards `f`. False if it does not fit.
+    pub(super) fn dispense_block(&mut self, pos: P, f: Dir, stack: &crate::player::Stack) -> bool {
+        let item = stack.id.as_str();
+        let block = self.table().block_id(item_block(item));
+        if block == u16::MAX || !self.in_build_height(pos[1]) {
+            return false;
+        }
+        let face = if self.view().is_air(self.get(super::below(pos))) { f } else { Dir::Up };
+        let at = [f64::from(pos[0]) + 0.5, f64::from(pos[1]), f64::from(pos[2]) + 0.5];
+        let cur = self.get(pos);
+        let replace_clicked = self.replaceable_by(cur, item, true, face, false, false);
+        if !replace_clicked && !self.replaceable_by(cur, item, false, face, false, false) {
+            return false;
+        }
+        let (horizontal, yaw) = match f {
+            Dir::South => (f, 0.0),
+            Dir::West => (f, 90.0),
+            Dir::North => (f, 180.0),
+            Dir::East => (f, 270.0),
+            Dir::Up | Dir::Down => (Dir::North, -90.0),
+        };
+        let placer = Placer { yaw, pitch: 0.0, sneaking: false, hit_inside: false, game_master: true };
+        let mut ctx = PlaceCtx {
+            face,
+            at,
+            pos,
+            replace_clicked,
+            horizontal,
+            nearest: nearest_for_dispenser(f),
+            item: item.to_owned(),
+            placer,
+        };
+        if self.table().kind.get(block as usize) == Some(&Kind::Scaffolding) {
+            // Its column is followed along the horizontal side the dispenser faces.
+            let along = Placer { yaw: if horizontal == Dir::North { 180.0 } else { yaw }, ..placer };
+            let Ok(end) = self.scaffold_target(block, item, (pos, replace_clicked), face, at, &along) else { return false };
+            (ctx.pos, ctx.face, ctx.at, ctx.replace_clicked) = end;
+        }
+        let pos = ctx.pos;
+        let Some(state) = self.placement_state(block, &ctx) else { return false };
+        if item == "minecraft:dirt_path" && self.view().block(state) != block {
+            self.push_entities_up(pos, 15.0 / 16.0, 1.0);
+        }
+        let state = self.placement_random(state, pos);
+        if !self.placement_holds(block, state, pos)
+            || self.placement_obstructed(state, pos)
+            || !self.set_block(pos, state, flag::ALL | 8)
+        {
+            return false;
+        }
+        let placed = self.get(pos);
+        if self.view().block(placed) == self.view().block(state) {
+            let placed = self.apply_block_state_component(pos, placed, stack);
+            self.placed_components(pos, stack, false);
+            self.set_placed_by(pos, placed, Some(stack), false);
+        }
+        let placed = self.get(pos);
+        if let Some(set) = self.data.state(placed).and_then(|i| self.data.sound_types.get(usize::from(i.sound))).cloned() {
+            let name = crate::placement_prediction::solid_bucket_sound(item).unwrap_or(&set.place);
+            self.block_sound(pos, name, (set.volume + 1.0) / 2.0, set.pitch * 0.8);
+        }
+        self.game_event_block("minecraft:block_place", pos, None, Some(placed));
         true
     }
 
@@ -448,8 +527,9 @@ impl Server {
         s
     }
 
-    /// Second halves, repeaters and pistons.
-    fn set_placed_by(&mut self, p: P, s: u32, stack: Option<&crate::player::Stack>) {
+    /// Second halves, repeaters and pistons; `by_player`: false for a dispenser, which edits no sign
+    /// and signs no structure block.
+    fn set_placed_by(&mut self, p: P, s: u32, stack: Option<&crate::player::Stack>, by_player: bool) {
         self.wither_check_spawn(p); // F16: wither skeleton skull that completes a wither
         let v = self.view();
         match v.kind(s) {
@@ -475,8 +555,10 @@ impl Server {
             // S5: command blocks (a stack carrying block entity data keeps its own settings).
             _ => self.cmdblock_placed(p, s, stack.is_some_and(has_be_data)),
         }
-        self.sign_placed_by(p); // W8a: editor of the placed sign
-        self.tech_placed_by(p, s); // G6-F14: author of the structure block
+        if by_player {
+            self.sign_placed_by(p); // W8a: editor of the placed sign
+            self.tech_placed_by(p, s); // G6-F14: author of the structure block
+        }
         self.dried_ghast_placed(p, s); // G6-F01: placement sound of the dried ghast
     }
 
@@ -582,8 +664,6 @@ impl Server {
                     }
                 }
             }
-            // Fire put out by hand: extinguishing sound for everyone.
-            Kind::Fire | Kind::SoulFire => self.level_event(1009, p, 0),
             Kind::PistonHead if creative => {
                 let bp = rel(p, v.facing(s).opposite());
                 if self.piston_head_fitting(s, self.get(bp)) {
@@ -1201,6 +1281,7 @@ pub(crate) trait PlacementRules: BlockReader {
                 return None;
             }
             Kind::NoteBlock => self.note_with_instrument(def, p),
+            Kind::Jukebox => self.jukebox_with_playlist(def, p),
             // Bell: top or bottom face → floor or ceiling turned like the player; side
             // face → wall (double if both sides of the axis are full), otherwise fallback floor
             // (full below) or ceiling; each variant must hold, otherwise no placement.
@@ -1328,6 +1409,7 @@ pub(crate) trait PlacementRules: BlockReader {
                     || name.ends_with("end_rod")
                     || name.ends_with("lightning_rod")
                     || name.ends_with("amethyst_cluster")
+                    || name == "minecraft:ice_crystal"
                     || name.ends_with("_bud")
                 {
                     ctx.face

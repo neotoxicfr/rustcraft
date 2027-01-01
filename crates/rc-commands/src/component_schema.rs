@@ -88,6 +88,10 @@ pub enum Shape {
     TypedData(&'static str),
     /// Record chosen by the name under its `type`.
     Kinds(&'static Kinds),
+    /// A real, or one of the records that draw it.
+    FloatProvider(&'static Kinds),
+    /// Exactly this many reals, saved in double precision.
+    Reals(usize),
     /// Effect hidden under another one.
     HiddenEffect,
     BlockPos,
@@ -311,6 +315,77 @@ static CONSUME_EFFECTS: Kinds = Kinds {
 };
 static CONSUME_EFFECT: Shape = Shape::Kinds(&CONSUME_EFFECTS);
 
+static FLOAT_PROVIDERS: Kinds = Kinds {
+    registry: Some("minecraft:float_provider_type"),
+    cases: &[
+        ("minecraft:constant", 0, &[req("value", Shape::AnyFloat)]),
+        ("minecraft:uniform", 1, &[req("min_inclusive", Shape::AnyFloat), req("max_exclusive", Shape::AnyFloat)]),
+        (
+            "minecraft:clamped_normal",
+            2,
+            &[
+                req("mean", Shape::AnyFloat),
+                req("deviation", Shape::AnyFloat),
+                req("min", Shape::AnyFloat),
+                req("max", Shape::AnyFloat),
+            ],
+        ),
+        (
+            "minecraft:trapezoid",
+            3,
+            &[req("min", Shape::AnyFloat), req("max", Shape::AnyFloat), req("plateau", Shape::AnyFloat)],
+        ),
+    ],
+};
+
+static SHOT_SOUND: Shape = Shape::Record(&[
+    req("sound", A_SOUND),
+    req("volume", Shape::FloatProvider(&FLOAT_PROVIDERS)),
+    req("pitch", Shape::FloatProvider(&FLOAT_PROVIDERS)),
+]);
+
+/// What a dispenser may do with an item, tried one after the other.
+static DISPENSE_BEHAVIORS: Kinds = Kinds {
+    registry: Some("minecraft:dispense_behavior_type"),
+    cases: &[
+        ("minecraft:brush_armadillo", 0, &[]),
+        ("minecraft:charge_respawn_anchor", 1, &[]),
+        ("minecraft:convert_to_mud", 2, &[]),
+        ("minecraft:drop_item", 3, &[]),
+        ("minecraft:empty_bucket", 4, &[]),
+        ("minecraft:equip", 5, &[]),
+        ("minecraft:equip_chest", 6, &[]),
+        ("minecraft:equip_sulfur_cube", 7, &[]),
+        ("minecraft:fill_bottle", 8, &[]),
+        ("minecraft:fill_bucket", 9, &[]),
+        ("minecraft:grow_plant", 10, &[]),
+        ("minecraft:ignite", 11, &[]),
+        ("minecraft:insert_into_container", 12, &[]),
+        ("minecraft:place_armor_stand", 13, &[]),
+        ("minecraft:place_boat", 14, &[]),
+        ("minecraft:place_minecart", 15, &[]),
+        ("minecraft:place_block", 16, &[]),
+        ("minecraft:shear", 17, &[]),
+        (
+            "minecraft:shoot_projectile",
+            18,
+            &[
+                req("offset", Shape::Reals(3)),
+                req("scale", Shape::Double),
+                req("uncertainty", Shape::Float(0.0, 128.0, Say::Within)),
+                req("power", Shape::Float(0.0, 128.0, Say::Within)),
+                opt("sound", Shape::Sub(&SHOT_SOUND)),
+            ],
+        ),
+        ("minecraft:spawn_golem_from_carved_pumpkin", 19, &[]),
+        ("minecraft:spawn_mob", 20, &[]),
+        ("minecraft:spawn_tnt", 21, &[]),
+        ("minecraft:spawn_wither_from_wither_skeleton_skull", 22, &[]),
+        ("minecraft:transform_block", 23, &[req("transformer", Shape::Held("minecraft:block_transformer"))]),
+    ],
+};
+static DISPENSE_LIST: Shape = Shape::List(&Shape::Kinds(&DISPENSE_BEHAVIORS), 0, NO_MAX);
+
 static ATTRIBUTE_DISPLAY: Kinds = Kinds {
     registry: None,
     cases: &[("default", 0, &[]), ("hidden", 1, &[]), ("override", 2, &[req("value", Shape::Text)])],
@@ -496,6 +571,7 @@ pub(crate) fn shape_of(id: &str) -> Option<&'static Shape> {
         or("colors", Shape::List(&Shape::Color, 0, NO_MAX), Def::NoElement),
     ]);
     static TOOLTIP: Shape = Shape::Record(&[
+        or("split_lines", Shape::Bool, Def::B(true)),
         or("hide_tooltip", Shape::Bool, Def::B(false)),
         or("hidden_components", Shape::Distinct(&Shape::Named(COMPONENT)), Def::NoElement),
     ]);
@@ -525,7 +601,7 @@ pub(crate) fn shape_of(id: &str) -> Option<&'static Shape> {
             ]),
             Def::S("eat"),
         ),
-        or("sound", A_SOUND, Def::S("minecraft:entity.generic.eat")),
+        opt("sound", A_SOUND),
         or("has_consume_particles", Shape::Bool, Def::B(true)),
         or("on_consume_effects", Shape::List(&CONSUME_EFFECT, 0, NO_MAX), Def::NoElement),
     ]);
@@ -565,7 +641,7 @@ pub(crate) fn shape_of(id: &str) -> Option<&'static Shape> {
                 ("saddle", 7),
             ]),
         ),
-        or("equip_sound", A_SOUND, Def::S("minecraft:item.armor.equip_generic")),
+        opt("equip_sound", A_SOUND),
         opt("asset_id", Shape::Ident),
         opt("camera_overlay", Shape::Ident),
         opt("allowed_entities", Shape::Set(ENTITY)),
@@ -574,7 +650,7 @@ pub(crate) fn shape_of(id: &str) -> Option<&'static Shape> {
         or("damage_on_hurt", Shape::Bool, Def::B(true)),
         or("equip_on_interact", Shape::Bool, Def::B(false)),
         or("can_be_sheared", Shape::Bool, Def::B(false)),
-        or("shearing_sound", A_SOUND, Def::S("minecraft:item.shears.snip")),
+        opt("shearing_sound", A_SOUND),
     ]);
     static REPAIRABLE: Shape = Shape::Record(&[req("items", Shape::Set(ITEM))]);
     static DEATH_PROTECTION: Shape =
@@ -654,6 +730,7 @@ pub(crate) fn shape_of(id: &str) -> Option<&'static Shape> {
     static BLOCK_STATE: Shape = Shape::Map(&ANY_STR);
     static BEES: Shape = Shape::List(&BEE, 0, NO_MAX);
     static LOCK: Shape = Shape::Saved(&ITEM_PREDICATE);
+    static DISPENSE: Shape = Shape::Saved(&Shape::HeldOr("minecraft:dispense_behavior", Some(&DISPENSE_LIST)));
     static LOOT: Shape =
         Shape::Saved(&Shape::Record(&[req("loot_table", Shape::Ident), or("seed", Shape::Long, Def::L(0))]));
     static BREAK_SOUND: Shape = A_SOUND;
@@ -708,6 +785,7 @@ pub(crate) fn shape_of(id: &str) -> Option<&'static Shape> {
         "kinetic_weapon" => &KINETIC,
         "attack_animation" | "interact_animation" => &SWING,
         "block_transformer" => held!("block_transformer"),
+        "dispense_behavior" => &DISPENSE,
         "villager_food" => &VILLAGER_FOOD,
         "dye"
         | "base_color"

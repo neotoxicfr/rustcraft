@@ -15,7 +15,7 @@ sys.path.insert(0, str(HERE.parent / "datafix_oracle"))
 import oracle  # noqa: E402
 
 mc = oracle.game_dir()
-cp = os.pathsep.join(oracle.classpath(mc, os.environ.get("RUSTCRAFT_ORACLE_VERSION", "26.3")))
+cp = os.pathsep.join(oracle.classpath(mc, oracle.game_version()))
 cmd = [oracle.java(mc), "-cp", cp, str(HERE / "DatafixTablesExtractor.java"), *map(os.path.abspath, sys.argv[1:])]
 # The game writes its log folder where it runs.
 scratch = HERE.parents[2] / "target"

@@ -3,7 +3,7 @@
 
 use rc_data::WorldEntries;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::Tags;
+use rc_packets::play::Tags;
 use serde_json::Value;
 
 use crate::RegistryEntries;
@@ -24,6 +24,21 @@ pub fn nbt_json(n: &Nbt) -> Value {
         Nbt::IntArray(a) => Value::Array(a.iter().map(|&b| Value::from(b)).collect()),
         Nbt::LongArray(a) => Value::Array(a.iter().map(|&b| Value::from(b)).collect()),
     }
+}
+
+/// The block sound sets of a registry as JSON. A volume or a pitch that is no finite number, which
+/// JSON cannot say, is made one no set may have: it was not left out.
+pub fn block_sounds(entries: &RegistryEntries) -> rc_data::Entries {
+    let json = |set: &Nbt| {
+        let mut set = nbt_json(set);
+        for key in ["volume", "pitch"] {
+            if let Some(v) = set.get_mut(key).filter(|v| v.is_null()) {
+                *v = Value::from(f64::MAX);
+            }
+        }
+        set
+    };
+    entries.iter().map(|(name, set)| (name.clone(), set.as_ref().map(json))).collect()
 }
 
 /// Keeps registry `name` when the look of the world depends on it.

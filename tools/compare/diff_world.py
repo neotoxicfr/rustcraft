@@ -3,7 +3,9 @@
     python -I tools/compare/diff_world.py WORLD WORLD
 
 Blocks and biomes are compared cell by cell, whatever the order of the palettes; the fields of a
-compound have no order. Of two chunks which did not get as far in their generation, only that is told.
+compound have no order, nor have the block entities and the points of interest of a chunk, compared by their
+place; the ticks which wait have one, told apart from the ticks themselves. Of two chunks which did not get as
+far in their generation, only that is told.
 """
 
 import collections
@@ -66,15 +68,44 @@ def fields(found: Found, kind: str, place: str, a: dict, b: dict) -> None:
 
 
 def chunk(found: Found, kind: str, place: str, at: tuple[int, int], a: dict, b: dict) -> None:
-    if a.get("Status") != b.get("Status"):
-        found.add(f"{kind}: Status", f"{place}: {a.get('Status')} / {b.get('Status')}")
+    if a.get("status") != b.get("status"):
+        found.add(f"{kind}: status", f"{place}: {a.get('status')} / {b.get('status')}")
         return
     if kind == "region":
         a, b = dict(a), dict(b)
         sections = [{s["Y"].value: s for s in side.pop("sections", [])} for side in (a, b)]
         for y in sorted(sections[0].keys() | sections[1].keys()):
             section(found, place, (at[0], y, at[1]), *(dict(side.get(y, {})) for side in sections))
+    a, b = by_place(a), by_place(b)
+    for ticks in ("block_ticks", "fluid_ticks"):
+        if ticks in a and ticks in b and a[ticks] == b[ticks] and [*a[ticks]] != [*b[ticks]]:
+            one, other = next(pair for pair in zip(a[ticks], b[ticks]) if pair[0] != pair[1])
+            found.add(f"{kind}: {ticks}, order", f"{place}: {one} / {other}")
     fields(found, kind, place, a, b)
+
+
+def by_place(chunk: dict) -> dict:
+    """The chunk with its lists of things which have a place as compounds, by this place."""
+    chunk = dict(chunk)
+    for key, more in (("block_entities", []), ("block_ticks", ["i"]), ("fluid_ticks", ["i"])):
+        if key in chunk:
+            chunk[key] = placed(chunk[key], lambda item: [item[axis].value for axis in "xyz"] + [item[m] for m in more])
+    if "Sections" in chunk:
+        chunk["Sections"] = {
+            y: {**inside, "Records": placed(inside.get("Records", []), lambda item: item["pos"].values)}
+            for y, inside in chunk["Sections"].items()
+        }
+    return chunk
+
+
+def placed(items: list, place) -> dict:
+    found = {}
+    for item in items:
+        where = " ".join(map(str, place(item)))
+        while where in found:
+            where += " again"
+        found[where] = item
+    return found
 
 
 def section(found: Found, place: str, at: tuple[int, int, int], a: dict, b: dict) -> None:

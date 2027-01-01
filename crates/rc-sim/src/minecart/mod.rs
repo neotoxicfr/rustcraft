@@ -21,7 +21,7 @@ mod variants;
 mod tests;
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use crate::mobs::jrand::JRand;
 use crate::mobs::mob::Passenger;
@@ -164,6 +164,8 @@ pub struct Cart {
     pub fire: i32,
     pub in_water: bool,
     pub in_lava: bool,
+    /// Its movements went through water since its fluids were last read: its fall is forgotten.
+    pub crossed_water: bool,
     /// Main supporting block (on the ground), distance travelled and next step (events).
     pub support: Option<[i32; 3]>,
     pub move_dist: f32,
@@ -321,6 +323,7 @@ impl Cart {
             fire: 0,
             in_water: false,
             in_lava: false,
+            crossed_water: false,
             support: None,
             move_dist: 0.0,
             next_step: 1.0,
@@ -544,15 +547,26 @@ impl Server {
         self.carts.list.push(Some(c));
     }
 
-    /// The minecarts as their own walk (tests): network tracking of the previous state, then
-    /// tick of each in an active chunk, passengers included, then removals.
+    /// The minecarts as their own walk (tests): who sees each, then the tick of each in an active
+    /// chunk, passengers included, then removals and network tracking.
     #[cfg(test)]
     pub(crate) fn minecarts_tick(&mut self) {
-        self.walk_alone(crate::walk::bit(crate::walk::Fam::Cart), Self::carts_track, |s| s.carts_post(true));
+        self.walk_alone(crate::walk::bit(crate::walk::Fam::Cart), Self::carts_show, |s| {
+            s.carts_post(true);
+            s.carts_track();
+        });
     }
 
-    /// Network tracking BEFORE the walk, like the official server (entity tracking comes before
-    /// their tick): the client receives the state of the previous tick.
+    /// Before the walk: who sees each cart and boat.
+    pub(crate) fn carts_show(&mut self) {
+        for i in 0..self.carts.list.len() {
+            let Some(mut c) = self.carts.list[i].take() else { continue };
+            self.cart_update_observers(&mut c);
+            self.carts.list[i] = Some(c);
+        }
+    }
+
+    /// Network tracking once the world has ticked, like the official server.
     pub(crate) fn carts_track(&mut self) {
         let mut any_boat = false;
         for i in 0..self.carts.list.len() {

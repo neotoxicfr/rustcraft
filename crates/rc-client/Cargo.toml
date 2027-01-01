@@ -14,7 +14,7 @@ rc-proto.workspace = true
 rc-net.workspace = true
 rc-data.workspace = true
 rc-world.workspace = true
-rc-proto-v777.workspace = true
+rc-packets.workspace = true
 rc-commands.workspace = true
 crossbeam-channel.workspace = true
 rayon.workspace = true
@@ -28,15 +28,15 @@ png.workspace = true
 # The launcher's SOCKS proxy (`--proxyHost`), like the game.
 ureq = { workspace = true, features = ["socks-proxy"] }
 ring.workspace = true
-rsa.workspace = true
 getrandom.workspace = true
-rand_core.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 ipconfig.workspace = true
 
 [dev-dependencies]
 mimalloc.workspace = true
+rand_core.workspace = true
+rsa.workspace = true
 rc-testdata.workspace = true
 
 [lints]

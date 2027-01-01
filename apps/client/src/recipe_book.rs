@@ -9,7 +9,7 @@ use hashbrown::{HashMap, HashSet};
 
 use rc_client::recipes::{IdsOrTag, RecipeDisplay, RecipeEntry, RecipeEvent, SlotDisplay};
 use rc_proto::varint::write_varint;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 use rc_text::{Component, StyledChar};
 
 use crate::creative::Received;
@@ -19,6 +19,7 @@ use crate::inventory::PlayerInventory;
 use crate::kept_text::Kept;
 use crate::menu::{self, Kind};
 use crate::screens::{Cached, SearchIndexKey, decorate, refresh, refresh_fake};
+use crate::slot_focus::{AFTER_RESULT_TAB, BOOK_TAB, Node, Target};
 use crate::tooltips::shared_cache::{self, ExtendedTooltip, ItemTooltip};
 use crate::widgets::TextField;
 
@@ -165,6 +166,14 @@ fn search_categories(book: usize) -> &'static [&'static str] {
     ][book.min(3)]
 }
 
+/// Name of a tab: its translation key.
+fn tab_name(book: usize, t: usize) -> String {
+    match tabs(book)[t].categories {
+        [category, ..] => format!("recipe_book_category.minecraft.{category}"),
+        [] => "gui.recipebook.tab.all".to_owned(),
+    }
+}
+
 /// Who an item drawn belongs to, for its model: the needles of a compass follow the player.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Owner {
@@ -174,6 +183,17 @@ enum Owner {
 
 /// Item to draw: stack, corner, scale across and down, count and bar drawn, owner.
 type Drawn = (ItemStack, f32, f32, (f32, f32), bool, Owner);
+
+/// Numbers of the book's elements for the keyboard (`slot_focus::Target::Button`).
+pub(crate) const TOGGLE: u32 = 0;
+pub(crate) const SEARCH: u32 = 1;
+pub(crate) const FILTER: u32 = 2;
+pub(crate) const PREVIOUS: u32 = 3;
+pub(crate) const NEXT: u32 = 4;
+/// Tabs by their number, buttons by their place on the page, recipes of the variants menu.
+pub(crate) const TABS: u32 = 10;
+pub(crate) const RECIPES: u32 = 20;
+pub(crate) const VARIANTS: u32 = 100;
 
 /// Tooltip lines of a button and the button's rectangle.
 type WidgetTip = (Vec<Vec<StyledChar>>, (i32, i32, i32, i32));
@@ -242,6 +262,20 @@ struct Overlay {
     y: i32,
     cols: i32,
     recipes: Vec<(i32, bool)>,
+    /// Place on the page of the button that opened it.
+    opener: usize,
+}
+
+impl Overlay {
+    fn button(&self, i: usize) -> (i32, i32, i32, i32) {
+        let (column, row) = (i as i32 % self.cols, i as i32 / self.cols);
+        (self.x + 4 + 25 * column, self.y + 5 + 25 * row, 24, 24)
+    }
+
+    fn node(&self) -> Node {
+        let button = |i| (Target::Button(VARIANTS + i as u32), self.button(i));
+        Node::group(0, (0..self.recipes.len()).map(button).collect())
+    }
 }
 
 /// Collection: recipes of the same (category, group), in order of encounter.
@@ -686,9 +720,12 @@ impl MouseAt {
 struct Hover {
     /// A ghost slot: the stack's tooltip.
     ghost_stack: Option<ItemStack>,
-    /// A recipe button: the result's tooltip, and whether the button stands for several recipes.
-    recipe_button: Option<(Rc<ItemTooltip>, bool)>,
-    /// A widget (filter, page arrows): its line, placed against the widget, not the mouse.
+    /// A recipe button: the result's tooltip, and the text added when it stands for several recipes.
+    recipe_button: Option<(Rc<ItemTooltip>, Option<&'static str>)>,
+    /// Corner and size of the highlight over that button's items.
+    front: Option<[f32; 4]>,
+    /// A widget (button of the book, tabs, filter, page arrows): its line, placed against the widget,
+    /// not the mouse.
     widget: Option<WidgetTip>,
 }
 
@@ -911,26 +948,28 @@ pub struct RecipeBook {
     index: Option<(SearchIndexKey, HashMap<i32, Vec<String>>)>,
     /// Raised by every book packet: what is built from the known recipes follows it.
     generation: u64,
-    /// Tooltip of the hovered recipe button; its own input: the "more recipes" line is shown.
-    button_tooltip: Option<ExtendedTooltip<bool>>,
+    /// Tooltip of the hovered recipe button; its own input: the "more recipes" line shown.
+    button_tooltip: Option<ExtendedTooltip<Option<&'static str>>>,
     /// Notifications of unlocked recipes to create: (station stack, result stack).
     pub unlocked: Vec<(Option<ItemStack>, Option<ItemStack>)>,
     /// Tracked screen (window, type): a change reapplies the settings.
     pub screen: Option<(i32, Kind)>,
-    /// The book button of the screen has the focus: clicked last, nothing taken by the book since.
-    button_focused: bool,
+    /// Element the book gives the focus to, until the screen takes it from here.
+    pub(crate) focus_to: Option<Target>,
     /// For the narrator.
     hovered: narration::Hovered,
     /// The book button of the inventory was used: the next release of the mouse does nothing.
     skip_release: bool,
-    /// Corner of the chosen tab's click zone at the last drawing.
-    chosen_tab: Option<(i32, i32)>,
+    /// The book and its tabs at the last drawing.
+    drawn: Layout,
+    drawn_tabs: Vec<usize>,
     /// Demo `RUSTCRAFT_BOOKTEST`: elapsed ticks.
     pub test: u32,
     opts: BookOpts,
 }
 
 /// Geometry (§ 11.1–11.2).
+#[derive(Clone, Default)]
 struct Layout {
     bx: i32,
     by: i32,
@@ -941,9 +980,9 @@ struct Layout {
 
 impl Layout {
     /// Tabs shown: corner and tab.
-    fn tabs<'v>(&self, view: &'v PageView) -> impl Iterator<Item = (i32, i32, usize)> + use<'v> {
+    fn tabs<'v>(&self, tabs: &'v [usize]) -> impl Iterator<Item = (i32, i32, usize)> + use<'v> {
         let (x, y) = (self.bx - 30, self.by + 3);
-        view.tabs.iter().enumerate().map(move |(i, &t)| (x, y + 27 * i as i32, t))
+        tabs.iter().enumerate().map(move |(i, &t)| (x, y + 27 * i as i32, t))
     }
 
     /// Recipe buttons of the page: corner and place of the collection in the list.
@@ -1343,7 +1382,7 @@ impl RecipeBook {
         self.tab_bounce_pending = true;
         self.overlay = None;
         self.focused = false;
-        self.button_focused = false;
+        self.focus_to = None;
         self.hovered = Default::default();
         self.held = false;
         self.skip_release = false;
@@ -1375,9 +1414,64 @@ impl RecipeBook {
         if self.page < pages { self.page } else { 0 }
     }
 
-    /// The mouse is over the chosen tab, where an item is not thrown away.
-    pub fn over_chosen_tab(&self, m: (f32, f32)) -> bool {
-        self.visible && self.chosen_tab.is_some_and(|(x, y)| MouseAt::of(Some(m)).over(x, y, 35, 27))
+    /// The mouse is over the tabs, where an item is not thrown away.
+    pub fn over_tabs(&self, m: (f32, f32)) -> bool {
+        let (l, height) = (&self.drawn, 27 * self.drawn_tabs.len() as i32);
+        self.visible && MouseAt::of(Some(m)).over(l.bx - 30, l.by + 3, 35, height)
+    }
+
+    /// What the keyboard reaches: the book as last drawn, then its button on the screen of kind `kind`
+    /// whose image is at the abscissa `gx`.
+    pub(crate) fn nodes(&self, gui: &Gui, kind: Kind, gx: i32) -> Vec<Node> {
+        let toggle_tab = if kind == Kind::Player { AFTER_RESULT_TAB } else { BOOK_TAB };
+        let button = Self::button_pos(gui, kind, gx).filter(|_| !(self.visible && Self::narrow(gui)));
+        let button = button.map(|(x, y)| Node::button(toggle_tab, TOGGLE, (x, y, 20, 18)));
+        self.visible.then(|| self.book_node()).into_iter().chain(button).collect()
+    }
+
+    fn book_node(&self) -> Node {
+        let l = &self.drawn;
+        let (bx, by) = (l.bx, l.by);
+        let target = |first: u32, i: usize| Target::Button(first + i as u32);
+        let tabs = l.tabs(&self.drawn_tabs).map(|(x, y, t)| (target(TABS, t), (x, y, 35, 27)));
+        let mut inside = vec![
+            Node::tabs(0, Some(target(TABS, self.tab)), tabs.collect()),
+            Node::button(0, SEARCH, (bx + 25, by + 13, 81, 14)),
+            Node::button(0, FILTER, (bx + 110, by + 12, 26, 16)),
+        ];
+        let mut page = Vec::new();
+        if let Some(o) = &self.overlay {
+            inside.push(o.node());
+        } else {
+            let buttons = l.buttons().enumerate().map(|(i, (x, y, _))| (target(RECIPES, i), (x, y, 25, 25)));
+            page.push(Node::area(0, (bx + 11, by + 31, 125, 100), 100, buttons.collect()));
+        }
+        let arrow = |id, dx| Node::button(0, id, (bx + dx, by + 137, 12, 17));
+        page.extend((self.page > 0).then(|| arrow(PREVIOUS, 38)));
+        page.extend((self.page + 1 < l.pages).then(|| arrow(NEXT, 93)));
+        inside.push(Node::panel(0, (bx + 11, by + 31, 125, 126), page));
+        Node::panel(BOOK_TAB, (bx, by, 147, 166), inside)
+    }
+
+    /// The variants menu closes; the focus goes back to the button that opened it. False without a menu.
+    pub(crate) fn close_variants(&mut self) -> bool {
+        let Some(o) = self.overlay.take() else { return false };
+        self.focus_to = Some(Target::Button(RECIPES + o.opener as u32));
+        true
+    }
+
+    pub(crate) fn variants_open(&self) -> bool {
+        self.overlay.is_some()
+    }
+
+    /// Tab leaves the variants menu, which closes.
+    pub(crate) fn hide_variants(&mut self) {
+        self.overlay = None;
+    }
+
+    /// Elements of the variants menu alone, which holds the arrows.
+    pub(crate) fn variants_node(&self) -> Option<Node> {
+        self.overlay.as_ref().map(Overlay::node)
     }
 
     /// Book button of the screen (`inventories.md` § 5.1, 5.5, 5.6).
@@ -1472,8 +1566,8 @@ impl RecipeBook {
         }
     }
 
-    /// Placement of a recipe; false if refused (non-craftable recipe already placed). Retained for
-    /// Enter / Space, which place again without hiding the book.
+    /// Placement of a recipe; false if refused (non-craftable recipe already placed). Retained for the
+    /// repeat key.
     fn place(&mut self, id: i32, window: i32, shift: bool, link: &rc_client::link::Link) -> bool {
         if !self.craftable.contains(&id) && self.last_placed == Some(id) {
             return false;
@@ -1487,13 +1581,19 @@ impl RecipeBook {
 
     /// Placement by a click (recipe button or variant): the narrow book then closes, which
     /// writes the open setting and sends it (otherwise the next tick would show it again).
-    /// False if the placement was refused: the click then goes on as if the book had not taken it.
-    fn place_clicked(&mut self, id: i32, window: i32, shift: bool, narrow: bool, link: &rc_client::link::Link) -> bool {
-        let placed = self.place(id, window, shift, link);
-        if placed && narrow {
+    /// The button takes the click even if the placement is refused.
+    fn place_clicked(&mut self, id: i32, window: i32, shift: bool, narrow: bool, link: &rc_client::link::Link) {
+        if self.place(id, window, shift, link) && narrow {
             self.set_visible(false, link);
         }
-        placed
+    }
+
+    /// The repeat key places the last recipe again, with its button's sound: false if there is none.
+    pub(crate) fn repeat(&mut self, window: i32, shift: bool, narrow: bool, link: &rc_client::link::Link) -> bool {
+        let Some(id) = self.last_recipe.filter(|_| self.visible) else { return false };
+        self.clicks += 1;
+        self.place_clicked(id, window, shift, narrow, link);
+        true
     }
 
     /// Mouse press (0 left, 1 right, others as is); true if the book or its button consumed it. The
@@ -1522,7 +1622,6 @@ impl RecipeBook {
                 let view = self.page_view(kind, ctx, &gui.lang, it, ench);
                 let layout = self.layout(gui, &view);
                 if self.press_book(&view, &layout, kind, window, at, button, shift, narrow, link) {
-                    self.button_focused = false;
                     return true;
                 }
             }
@@ -1547,16 +1646,15 @@ impl RecipeBook {
             return false;
         }
         if button == 0 {
-            self.button_focused = true;
             self.press_button(kind, link);
         }
-        true
+        button == 0
     }
 
     /// The book button of the screen is activated (click, then Enter or Space). The screen moves
     /// under the mouse; the inventory alone, not the crafting table nor the furnaces, then ignores
     /// the next release, which would throw the item held or put it down elsewhere.
-    fn press_button(&mut self, kind: Kind, link: &rc_client::link::Link) {
+    pub(crate) fn press_button(&mut self, kind: Kind, link: &rc_client::link::Link) {
         self.clicks += 1;
         self.toggle(link);
         self.skip_release = kind == Kind::Player;
@@ -1583,7 +1681,7 @@ impl RecipeBook {
     }
 
     /// Press in the visible book: variants menu, page arrows, recipe buttons, search field, filter,
-    /// tabs. What the page takes leaves the focus to the search field.
+    /// tabs. What takes it takes the focus from the search field; a press on nothing leaves it there.
     #[allow(clippy::too_many_arguments)]
     fn press_book(
         &mut self,
@@ -1604,10 +1702,15 @@ impl RecipeBook {
                 let (x, y) = (o.x + 4 + 25 * (i as i32 % o.cols), o.y + 5 + 25 * (i as i32 / o.cols));
                 (button == 0 && at.over(x, y, 24, 24)).then_some(id)
             });
-            let Some(id) = hit else { return true };
-            self.clicks += 1;
             self.overlay = Some(o);
-            return self.place_clicked(id, window, shift, narrow, link);
+            match hit {
+                Some(id) => {
+                    self.clicks += 1;
+                    self.place_clicked(id, window, shift, narrow, link);
+                }
+                None => _ = self.close_variants(),
+            }
+            return true;
         }
         let page = self.page_of(layout.pages);
         if button == 0 {
@@ -1615,43 +1718,50 @@ impl RecipeBook {
                 if shown && at.over(layout.bx + dx, layout.by + 137, 12, 17) {
                     self.clicks += 1;
                     self.page = target;
+                    self.focused = false;
+                    // The arrow the keyboard is on is gone: the other one takes the focus.
+                    if crate::input_mode::keyboard() && target == 0 {
+                        self.focus_to = Some(Target::Button(NEXT));
+                    } else if crate::input_mode::keyboard() && target + 1 == layout.pages {
+                        self.focus_to = Some(Target::Button(PREVIOUS));
+                    }
                     return true;
                 }
             }
         }
-        // Recipe button (left or right): click sound, even without a variants menu.
+        // Recipe button: placement by the left button, variants menu by the right one, if there are any.
         if button <= 1
             && let Some((x, y, k)) = layout.buttons().find(|&(x, y, _)| at.over(x, y, 25, 25))
         {
             let shown = self.shown_of(view, k, kind);
-            if shown.is_empty() {
-                return true;
+            if shown.is_empty() || button == 1 && shown.len() == 1 {
+                return false;
             }
             self.clicks += 1;
+            self.focused = false;
             if button == 0 {
                 let id = shown[(self.time / 30) as usize % shown.len()];
-                return self.place_clicked(id, window, shift, narrow, link);
+                self.place_clicked(id, window, shift, narrow, link);
+            } else {
+                self.open_variants(&shown, (x, y), k - layout.page_items.start, layout);
             }
-            if shown.len() > 1 {
-                self.open_variants(&shown, (x, y), layout);
-            }
-            return true;
-        }
-        // The magnifier takes any button and gives the focus without moving the cursor, over the first
-        // 8 pixels of the field too; the field itself only takes the left one.
-        if at.over(layout.bx + 8, layout.by + 13, 25, 14) {
-            self.focused = true;
-            return true;
-        }
-        self.focused = button == 0 && at.over(layout.bx + 25, layout.by + 13, 81, 14);
-        if self.focused {
-            self.search.click(at.x - (layout.bx + 25), 81, shift, self.quick);
             return true;
         }
         if button != 0 {
             return false;
         }
+        // The magnifier gives the focus without moving the cursor.
+        if at.over(layout.bx + 8, layout.by + 13, 17, 14) {
+            self.focused = true;
+            return true;
+        }
+        if at.over(layout.bx + 25, layout.by + 13, 81, 14) {
+            self.focused = true;
+            self.search.click(at.x - (layout.bx + 25), 81, shift, self.quick);
+            return true;
+        }
         if at.over(layout.bx + 110, layout.by + 12, 26, 16) {
+            self.focused = false;
             self.clicks += 1;
             self.settings[self.book].1 = !self.settings[self.book].1;
             let (o, f) = self.settings[self.book];
@@ -1660,10 +1770,10 @@ impl RecipeBook {
             return true;
         }
         // The chosen tab is drawn 2 px to the left, its click zone does not move.
-        let Some((_, _, t)) = layout.tabs(view).find(|&(x, y, _)| at.over(x, y, 35, 27)) else { return false };
-        // Click sound even on the already chosen tab.
-        self.clicks += 1;
+        let Some((_, _, t)) = layout.tabs(&view.tabs).find(|&(x, y, _)| at.over(x, y, 35, 27)) else { return false };
+        self.focused = false;
         if self.tab != t {
+            self.clicks += 1;
             self.tab = t;
             self.page = 0;
         }
@@ -1672,7 +1782,7 @@ impl RecipeBook {
 
     /// Variants menu of a button of several recipes (§ 11.5): the craftable ones first, then (book
     /// not filtered) the others.
-    fn open_variants(&mut self, shown: &[i32], button: (i32, i32), layout: &Layout) {
+    fn open_variants(&mut self, shown: &[i32], button: (i32, i32), opener: usize, layout: &Layout) {
         let mut recipes: Vec<(i32, bool)> =
             shown.iter().filter(|id| self.craftable.contains(*id)).map(|&id| (id, true)).collect();
         if !self.settings[self.book].1 {
@@ -1680,65 +1790,58 @@ impl RecipeBook {
         }
         let t = recipes.len() as i32;
         let cols = if t <= 16 { 4 } else { 5 };
-        let (x, y) = overlay_origin(button, t, cols, (layout.bx + 73, layout.by + 13 + 83));
-        self.overlay = Some(Overlay { x, y, cols, recipes });
+        let (x, y) = overlay_origin(button, t, cols, (layout.bx + 73, layout.by + 94));
+        self.overlay = Some(Overlay { x, y, cols, recipes, opener });
+        self.focus_to = Some(Target::Button(VARIANTS));
     }
 
-    /// Key: true if consumed (`clicks`: button sounds to play). The book first, if visible and not
-    /// for a spectator: Esc in narrow mode hides the book; search with focus: everything goes to it
-    /// except Esc; chat key: focus of the search (its character is not typed); Enter / Space: the
-    /// last clicked recipe is placed again (click sound). Then Enter / Space on the book button if
-    /// it has the focus.
+    /// Key: true if consumed (`clicks`: button sounds to play), by a visible book and not for a
+    /// spectator. Esc closes the variants menu, then a narrow book; search with focus: everything goes
+    /// to it except Esc; chat key: focus of the search (its character is not typed); repeat key: the
+    /// last clicked recipe is placed again.
     #[allow(clippy::too_many_arguments)]
     pub fn key(
         &mut self,
         k: winit::keyboard::KeyCode,
         mods: winit::keyboard::ModifiersState,
         text: Option<&str>,
-        chat_key: bool,
+        (chat_key, repeat_key): (bool, bool),
         narrow: bool,
-        (kind, window): (Kind, i32),
+        window: i32,
         spectator: bool,
         link: &rc_client::link::Link,
     ) -> bool {
-        use winit::keyboard::KeyCode as K;
-        let select = crate::special::activates_button(k);
-        if self.visible && !spectator {
-            if k == K::Escape && narrow {
-                self.toggle(link);
-                return true;
-            }
-            if self.focused {
-                if k == K::Escape {
-                    return false;
-                }
-                let (mut used, _) = self.search.key(k, mods);
-                if let Some(t) = text.and_then(crate::widgets::chat_typed) {
-                    self.search.insert(&t);
-                    used = true;
-                }
-                // Every input taken by the field rereads the easter egg word.
-                if used && self.search.value().to_lowercase() == "excitedze" {
-                    self.pirate = true;
-                }
-                return true;
-            }
-            if chat_key {
-                self.focused = true;
-                return true;
-            }
-            if select && let Some(id) = self.last_recipe {
-                self.clicks += 1;
-                if self.place(id, window, mods.shift_key(), link) {
-                    return true;
-                }
-            }
+        let escape = k == winit::keyboard::KeyCode::Escape;
+        if !self.visible || spectator {
+            return false;
         }
-        if select && self.button_focused {
-            self.press_button(kind, link);
+        if escape && self.close_variants() {
             return true;
         }
-        false
+        if escape && narrow {
+            self.toggle(link);
+            return true;
+        }
+        if self.focused {
+            if escape {
+                return false;
+            }
+            let (mut used, _) = self.search.key(k, mods);
+            if let Some(t) = text.and_then(crate::widgets::chat_typed) {
+                self.search.insert(&t);
+                used = true;
+            }
+            // Every input taken by the field rereads the easter egg word.
+            if used && self.search.value().to_lowercase() == "excitedze" {
+                self.pirate = true;
+            }
+            return true;
+        }
+        if chat_key && self.overlay.is_none() {
+            self.focused = true;
+            return true;
+        }
+        repeat_key && self.repeat(window, mods.shift_key(), narrow, link)
     }
 
     /// Drawing (§ 11) after the container screen.
@@ -1770,10 +1873,13 @@ impl RecipeBook {
         if !(self.visible && narrow)
             && let Some((bx, by)) = Self::button_pos(gui, kind, screen.x)
         {
-            let lit = at.over(bx, by, 20, 18) || self.button_focused;
+            let lit = at.over(bx, by, 20, 18);
             let name = if lit { "recipe_book/button_highlighted" } else { "recipe_book/button" };
             gui.sprite(name, bx as f32, by as f32, 20.0, 18.0, WHITE);
-            crate::widgets::button_cursor(at.over(bx, by, 20, 18), true);
+            crate::widgets::button_cursor(lit, true);
+            if lit {
+                hover.widget = Some((vec![translated_line(gui, "gui.recipebook.tooltip")], (bx, by, 20, 18)));
+            }
         }
         if !(self.visible && narrow) {
             self.place_ghost(gui, screen, at, &mut items, &mut hover);
@@ -1782,10 +1888,7 @@ impl RecipeBook {
             self.flush_items(gui, queue, it, &mut items);
             self.to_draw = items;
             self.veil_ghost(gui, screen);
-            if let Some(s) = hover.ghost_stack {
-                Self::draw_stack_tooltip(gui, queue, it, ench, &s, at);
-            }
-            return;
+            return self.draw_hover_tooltip(gui, queue, it, ench, hover, mouse);
         }
         self.refresh_craftable(inv, kind, ctx);
         let view = self.page_view(kind, ctx, &gui.lang, it, ench);
@@ -1794,6 +1897,12 @@ impl RecipeBook {
         if !view.tabs.contains(&self.tab) {
             self.tab = 0;
         }
+        self.drawn = layout.clone();
+        self.drawn_tabs.clear();
+        self.drawn_tabs.extend_from_slice(&view.tabs);
+        // Under the variants menu, nothing sees the mouse.
+        let variants_at = at;
+        let at = if self.overlay.is_some() { MouseAt::of(None) } else { at };
         gui.next_layer();
         let (bx, by) = (layout.bx as f32, layout.by as f32);
         gui.sprite_region("bg/recipe_book", 256.0, 256.0, 1.0, 1.0, bx, by, 147.0, 166.0);
@@ -1801,10 +1910,11 @@ impl RecipeBook {
         self.draw_filter(gui, &layout, at, &mut hover);
         self.hovered = if at.over(layout.bx + 25, layout.by + 13, 81, 14) {
             narration::Hovered::Search
-        } else if hover.widget.is_some() {
+        } else if at.over(layout.bx + 110, layout.by + 12, 26, 16) {
             narration::Hovered::Filter
-        } else if layout.tabs(&view).any(|(x, y, _)| at.over(x, y, 35, 27)) {
-            narration::Hovered::Tab
+        } else if let Some((x, y, t)) = layout.tabs(&view.tabs).find(|&(x, y, _)| at.over(x, y, 35, 27)) {
+            hover.widget = Some((vec![translated_line(gui, tab_name(self.book, t))], (x, y, 35, 27)));
+            narration::Hovered::Tab(t)
         } else {
             narration::Hovered::Nothing
         };
@@ -1814,18 +1924,20 @@ impl RecipeBook {
         let now = self.clock as f32 + it.pt;
         self.start_tab_bounce(&view.tabs, kind, ctx, now);
         self.draw_tabs(gui, &view, &layout, ctx, now, &mut items);
-        let mut other_tabs = layout.tabs(&view).filter(|t| t.2 != self.tab);
+        let mut other_tabs = layout.tabs(&view.tabs).filter(|t| t.2 != self.tab);
         crate::widgets::button_cursor(other_tabs.any(|(x, y, _)| at.over(x, y, 35, 27)), true);
-        self.chosen_tab = layout.tabs(&view).find(|t| t.2 == self.tab).map(|(x, y, _)| (x, y));
         self.draw_recipe_buttons(gui, it, ench, ctx, &view, &layout, at, link, &mut items, &mut hover);
         if layout.pages > 1 {
             self.draw_page_arrows(gui, queue, &layout, at, &mut hover);
         }
         self.flush_items(gui, queue, it, &mut items);
+        if let Some([x, y, w, h]) = hover.front {
+            gui.sprite("recipe_book/slot_highlight_front", x, y, w, h, WHITE);
+        }
         if !narrow {
             self.veil_ghost(gui, screen);
         }
-        self.draw_variants(gui, queue, it, ctx, at, &mut items);
+        self.draw_variants(gui, queue, it, ctx, variants_at, &mut items);
         self.to_draw = items;
         self.draw_hover_tooltip(gui, queue, it, ench, hover, mouse);
     }
@@ -1863,15 +1975,17 @@ impl RecipeBook {
     /// Search field (§ 11.1): the hint while it is empty and without focus.
     fn draw_search_field(&mut self, gui: &mut Gui, queue: &wgpu::Queue, layout: &Layout, at: MouseAt) {
         let (x, y) = (layout.bx + 25, layout.by + 13);
-        crate::widgets::text_cursor(at.over(x, y, 81, 14), true);
+        let over = at.over(x, y, 81, 14);
+        crate::widgets::text_cursor(over, true);
         if self.search.text.is_empty() && !self.focused {
-            gui.sprite("widget/text_field", x as f32, y as f32, 81.0, 14.0, WHITE);
+            let frame = if over { "widget/text_field_highlighted" } else { "widget/text_field" };
+            gui.sprite(frame, x as f32, y as f32, 81.0, 14.0, WHITE);
             let keep = self.opts.kept_texts;
             let hint = self.search_hint.get(gui, keep, search_hint_line);
             gui.text(queue, hint, (x + 4) as f32, (y + 3) as f32, WHITE, true, 0);
         } else {
             let blink = self.focused && (self.time / 6).is_multiple_of(2);
-            crate::widgets::draw_field_blink(gui, queue, &self.search, [x, y, 81, 14], self.focused, blink);
+            crate::widgets::draw_field_blink(gui, queue, &self.search, [x, y, 81, 14], self.focused || over, blink);
         }
     }
 
@@ -1889,8 +2003,7 @@ impl RecipeBook {
         }
     }
 
-    /// Tab column (§ 11.1): the chosen tab 2 px to the left, a bouncing tab scaled around its
-    /// middle row.
+    /// Tab column (§ 11.1): the chosen tab 2 px to the left, a bouncing tab scaled around its middle.
     fn draw_tabs(
         &self,
         gui: &mut Gui,
@@ -1900,11 +2013,12 @@ impl RecipeBook {
         now: f32,
         items: &mut Vec<Drawn>,
     ) {
-        for (x, y, t) in layout.tabs(view) {
+        for (x, y, t) in layout.tabs(&view.tabs) {
             let chosen = t == self.tab;
             let x = if chosen { x - 2 } else { x };
             let squeeze = bounce_squeeze(self.tab_anim[t] - now);
-            let scaled = |v: i32| (y + 12) as f32 + (v - y - 12) as f32 * squeeze;
+            let middle = y as f32 + 13.5;
+            let scaled = |v: i32| middle + (v as f32 - middle) * squeeze;
             let sprite = if chosen { "recipe_book/tab_selected" } else { "recipe_book/tab" };
             gui.sprite(sprite, x as f32, scaled(y), 35.0, 27.0 * squeeze, WHITE);
             let icons = tabs(self.book)[t].icons;
@@ -1960,12 +2074,20 @@ impl RecipeBook {
             let collection = view.listed[k];
             let any_craftable = self.collections[collection].recipes.iter().any(|id| self.craftable.contains(id));
             let background = slot_sprite(shown.len() > 1, any_craftable);
-            gui.sprite(background, scaled(x, px), scaled(y, py), 25.0 * squeeze, 25.0 * squeeze, WHITE);
+            let place = [scaled(x, px), scaled(y, py), 25.0 * squeeze, 25.0 * squeeze];
+            let [left, top, w, h] = place;
+            gui.sprite(background, left, top, w, h, WHITE);
+            let over = at.over(x, y, 25, 25);
+            if over {
+                gui.sprite("recipe_book/slot_highlight_back", left, top, w, h, WHITE);
+                hover.front = Some(place);
+                crate::widgets::button_cursor(true, true);
+            }
             let Some((stack, identical_display)) = self.button_stack(&shown, (self.time / 30) as usize, ctx) else {
                 continue;
             };
-            if at.over(x, y, 25, 25) {
-                self.hovered = narration::Hovered::Recipe(stack.clone(), shown.len() > 1);
+            if over {
+                self.hovered = narration::Hovered::Recipe(k % 20, stack.clone(), shown.len() > 1);
             }
             let scale = (squeeze, squeeze);
             if identical_display {
@@ -1974,9 +2096,15 @@ impl RecipeBook {
             } else {
                 items.push((stack.clone(), scaled(x + 4, px), scaled(y + 4, py), scale, false, Owner::Nobody));
             }
-            if self.overlay.is_none() && at.over(x, y, 25, 25) {
-                let tooltip = shared_cache::item_tooltip(&stack, it, ench, gui, crate::screens::advanced(), false);
-                hover.recipe_button = Some((tooltip, shown.len() > 1));
+            if over {
+                let advanced = crate::screens::advanced();
+                let tooltip = shared_cache::item_tooltip(&stack, it, ench, gui, advanced, false, true);
+                let more = if crate::input_mode::keyboard() {
+                    "gui.recipebook.moreRecipes.keyboard"
+                } else {
+                    "gui.recipebook.moreRecipes"
+                };
+                hover.recipe_button = Some((tooltip, (shown.len() > 1).then_some(more)));
             }
         }
     }
@@ -2040,6 +2168,7 @@ impl RecipeBook {
             gui.sprite(sprites[usize::from(hovered)], r.0 as f32, r.1 as f32, 12.0, 17.0, WHITE);
             crate::widgets::button_cursor(hovered, true);
             if hovered {
+                self.hovered = narration::Hovered::Arrow(key);
                 hover.widget = Some((vec![translated_line(gui, format!("gui.recipebook.{key}"))], r));
             }
         }
@@ -2082,11 +2211,16 @@ impl RecipeBook {
         gui.sprite("recipe_book/overlay_recipe", o.x as f32, o.y as f32, w, h, WHITE);
         let base = if self.book != 0 { "recipe_book/furnace_overlay" } else { "recipe_book/crafting_overlay" };
         for (i, &(id, craftable)) in o.recipes.iter().enumerate() {
-            let (x, y) = (o.x + 4 + 25 * (i as i32 % o.cols), o.y + 5 + 25 * (i as i32 / o.cols));
+            let (x, y, ..) = o.button(i);
             let state = if craftable { "" } else { "_disabled" };
-            let highlight = if at.over(x, y, 24, 24) { "_highlighted" } else { "" };
+            let over = at.over(x, y, 24, 24);
+            crate::widgets::button_cursor(over, true);
+            let highlight = if over { "_highlighted" } else { "" };
             gui.sprite(&format!("{base}{state}{highlight}"), x as f32, y as f32, 24.0, 24.0, WHITE);
             let Some((e, _)) = self.known_recipes.get(&id) else { continue };
+            if over && let Some(result) = ctx.resolve(e.display.result()).into_iter().next() {
+                self.hovered = narration::Hovered::Variant(i, result);
+            }
             for (column, row, display) in overlay_cells(&e.display) {
                 let stacks = ctx.resolve(display);
                 if stacks.is_empty() {
@@ -2100,8 +2234,8 @@ impl RecipeBook {
         self.flush_items(gui, queue, it, thumbnails);
     }
 
-    /// Tooltip of what the mouse is over, drawn last: a ghost slot, else a recipe button, else a
-    /// widget.
+    /// Tooltip of what the mouse or the keyboard is on, drawn last: a ghost slot, else a recipe button,
+    /// else a widget.
     fn draw_hover_tooltip(
         &mut self,
         gui: &mut Gui,
@@ -2116,12 +2250,11 @@ impl RecipeBook {
             Self::draw_stack_tooltip(gui, queue, it, ench, &s, at);
         } else if let Some((result, more_recipes)) = hover.recipe_button {
             let tooltip = ExtendedTooltip::refresh(&mut self.button_tooltip, result, more_recipes, gui, |lines| {
-                if more_recipes {
-                    lines.push(translated_line(gui, "gui.recipebook.moreRecipes"));
+                if let Some(more) = more_recipes {
+                    lines.push(translated_line(gui, more));
                 }
             });
-            // Recipe button: component tooltip (no gap under the name).
-            crate::screens::draw_text_tooltip(gui, queue, &tooltip.lines, tooltip.width, at.x, at.y);
+            crate::screens::draw_item_tooltip(gui, queue, tooltip, (at.x, at.y));
         } else if let Some((lines, r)) = hover.widget {
             crate::widgets::draw_tooltip(gui, queue, &lines, r, mouse);
         }
@@ -2145,7 +2278,7 @@ impl RecipeBook {
         }
     }
 
-    /// Ghost slot: component tooltip (no gap under the name), with the stack's style.
+    /// Ghost slot: same tooltip as a filled slot.
     fn draw_stack_tooltip(
         gui: &mut Gui,
         queue: &wgpu::Queue,
@@ -2154,9 +2287,8 @@ impl RecipeBook {
         s: &ItemStack,
         at: MouseAt,
     ) {
-        let tooltip = shared_cache::item_tooltip(s, it, ench, gui, crate::screens::advanced(), false);
-        let style = tooltip.style.as_deref();
-        crate::screens::draw_tooltip_ex(gui, queue, &tooltip.lines, tooltip.width, (at.x, at.y), false, style);
+        let tooltip = shared_cache::item_tooltip(s, it, ench, gui, crate::screens::advanced(), false, true);
+        crate::screens::draw_item_tooltip(gui, queue, &tooltip, (at.x, at.y));
     }
 
     /// Up-to-date layers then drawing of the pending items (x, y, scale, decorations).
@@ -2360,19 +2492,20 @@ mod tests {
         assert_eq!(sent(&peer).len(), 1);
     }
 
-    /// Enter / Space place the last recipe again without hiding the narrow book.
+    /// The repeat key places the last recipe again like a click on it: the narrow book goes away.
     #[test]
-    fn enter_in_narrow_mode_keeps_the_book_shown() {
+    fn repeat_in_narrow_mode_hides_the_book() {
         let Some((s, peer)) = link() else { return };
         let mut b = RecipeBook::new();
         b.settings[0] = (true, false);
         b.on_screen(Kind::Crafting);
         b.last_recipe = Some(5);
         let none = winit::keyboard::ModifiersState::empty();
-        let used = b.key(winit::keyboard::KeyCode::Enter, none, None, false, true, (Kind::Crafting, 2), false, &s.link);
+        let used = b.key(winit::keyboard::KeyCode::Enter, none, None, (false, true), true, 2, false, &s.link);
         assert_eq!((used, b.clicks), (true, 1));
-        assert!(b.visible && b.settings[0].0);
-        assert_eq!(sent(&peer).len(), 1, "placement only");
+        assert!(!b.visible);
+        let sent = sent(&peer);
+        assert_eq!((sent.len(), &sent[1]), (2, &settings_packet(&s, 0, false, false)), "placement, then the book closed");
     }
 
     /// The server opens the book: the screen follows at the tick and echoes the settings;
@@ -2392,7 +2525,7 @@ mod tests {
         b.follow_settings(&s.link);
         assert!(sent(&peer).is_empty(), "no change, nothing sent");
         let none = winit::keyboard::ModifiersState::empty();
-        let _ = b.key(winit::keyboard::KeyCode::Escape, none, None, false, true, (Kind::Furnace(0), 1), false, &s.link);
+        let _ = b.key(winit::keyboard::KeyCode::Escape, none, None, (false, false), true, 1, false, &s.link);
         assert!(!b.visible);
         assert_eq!(sent(&peer), vec![settings_packet(&s, 1, false, true)]);
     }
@@ -2408,7 +2541,7 @@ mod tests {
         b.on_screen(Kind::Player);
         b.focused = true;
         let none = winit::keyboard::ModifiersState::empty();
-        let _ = b.key(winit::keyboard::KeyCode::KeyW, none, Some("wood"), false, false, (Kind::Player, 0), false, &s.link);
+        let _ = b.key(winit::keyboard::KeyCode::KeyW, none, Some("wood"), (false, false), false, 0, false, &s.link);
         assert_eq!(b.search.value(), "wood");
         (b.tab, b.page, b.time) = (2, 1, 95);
         assert!(b.place(9, 1, false, &s.link), "first placement asked");
@@ -2432,9 +2565,9 @@ mod tests {
         b.focused = true;
         let none = winit::keyboard::ModifiersState::empty();
         let k = winit::keyboard::KeyCode::KeyE;
-        let _ = b.key(k, none, Some("Excited"), false, false, (Kind::Player, 0), false, &s.link);
+        let _ = b.key(k, none, Some("Excited"), (false, false), false, 0, false, &s.link);
         assert!(!b.pirate);
-        let _ = b.key(k, none, Some("ze"), false, false, (Kind::Player, 0), false, &s.link);
+        let _ = b.key(k, none, Some("ze"), (false, false), false, 0, false, &s.link);
         assert!(b.pirate);
     }
 

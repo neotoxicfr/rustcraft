@@ -134,9 +134,12 @@ impl Server {
         let g = f64::from(0.2f32);
         let grown = rc_physics::Aabb { min: b.min.map(|v| v - g), max: b.max.map(|v| v + g) };
         if grown.intersects(&tb) {
-            self.mob_attack(m, t);
+            // It goes back up whatever happens, but only bites what it sees.
             m.x.swoop = false;
-            self.mob_level_event(m, 1039, m.block_pos(), 0);
+            if self.line_of_sight(m, t) {
+                self.mob_attack(m, t);
+                self.mob_level_event(m, 1039, m.block_pos(), 0);
+            }
         } else if m.horizontal_collision || m.hurt_time > 0 {
             m.x.swoop = false;
         }
@@ -235,10 +238,11 @@ impl Server {
 
     /// Water 0.8, lava 0.5, air 0.91, no gravity.
     pub(crate) fn phantom_travel(&mut self, m: &mut Mob) {
-        let (speed, drag) = if m.in_water {
-            (0.02f32, f64::from(0.8f32))
-        } else if m.lava_height > 0.0 {
-            (0.02, 0.5)
+        // In two fluids, the one that slows the most.
+        let (speed, drag) = if m.lava_height > 0.0 {
+            (0.02f32, 0.5)
+        } else if m.in_water {
+            (0.02, f64::from(0.8f32))
         } else {
             (0.2, f64::from(0.91f32))
         };

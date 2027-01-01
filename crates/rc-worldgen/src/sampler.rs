@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
-use crate::density::{Axis, Metric, RoundKind, Unary, round_to_integer, squeeze};
-use crate::math::{clamp, floor_div, floor_mod, jmax, jmin, lerp, lerp3, signum};
+use crate::density::{Axis, Metric, RoundKind, Unary, corner_weights, round_to_integer, squeeze};
+use crate::math::{clamp, floor_div, floor_mod, jmax, jmin, lerp, signum};
 use crate::noise::{NoiseStack, Simplex};
 use crate::volume::Volume;
 
@@ -140,10 +140,7 @@ pub enum S {
     },
     Interpolated {
         input: Sid,
-        cxz: i32,
-        cy: i32,
-        ixz: f32,
-        iy: f32,
+        cell: [i32; 3],
     },
     SliceX(Sid, i32),
     SliceY(Sid, i32),
@@ -463,10 +460,15 @@ pub fn rows_hull(v: &Volume, buf: &[f32], need: impl Fn(f32) -> bool) -> Option<
     (lo < hi).then_some((lo as i32, hi as i32))
 }
 
+/// Is every row of `v` on a boundary of the mesh `cell`? They then read the corners as they are.
+fn rows_on_corners(v: &Volume, cell: i32) -> bool {
+    v.sty % cell == 0 && floor_mod(v.y0, cell) == 0
+}
+
 /// Rows to compute for a branch whose interpolated nodes have the mesh `cell` (0: none; −1: unknown,
 /// hence the whole volume). The start is brought back to a cell boundary (or to the bottom of the
-/// volume) so that interpolation there restarts from the same corner as in the whole volume. Block by
-/// block, one row more is taken above the last one: if that last row is on a cell boundary, the whole
+/// volume) so that interpolation there restarts from the same corner as in the whole volume. Unless
+/// every row is on a boundary, one row more is taken above the last one: if that last row is on a cell boundary, the whole
 /// volume interpolates it towards the corner above, which can make it NaN (infinite corner) or change
 /// the sign of a zero, and a volume ending on it has no such corner. A single row of a taller volume
 /// would take another interpolation path, hence the whole volume in that case.
@@ -480,7 +482,7 @@ pub fn snap_rows(v: &Volume, cell: i32, (mut r0, mut r1): (i32, i32)) -> (i32, i
     while r0 > 0 && floor_mod(v.by(r0), cell) != 0 {
         r0 -= 1;
     }
-    if v.sty == 1 && r1 < v.sy {
+    if !rows_on_corners(v, cell) && r1 < v.sy {
         r1 += 1;
     }
     if r1 - r0 == 1 && v.sy > 1 {
@@ -508,7 +510,7 @@ fn rows_of(full: &Volume, sub: &Volume, cell: i32) -> Option<usize> {
     if cell != 0 && sub.sy < full.sy {
         // Unknown mesh, another interpolation path, or no corner above the last row (see
         // [`snap_rows`]).
-        let last_row_cut = sub.sty == 1 && k + sub.sy < full.sy;
+        let last_row_cut = !rows_on_corners(sub, cell) && k + sub.sy < full.sy;
         if cell < 0 || sub.sy == 1 || last_row_cut {
             return None;
         }
@@ -915,12 +917,12 @@ impl Program {
     pub fn push(&mut self, s: S) -> Sid {
         let mut cell = match s {
             // Mesh of one row over another interpolation: its last row but one already reads the row
-            // cut by the volume. No 26.3 function does it: never cut.
-            S::Interpolated { cy, input, .. } if cy <= 1 && self.cell_of(input) != 0 => -1,
-            S::Interpolated { cy, .. } => cy.max(1),
+            // cut by the volume. No function of the game does it: never cut.
+            S::Interpolated { cell: [_, cy, _], input } if cy <= 1 && self.cell_of(input) != 0 => -1,
+            S::Interpolated { cell: [_, cy, _], .. } => cy.max(1),
             _ => 0,
         };
-        // Point and volume paths that differ: interpolation (lerp3 against accumulation),
+        // Point and volume paths that differ: interpolation (weights against steps),
         // noise with a scale that is not a power of 2 (spec generation-noise § 2.4).
         let pow2 = |k: f64| k == 0.0 || (k.is_normal() && k.to_bits() & ((1 << 52) - 1) == 0);
         let mut flags = match s {
@@ -1256,27 +1258,17 @@ impl Program {
                 self.value(functions[i], ctx, x, y, z)
             }
             S::Cache { id, input } => self.value_cached(*id, *input, ctx, x, y, z),
-            S::Interpolated { input, cxz, cy, .. } => {
-                let (kx, ky, kz) = (floor_mod(x, *cxz), floor_mod(y, *cy), floor_mod(z, *cxz));
+            S::Interpolated { input, cell: [cx, cy, cz] } => {
+                let (kx, ky, kz) = (floor_mod(x, *cx), floor_mod(y, *cy), floor_mod(z, *cz));
                 if kx == 0 && ky == 0 && kz == 0 {
                     return self.value(*input, ctx, x, y, z);
                 }
-                let v = Volume::stepped(2, 2, 2, x - kx, y - ky, z - kz, *cxz, *cy, *cxz);
+                let v = Volume::stepped(2, 2, 2, x - kx, y - ky, z - kz, *cx, *cy, *cz);
                 let mut b = ctx.take(8);
                 self.volume(*input, ctx, &mut b, &v);
-                let r = lerp3(
-                    kx as f32 / *cxz as f32,
-                    ky as f32 / *cy as f32,
-                    kz as f32 / *cxz as f32,
-                    b[v.index(0, 0, 0)],
-                    b[v.index(1, 0, 0)],
-                    b[v.index(0, 1, 0)],
-                    b[v.index(1, 1, 0)],
-                    b[v.index(0, 0, 1)],
-                    b[v.index(1, 0, 1)],
-                    b[v.index(0, 1, 1)],
-                    b[v.index(1, 1, 1)],
-                );
+                let along_x = |y, z| weighted(kx, *cx, b[v.index(0, y, z)], b[v.index(1, y, z)]);
+                let along_z = |y| weighted(kz, *cz, along_x(y, 0), along_x(y, 1));
+                let r = weighted(ky, *cy, along_z(0), along_z(1));
                 ctx.give(b);
                 r
             }
@@ -1833,22 +1825,20 @@ impl Program {
                 }
             }
             S::Cache { id, input } => self.volume_cached(*id, *input, ctx, out, v),
-            S::Interpolated { input, cxz, cy, ixz, iy } => {
-                let (cxz, cy) = (*cxz, *cy);
-                if (v.stx == cxz || v.sx == 1)
-                    && (v.sty == cy || v.sy == 1)
-                    && (v.stz == cxz || v.sz == 1)
-                    && floor_mod(v.x0, cxz) == 0
-                    && floor_mod(v.y0, cy) == 0
-                    && floor_mod(v.z0, cxz) == 0
-                {
-                    self.volume(*input, ctx, out, v);
-                } else if v.stx == 1 && v.sty == 1 && v.stz == 1 {
-                    self.interpolate_blocks(*input, cxz, cy, *ixz, *iy, ctx, out, v);
+            S::Interpolated { input, cell } => {
+                let plans = [
+                    AxisPlan::new((v.x0, v.sx, v.stx), cell[0]),
+                    AxisPlan::new((v.y0, v.sy, v.sty), cell[1]),
+                    AxisPlan::new((v.z0, v.sz, v.stz), cell[2]),
+                ];
+                if let [Some(x), Some(y), Some(z)] = plans {
+                    self.interpolate(*input, [x, y, z], ctx, out, v);
                 } else {
-                    let bv = Volume::new(v.sx * v.stx, v.sy * v.sty, v.sz * v.stz, v.x0, v.y0, v.z0);
+                    // Points between the blocks the cells can give: every block of the box, then those.
+                    let span = |size: i32, step: i32| (size - 1) * step + 1;
+                    let bv = Volume::new(span(v.sx, v.stx), span(v.sy, v.sty), span(v.sz, v.stz), v.x0, v.y0, v.z0);
                     let mut bb = ctx.take(bv.size());
-                    self.interpolate_blocks(*input, cxz, cy, *ixz, *iy, ctx, &mut bb, &bv);
+                    self.volume(s, ctx, &mut bb, &bv);
                     for z in 0..v.sz {
                         for x in 0..v.sx {
                             for y in 0..v.sy {
@@ -2039,85 +2029,151 @@ impl Program {
         ctx.give(rb);
     }
 
-    /// Cell-wise interpolation of a volume of step 1 (§ 3.8).
-    #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::explicit_counter_loop)]
-    fn interpolate_blocks(
-        &self,
-        input: Sid,
-        cxz: i32,
-        cy: i32,
-        ixz: f32,
-        iy: f32,
-        ctx: &mut Ctx,
-        out: &mut [f32],
-        v: &Volume,
-    ) {
-        let (mncx, mncy, mncz) = (floor_div(v.x0, cxz), floor_div(v.y0, cy), floor_div(v.z0, cxz));
-        let (mxcx, mxcy, mxcz) = (floor_div(v.max_x(), cxz), floor_div(v.max_y(), cy), floor_div(v.max_z(), cxz));
-        let (ncx, ncy, ncz) = (mxcx - mncx + 1, mxcy - mncy + 1, mxcz - mncz + 1);
+    /// Cell-wise interpolation of a volume (§ 3.8): along x, then z, then y.
+    #[allow(clippy::needless_range_loop)]
+    fn interpolate(&self, input: Sid, plans: [AxisPlan; 3], ctx: &mut Ctx, out: &mut [f32], v: &Volume) {
+        let [px, py, pz] = plans;
+        if px.exact && py.exact && pz.exact {
+            self.volume(input, ctx, out, v);
+            return;
+        }
         let cv = Volume::stepped(
-            if floor_mod(v.max_x(), cxz) == 0 { ncx } else { ncx + 1 },
-            if floor_mod(v.max_y(), cy) == 0 { ncy } else { ncy + 1 },
-            if floor_mod(v.max_z(), cxz) == 0 { ncz } else { ncz + 1 },
-            mncx * cxz,
-            mncy * cy,
-            mncz * cxz,
-            cxz,
-            cy,
-            cxz,
+            px.samples,
+            py.samples,
+            pz.samples,
+            px.first_sample,
+            py.first_sample,
+            pz.first_sample,
+            px.sample_step,
+            py.sample_step,
+            pz.sample_step,
         );
         let mut cb = ctx.take(cv.size());
         self.volume(input, ctx, &mut cb, &cv);
-        for cz in 0..ncz {
-            let nz = (cz + 1).min(cv.sz - 1);
-            for cx in 0..ncx {
-                let nx = (cx + 1).min(cv.sx - 1);
-                let mut v000 = cb[cv.index(cx, 0, cz)];
-                let mut v100 = cb[cv.index(nx, 0, cz)];
-                let mut v001 = cb[cv.index(cx, 0, nz)];
-                let mut v101 = cb[cv.index(nx, 0, nz)];
-                for cyy in 0..ncy {
-                    let ny = (cyy + 1).min(cv.sy - 1);
-                    let v010 = cb[cv.index(cx, ny, cz)];
-                    let v110 = cb[cv.index(nx, ny, cz)];
-                    let v011 = cb[cv.index(cx, ny, nz)];
-                    let v111 = cb[cv.index(nx, ny, nz)];
-                    let ox = cv.bx(cx) - v.x0;
-                    let oy = cv.by(cyy) - v.y0;
-                    let oz = cv.bz(cz) - v.z0;
-                    let (x0, y0, z0) = (0.max(-ox), 0.max(-oy), 0.max(-oz));
-                    let x1 = cxz.min(v.sx - ox) - 1;
-                    let y1 = cy.min(v.sy - oy) - 1;
-                    let z1 = cxz.min(v.sz - oz) - 1;
-                    for z in z0..=z1 {
-                        let az = z as f32 * ixz;
-                        let v00 = lerp(az, v000, v001);
-                        let v01 = lerp(az, v010, v011);
-                        let v10 = lerp(az, v100, v101);
-                        let v11 = lerp(az, v110, v111);
-                        for x in x0..=x1 {
-                            let ax = x as f32 * ixz;
-                            let lo = lerp(ax, v00, v10);
-                            let hi = lerp(ax, v01, v11);
-                            let step = (hi - lo) * iy;
-                            let mut val = lo + step * y0 as f32;
-                            let mut at = v.index(ox + x, oy + y0, oz + z);
-                            for _ in y0..=y1 {
-                                out[at] = val;
-                                at += 1;
-                                val += step;
+        let (y_inverse, z_inverse) = (1.0 / py.cell as f32, 1.0 / pz.cell as f32);
+        // Corners read per axis (an exact axis has no second one), and corner rows of a cell.
+        let corners = |p: &AxisPlan| if p.exact { 1 } else { 2 };
+        let (nx, ny, nz) = (corners(&px), corners(&py), corners(&pz));
+        for cz in 0..pz.cells {
+            let (oz, zs) = pz.outputs(cz, v.sz);
+            for cx in 0..px.cells {
+                let (ox, xs) = px.outputs(cx, v.sx);
+                // Columns of corners, [x][z].
+                let mut columns = [[0; 2]; 2];
+                for (i, column) in columns.iter_mut().enumerate().take(nx) {
+                    for (k, at) in column.iter_mut().enumerate().take(nz) {
+                        let (x, z) = ((cx + i as i32).min(cv.sx - 1), (cz + k as i32).min(cv.sz - 1));
+                        *at = cv.index(x, 0, z);
+                    }
+                }
+                for cy in 0..py.cells {
+                    let (oy, ys) = py.outputs(cy, v.sy);
+                    let rows = [cy, (cy + 1).min(cv.sy - 1)];
+                    for x in xs.clone() {
+                        let (near_x, far_x) = corner_weights(x, px.cell);
+                        // Values at the corners in (y, z), [z][y].
+                        let mut at_x = [[0.0f32; 2]; 2];
+                        for k in 0..nz {
+                            for j in 0..ny {
+                                let near = cb[columns[0][k] + rows[j] as usize];
+                                at_x[k][j] =
+                                    if px.exact { near } else { near_x * near + far_x * cb[columns[1][k] + rows[j] as usize] };
+                            }
+                        }
+                        for z in zs.clone() {
+                            let mut at_z = at_x[0];
+                            if !pz.exact && py.exact {
+                                at_z[0] = at_x[0][0] + (at_x[1][0] - at_x[0][0]) * z_inverse * z as f32;
+                            } else if !pz.exact {
+                                let (near_z, far_z) = corner_weights(z, pz.cell);
+                                at_z = std::array::from_fn(|j| near_z * at_x[0][j] + far_z * at_x[1][j]);
+                            }
+                            let at = v.index(ox + x, oy + ys.start, oz + z);
+                            let dst = &mut out[at..at + ys.len()];
+                            if py.exact {
+                                dst.fill(at_z[0]);
+                            } else {
+                                let step = (at_z[1] - at_z[0]) * y_inverse;
+                                for (d, y) in dst.iter_mut().zip(ys.clone()) {
+                                    *d = at_z[0] + step * y as f32;
+                                }
                             }
                         }
                     }
-                    v000 = v010;
-                    v100 = v110;
-                    v001 = v011;
-                    v101 = v111;
                 }
             }
         }
         ctx.give(cb);
+    }
+}
+
+/// Value at position `k` of a cell of size `cell` between two corners, by their weights.
+#[inline]
+fn weighted(k: i32, cell: i32, near: f32, far: f32) -> f32 {
+    let (near_weight, far_weight) = corner_weights(k, cell);
+    near_weight * near + far_weight * far
+}
+
+/// How the points of a volume along one axis read an interpolation (§ 3.8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AxisPlan {
+    /// The points are all corners: read as they are.
+    exact: bool,
+    /// Points where the input is read: how many, the block of the first, the blocks between two.
+    samples: i32,
+    first_sample: i32,
+    sample_step: i32,
+    /// Cells the points fall in; the first one starts at point `first_output` (before the volume if
+    /// negative), each holds `cell` points.
+    cells: i32,
+    first_output: i32,
+    cell: i32,
+}
+
+impl AxisPlan {
+    /// Plan of `size` points from block `first`, `step` apart, for cells of `cell` blocks; `None` if
+    /// some points fall neither on a corner nor on a whole fraction of a cell.
+    fn new((first, size, step): (i32, i32, i32), cell: i32) -> Option<AxisPlan> {
+        let step = if size == 1 { cell } else { step };
+        let last = first + (size - 1) * step;
+        if step % cell == 0 && floor_mod(first, cell) == 0 {
+            return Some(AxisPlan {
+                exact: true,
+                samples: size,
+                first_sample: first,
+                sample_step: step,
+                cells: size,
+                first_output: 0,
+                cell: 1,
+            });
+        }
+        if cell % step != 0 {
+            return None;
+        }
+        let (first_cell, last_cell) = (floor_div(first, cell), floor_div(last, cell));
+        let cells = last_cell - first_cell + 1;
+        let before = first_cell * cell - first;
+        let (first_output, points) = match (size, step) {
+            (1, _) => (before, cell),
+            _ if before % step != 0 => return None,
+            _ => (before / step, cell / step),
+        };
+        Some(AxisPlan {
+            exact: false,
+            samples: if floor_mod(last, cell) == 0 { cells } else { cells + 1 },
+            first_sample: first_cell * cell,
+            sample_step: cell,
+            cells,
+            first_output,
+            cell: points,
+        })
+    }
+
+    /// Index of the point where cell `cell` starts, and the positions in it that the volume, of
+    /// `size` points, holds.
+    fn outputs(&self, cell: i32, size: i32) -> (i32, std::ops::Range<i32>) {
+        let start = self.first_output + cell * self.cell;
+        (start, (-start).max(0)..self.cell.min(size - start))
     }
 }
 
@@ -2142,7 +2198,7 @@ mod tests {
     }
 
     fn interpolated(p: &mut Program, input: Sid, cy: i32) -> Sid {
-        p.push(S::Interpolated { input, cxz: 4, cy, ixz: 0.25, iy: 1.0 / cy as f32 })
+        p.push(S::Interpolated { input, cell: [4, cy, 4] })
     }
 
     fn volume(p: &Program, s: Sid, ctx: &mut Ctx, v: &Volume) -> Vec<f32> {
@@ -2166,9 +2222,9 @@ mod tests {
             let input = infinite_from_4(p);
             interpolated(p, input, 2)
         };
-        let mesh_of_one_row: Branch = |p| {
+        let mesh_of_4: Branch = |p| {
             let input = infinite_from_4(p);
-            interpolated(p, input, 1)
+            interpolated(p, input, 4)
         };
         let two_meshes: Branch = |p| {
             let input = infinite_from_4(p);
@@ -2176,18 +2232,18 @@ mod tests {
             let (a, b) = (interpolated(p, input, 2), interpolated(p, finite, 5));
             p.push(S::Add(a, b))
         };
-        // Row 1 reads the corner at row 2, itself interpolated towards the corner at row 4.
+        // Row 0 reads the corner at row 3, itself interpolated towards the corner at row 4.
         let mesh_over_a_mesh: Branch = |p| {
             let input = infinite_from_4(p);
             let inner = interpolated(p, input, 2);
-            interpolated(p, inner, 1)
+            interpolated(p, inner, 3)
         };
         for (label, branch, last_y, (height, step)) in [
             ("mesh of 2", one_mesh, 2, (4, 1)),
-            ("mesh of 2, one row out of two", one_mesh, 2, (4, 2)),
-            ("mesh of 1", mesh_of_one_row, 3, (8, 1)),
+            // (Rows that all sit on the corners of a mesh are read as they are, without the corner above.)
+            ("mesh of 4, one row out of two", mesh_of_4, 0, (4, 2)),
             ("meshes of 2 and 5", two_meshes, 2, (8, 1)),
-            ("mesh of 1 over a mesh of 2", mesh_over_a_mesh, 1, (8, 1)),
+            ("mesh of 3 over a mesh of 2", mesh_over_a_mesh, 0, (8, 1)),
         ] {
             let mut p = Program::default();
             let inside = branch(&mut p);

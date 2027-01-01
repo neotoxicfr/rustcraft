@@ -28,7 +28,7 @@ const VISITS: u32 = 2_000;
 
 fn server_tick(p: &mut Probe) {
     p.s.game_tick();
-    p.s.lan_tick();
+    p.s.lan_guests_tick();
     p.s.tick += 1;
     // Emptied in place: collecting them would put the bench's own vector into the count.
     p.session.events.try_iter().for_each(drop);

@@ -1,0 +1,9 @@
+# No damage from fire once the rule says so.
+region 4 -61 4 12 -54 12
+gamerule fire_damage false
+setblock 8 -61 8 minecraft:lava
+setblock 8 -60 8 minecraft:lava
+tp AgentS6 8.5 -60 8.5
+tick 30
+gamerule fire_damage true
+tick 5

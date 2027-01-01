@@ -185,8 +185,40 @@ pub struct Speleothem {
     pub r3: f32,
 }
 
+/// Sides of a cave a cluster grows from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClusterSides {
+    Both,
+    Floor,
+    Ceiling,
+}
+
+/// Placement options of a cluster: the sides, the base cell marked "attached", water accepted.
+fn cluster_options(j: &Json) -> Result<(ClusterSides, bool, bool), Error> {
+    let Some(o) = j.get("placement_options").filter(|o| **o != Json::Null) else {
+        return Ok((ClusterSides::Both, false, true));
+    };
+    let sides = match o.get("placement_mode").and_then(Json::as_str) {
+        Some("floor_and_ceiling") => ClusterSides::Both,
+        Some("floor_only") => ClusterSides::Floor,
+        Some("ceiling_only") => ClusterSides::Ceiling,
+        _ => return Err(bad("placement_mode")),
+    };
+    let attached = match o.get("base_block_transformer").and_then(Json::as_str) {
+        Some("none") => false,
+        Some("set_attached") => true,
+        _ => return Err(bad("base_block_transformer")),
+    };
+    Ok((sides, attached, get_bool(o, "allow_water_placement")?))
+}
+
 #[derive(Debug, Clone)]
 pub struct SpeleothemCluster {
+    pub sides: ClusterSides,
+    /// The cell that holds a column is marked "attached".
+    pub attached: bool,
+    /// Columns grow in water as in air.
+    pub in_water: bool,
     pub base: State,
     pub pointed: BlockId,
     pub replaceable: Blockset,
@@ -203,8 +235,31 @@ pub struct SpeleothemCluster {
     pub max_center: i32,
 }
 
+/// Crack in the ice: columns carved around a winding line, with water at the bottom.
 #[derive(Debug, Clone)]
-pub struct LargeDripstone {
+pub struct Crevasse {
+    pub max_width: i32,
+    pub max_length: i32,
+    /// Fewest columns of a crack.
+    pub min_footprint: i32,
+    /// Heights searched for the surface, along the line and around it.
+    pub cursor_search: i32,
+    pub column_search: i32,
+    pub twistiness: f32,
+    pub tapering: f32,
+    pub turn_factor: f32,
+    pub carve_depth: IntP,
+    pub fill_depth: IntP,
+    pub surface: Provider,
+    pub fill: Provider,
+    pub carvable: Pred,
+    /// Neighbours that hold the fluid back; the others are sealed.
+    pub barrier: Pred,
+}
+
+#[derive(Debug, Clone)]
+pub struct LargeSpeleothem {
+    pub base: BlockId,
     pub replaceable: Blockset,
     pub search_range: i32,
     pub column_radius: IntP,
@@ -265,6 +320,7 @@ pub enum Feature {
     Bamboo(f32),
     BlueIce,
     Iceberg(State),
+    Crevasse(Box<Crevasse>),
     Spike {
         state: State,
         can_place_on: Pred,
@@ -277,7 +333,7 @@ pub enum Feature {
     FallenTree(Box<FallenTree>),
     Speleothem(Box<Speleothem>),
     SpeleothemCluster(Box<SpeleothemCluster>),
-    LargeDripstone(Box<LargeDripstone>),
+    LargeSpeleothem(Box<LargeSpeleothem>),
     BlockBlob {
         state: State,
         can_place_on: Pred,
@@ -535,20 +591,17 @@ impl Registry {
                 let st = j.get("state").ok_or_else(|| bad("state"))?;
                 let name =
                     st.get("id").and_then(Json::as_str).ok_or_else(|| bad("fluid"))?;
-                let (block, flowing) = match name.strip_prefix("minecraft:").unwrap_or(name) {
-                    "water" => ("water", false),
-                    "flowing_water" => ("water", true),
-                    "lava" => ("lava", false),
-                    "flowing_lava" => ("lava", true),
+                let block = match name.strip_prefix("minecraft:").unwrap_or(name) {
+                    n @ ("water" | "lava") => n,
                     x => return Err(bad(format!("source fluid {x}"))),
                 };
                 let bid = b.block_id(block).ok_or_else(|| bad("fluid"))?;
-                // Level of the block for the fluid state: a source is 0 whatever its properties. A
-                // flowing fluid is of amount 1 and falling unless its properties say otherwise.
+                // Level of the block for the fluid state: a source is 0 whatever its amount, a full
+                // flowing one falls. A source of amount 8 unless the properties say otherwise.
                 let property = |k: &str| st.get("properties").and_then(|p| p.get(k)).and_then(Json::as_str);
-                let amount = ["1", "2", "3", "4", "5", "6", "7", "8"].iter().position(|v| property("level") == Some(v));
-                let falling = if property("falling") == Some("false") { 0 } else { 8 };
-                let level = if flowing { 7 - amount.unwrap_or(0) as i32 + falling } else { 0 };
+                let amount = ["1", "2", "3", "4", "5", "6", "7"].iter().position(|v| property("level") == Some(v));
+                let flowing = property("source") == Some("false");
+                let level = if flowing { amount.map_or(8, |i| 7 - i as i32) } else { 0 };
                 Feature::Spring(Box::new(Spring {
                     state: b.with_int(b.default_state(bid), b.prop("level").ok_or_else(|| bad("level"))?, level),
                     requires_below: opt_bool(j, "requires_block_below", true)?,
@@ -647,6 +700,25 @@ impl Registry {
             "vines" => Feature::Vines,
             "bamboo" => Feature::Bamboo(chance(j, "probability")?),
             "blue_ice" => Feature::BlueIce,
+            "crevasse" => {
+                let state = |k: &str, c: &mut ParseCtx| Provider::parse(j.get(k).ok_or_else(|| bad(k.to_owned()))?, c);
+                Feature::Crevasse(Box::new(Crevasse {
+                    max_width: i32_in(j, "max_width", 2, 8)?,
+                    max_length: i32_in(j, "max_length", 4, 16)?,
+                    min_footprint: i32_in(j, "min_footprint", 1, 32)?,
+                    cursor_search: i32_in(j, "cursor_surface_search_range", 1, i32::MAX)?,
+                    column_search: i32_in(j, "column_surface_search_range", 1, i32::MAX)?,
+                    twistiness: within("twistiness", get_f32(j, "twistiness"), 0.0..=16.0)?,
+                    tapering: chance(j, "tapering")?,
+                    turn_factor: chance(j, "turn_factor")?,
+                    carve_depth: IntP::field(j, "carve_depth", 1, i32::MAX)?,
+                    fill_depth: IntP::field(j, "fill_depth", 1, i32::MAX)?,
+                    surface: state("surface_block", c)?,
+                    fill: state("fill_block", c)?,
+                    carvable: pred("carvable_blocks", c)?,
+                    barrier: pred("acceptable_barrier", c)?,
+                }))
+            }
             "iceberg" => Feature::Iceberg(b.parse_state(j.get("state").ok_or_else(|| bad("state"))?)?),
             "spike" => Feature::Spike {
                 state: b.parse_state(j.get("state").ok_or_else(|| bad("state"))?)?,
@@ -673,23 +745,30 @@ impl Registry {
                 r2: opt_chance(j, "chance_of_spread_radius2", 0.5)?,
                 r3: opt_chance(j, "chance_of_spread_radius3", 0.5)?,
             })),
-            "speleothem_cluster" => Feature::SpeleothemCluster(Box::new(SpeleothemCluster {
-                base: b.parse_state(j.get("base_block").ok_or_else(|| bad("base_block"))?)?,
-                pointed: b.block(b.parse_state(j.get("pointed_block").ok_or_else(|| bad("pointed_block"))?)?),
-                replaceable: block_set("replaceable_blocks")?,
-                search_range: i32_in(j, "floor_to_ceiling_search_range", 1, 512)?,
-                height: IntP::field(j, "height", 1, 128)?,
-                radius: IntP::field(j, "radius", 1, 128)?,
-                max_diff: i32_in(j, "max_stalagmite_stalactite_height_diff", 0, 64)?,
-                height_deviation: i32_in(j, "height_deviation", 1, 64)?,
-                layer_thickness: IntP::field(j, "speleothem_block_layer_thickness", 0, 128)?,
-                density: FloatP::field(j, "density", 0.0, 2.0)?,
-                wetness: FloatP::field(j, "wetness", 0.0, 2.0)?,
-                chance_at_max: chance(j, "chance_of_speleothem_at_max_distance_from_center")?,
-                max_edge: i32_in(j, "max_distance_from_edge_affecting_chance_of_speleothem", 1, 64)?,
-                max_center: i32_in(j, "max_distance_from_center_affecting_height_bias", 1, 64)?,
-            })),
-            "large_dripstone" => Feature::LargeDripstone(Box::new(LargeDripstone {
+            "speleothem_cluster" => {
+                let (sides, attached, in_water) = cluster_options(j)?;
+                Feature::SpeleothemCluster(Box::new(SpeleothemCluster {
+                    sides,
+                    attached,
+                    in_water,
+                    base: b.parse_state(j.get("base_block").ok_or_else(|| bad("base_block"))?)?,
+                    pointed: b.block(b.parse_state(j.get("pointed_block").ok_or_else(|| bad("pointed_block"))?)?),
+                    replaceable: block_set("replaceable_blocks")?,
+                    search_range: i32_in(j, "floor_to_ceiling_search_range", 1, 512)?,
+                    height: IntP::field(j, "height", 1, 128)?,
+                    radius: IntP::field(j, "radius", 1, 128)?,
+                    max_diff: i32_in(j, "max_stalagmite_stalactite_height_diff", 0, 64)?,
+                    height_deviation: i32_in(j, "height_deviation", 1, 64)?,
+                    layer_thickness: IntP::field(j, "speleothem_block_layer_thickness", 0, 128)?,
+                    density: FloatP::field(j, "density", 0.0, 2.0)?,
+                    wetness: FloatP::field(j, "wetness", 0.0, 2.0)?,
+                    chance_at_max: chance(j, "chance_of_speleothem_at_max_distance_from_center")?,
+                    max_edge: i32_in(j, "max_distance_from_edge_affecting_chance_of_speleothem", 1, 64)?,
+                    max_center: i32_in(j, "max_distance_from_center_affecting_height_bias", 1, 64)?,
+                }))
+            }
+            "large_speleothem" => Feature::LargeSpeleothem(Box::new(LargeSpeleothem {
+                base: b.block(b.parse_state(j.get("base_block").ok_or_else(|| bad("base_block"))?)?),
                 replaceable: block_set("replaceable_blocks")?,
                 search_range: within(
                     "floor_to_ceiling_search_range",
@@ -843,6 +922,7 @@ pub fn place_feature(cx: &mut Ctx, id: FeatureId, rng: &mut DecoRng, p: [i32; 3]
         Feature::Bamboo(prob) => crate::feature_veg::bamboo(cx, *prob, rng, p),
         Feature::BlueIce => crate::feature_ice::blue_ice(cx, rng, p),
         Feature::Iceberg(s) => crate::feature_ice::iceberg(cx, *s, rng, p),
+        Feature::Crevasse(c) => crate::feature_ice::crevasse(cx, c, rng, p),
         Feature::Spike { state, can_place_on, can_replace } => {
             crate::feature_ice::spike(cx, *state, can_place_on, can_replace, rng, p)
         }
@@ -853,7 +933,7 @@ pub fn place_feature(cx: &mut Ctx, id: FeatureId, rng: &mut DecoRng, p: [i32; 3]
         Feature::FallenTree(t) => crate::tree::place_fallen(cx, t, rng, p),
         Feature::Speleothem(s) => crate::feature_cave::speleothem(cx, s, rng, p),
         Feature::SpeleothemCluster(s) => crate::feature_cave::speleothem_cluster(cx, s, rng, p),
-        Feature::LargeDripstone(s) => crate::feature_cave::large_dripstone(cx, s, rng, p),
+        Feature::LargeSpeleothem(s) => crate::feature_cave::large_speleothem(cx, s, rng, p),
         Feature::BlockBlob { state, can_place_on } => crate::feature_veg::block_blob(cx, *state, can_place_on, rng, p),
         Feature::SculkPatch(c) => crate::feature_sculk::sculk_patch(cx, c, rng, p),
         Feature::Template(t) => crate::feature_templ::place_template_feature(cx, t, rng, p),

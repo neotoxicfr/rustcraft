@@ -10,8 +10,8 @@ use crate::decor_region::{DecoChunk, Region, add};
 
 fn blocks(prop_idx: bool) -> Option<Blocks> {
     let jar = rc_testdata::need(
-        rc_data::locate("26.3").ok().map(|i| i.client_jar).filter(|p| p.is_file()),
-        "jar client 26.3",
+        rc_data::locate(rc_data::game::VERSION).ok().map(|i| i.client_jar).filter(|p| p.is_file()),
+        "client jar",
     )?;
     let v = rc_testdata::version_data()?;
     let data = DecorData::from_jar(&jar).expect("decoration data");
@@ -85,15 +85,22 @@ fn fnv(values: impl IntoIterator<Item = u64>) -> u64 {
     h
 }
 
-/// Expected fingerprints on the 26.3 data (taken on the by-name path, equal to the new one), checked
-/// on Windows only, like every stored fingerprint; the paths are compared with each other everywhere.
-const PROP_FNV: u64 = 0xfd0f_9720_3d92_646b;
+/// Expected fingerprints (taken on the by-name path, equal to the new one), checked on Windows only,
+/// like every stored fingerprint; the paths are compared with each other everywhere. Both were taken
+/// again for the blocks of 26.4.1: on those of 26.3 this code still gives the former values,
+/// 0xfd0f_9720_3d92_646b and 0x5d43_f00d_b4c5_1667.
+const PROP_FNV: u64 = 0x6b85_44a4_de81_2901;
 /// G6-F23: the "up" face of the vines reads the top face of the block above (fidelity); only
 /// this line changed the fingerprint from 0x1c92_9594_7b38_ddba to 0x874a_f273_dc0c_34f2. Then the
 /// walls read the face of their neighbour that touches them, not the opposite one (fidelity), which
 /// alone gives 0x6bff_ecbe_dedc_7129. Then a multiface block losing its last face becomes air
-/// (fidelity): the value below, the former one comes back without that rule (measured).
-const SHAPE_FNV: u64 = 0x5d43_f00d_b4c5_1667;
+/// (fidelity): the former one comes back without that rule (measured). Then the mushrooms of 26.4.1,
+/// which hold on any block that holds their centre: with the former rule 0xeb4a_6412_09fe_03ab comes back
+/// (measured). Then the pale moss carpet, which had no rule at all, and the faces two boxes cover together
+/// (the back of a stair, which holds a lichen): 0xbf2f_62d8_98c0_1f53 comes back without both (measured).
+/// Then the crops, which have no light while a chunk is generated: 0x9239_9224_0d5a_a403 without them (measured).
+/// Then the chests, whose halves come apart or join: 0x030c_aebf_9802_5313 comes back without it (measured).
+const SHAPE_FNV: u64 = 0xf634_15aa_9c01_2517;
 
 /// All the index-based reads and writes of a state, for every property (and an absent one).
 fn prop_results(b: &Blocks) -> Vec<u64> {

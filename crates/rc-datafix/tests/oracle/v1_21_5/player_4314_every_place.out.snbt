@@ -39,22 +39,23 @@
         {
             count: 1,
             Slot: 2b,
-            components: {"minecraft:consumable": {consume_seconds: 2.0f, animation: "trident"}},
+            components: {
+                "minecraft:consumable": {consume_seconds: 2.0f, animation: "trident", sound: "minecraft:entity.generic.eat"}
+            },
             id: "minecraft:trident"
         },
         {
             count: 1,
             Slot: 3b,
-            components: {"minecraft:consumable": {animation: "eat"}},
+            components: {"minecraft:consumable": {animation: "eat", sound: "minecraft:entity.generic.eat"}},
             id: "minecraft:stone"
         },
         {
             count: 1,
             Slot: 4b,
             components: {
-                consumable: {animation: "spear"},
                 "!minecraft:consumable": {animation: "spear"},
-                "minecraft:consumable": {}
+                "minecraft:consumable": {sound: "minecraft:entity.generic.eat"}
             },
             id: "minecraft:stone"
         }

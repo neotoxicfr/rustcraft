@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use rc_client::Event;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::play::SoundRef;
 
 use super::weapons::USE_DURATION;
 use crate::blocks::probe::Probe;
@@ -20,7 +20,7 @@ const BLOCK: [i32; 3] = [4, -61, 4];
 const TOP: [f32; 3] = [0.5, 1.0, 0.5];
 
 fn open(tag: &str) -> (Probe, PathBuf) {
-    let data = Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-weapons-{tag}-{}", std::process::id())));
     let mut w = crate::newworld::NewWorld::new("weapons");
     w.preset = crate::newworld::Preset::Flat;
@@ -129,7 +129,7 @@ fn a_bow_taking_the_place_of_the_item_in_use_does_not_shoot() {
     assert!(p.s.life.vit.using.is_some(), "use not started");
     p.s.slots[slot] = Some(stack("minecraft:bow", 1));
     assert!(!p.s.proj_release(), "release handled as the bow's");
-    p.s.on_hand_action(5);
+    p.s.on_hand_action(6);
     assert!(p.s.life.vit.using.is_none(), "use not ended");
     assert!(p.s.proj.list.is_empty(), "arrow shot by a bow never drawn");
     assert_eq!(p.s.slots[9].as_ref().map(|s| s.count), Some(5));

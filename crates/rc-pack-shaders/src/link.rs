@@ -118,9 +118,16 @@ fn resources(pipeline: &Pipeline, vertex: &Module, fragment: &Module) -> Result<
             Kind::Texture(DIMENSION_1D | DIMENSION_3D) | Kind::Unsupported => false,
             Kind::Texture(DIMENSION_BUFFER) => matches!(given.kind, ResourceKind::TexelBuffer(_)),
             Kind::Texture(_) => given.kind == ResourceKind::Texture,
+            Kind::Attachment(_) => given.kind == ResourceKind::InputAttachment,
         };
         if !fits {
             return Err(format!("{name}: {:?} instead of {:?}", resource.kind, given.kind));
+        }
+        if let Kind::Attachment(index) = resource.kind {
+            let index = index.ok_or_else(|| format!("{name}: no index of attachment"))?;
+            if pipeline.inputs.get(index as usize) != Some(&true) {
+                return Err(format!("{name}: the pass gives no attachment {index} to read"));
+            }
         }
     }
     Ok(())

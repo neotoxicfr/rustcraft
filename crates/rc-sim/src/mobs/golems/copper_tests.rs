@@ -28,7 +28,7 @@ struct World {
 }
 
 fn world(tag: &str) -> World {
-    let data = Arc::new(rc_testdata::version_data().expect("26.3 data cache missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("game data cache missing"));
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-coppergolem-{tag}-{}", std::process::id())));
     let mut w = crate::newworld::NewWorld::new(tag);
     w.seed = 7;
@@ -63,16 +63,15 @@ impl World {
     }
 
     fn put(&mut self, at: P, slot: usize, n: i32) {
-        let half = Half::Here(at);
-        let mut items = self.p.s.half_items(&half);
+        let mut items = self.p.s.half_items(at);
         items[slot] = Some(cobble(n));
-        self.p.s.write_half(&half, &items);
+        self.p.s.write_half(at, &items);
     }
 
     /// Counts per slot of cobblestone in the half at `at` (0: empty or something else).
     fn cobble_in(&self, at: P) -> Vec<i32> {
         let count = |s: Option<Stack>| s.filter(|s| s.id == COBBLE).map_or(0, |s| s.count);
-        self.p.s.half_items(&Half::Here(at)).into_iter().map(count).collect()
+        self.p.s.half_items(at).into_iter().map(count).collect()
     }
 
     fn seal(&mut self, at: P) {
@@ -288,11 +287,10 @@ fn second_half_stays_sealed_when_the_first_is_enough() {
     assert!(w.sealed(LEFT), "loot of the second half drawn");
 }
 
-/// Like the game, the exchange goes on with the container as it was when the chest was chosen: an
-/// obstructed other half still takes the stack (it starts with that half), and what goes into a
-/// broken other half is lost.
+/// The container is looked up again when the golem uses it: with the other half obstructed there is
+/// none, it gives up and keeps its stack; with the other half broken, the one it stands at is left.
 #[test]
-fn exchange_keeps_the_halves_of_the_chosen_chest() {
+fn exchange_looks_the_container_up_again() {
     let mut w = world("halves");
     w.double_chest("minecraft:chest");
     let above = [RIGHT[0], Y + 1, RIGHT[2]];
@@ -300,7 +298,8 @@ fn exchange_keeps_the_halves_of_the_chosen_chest() {
     w.transport(&mut m, 10);
     w.set(above, "minecraft:stone");
     w.transport(&mut m, EXCHANGE - 10);
-    assert_eq!((held(&m), w.cobble_in(RIGHT)[0], w.cobble_in(LEFT)[0]), (0, 16, 0), "other half obstructed");
+    assert_eq!((held(&m), w.cobble_in(RIGHT)[0], w.cobble_in(LEFT)[0]), (16, 0, 0), "other half obstructed");
+    assert_eq!(target(&m), None, "it gives the chest up");
 
     w.set(above, "minecraft:air");
     w.double_chest("minecraft:chest");
@@ -308,8 +307,25 @@ fn exchange_keeps_the_halves_of_the_chosen_chest() {
     w.transport(&mut m, 10);
     let mut m = w.set_around(m, &[(RIGHT, "minecraft:air")]);
     w.transport(&mut m, EXCHANGE - 10);
-    assert_eq!((held(&m), w.cobble_in(LEFT)[0]), (0, 0), "other half broken");
+    assert_eq!((held(&m), w.cobble_in(LEFT)[0]), (0, 8), "other half broken");
     assert!(w.p.s.block_entity(RIGHT).is_none(), "block entity made up for the broken half");
+}
+
+/// The other half broken then placed again during the exchange: the new one counts, the golem takes
+/// what was put into it since.
+#[test]
+fn a_half_placed_again_is_used() {
+    let mut w = world("newhalf");
+    w.double_chest("minecraft:copper_chest");
+    let mut m = w.golem(0);
+    w.transport(&mut m, 10);
+    let mut m = w.between_ticks(m, |w| {
+        w.set(RIGHT, "minecraft:air");
+        w.double_chest("minecraft:copper_chest");
+        w.put(RIGHT, 0, 20);
+    });
+    w.transport(&mut m, EXCHANGE - 10);
+    assert_eq!((held(&m), w.cobble_in(RIGHT)[0]), (16, 4));
 }
 
 /// Tied to a lead while its double chest is broken and a single one placed there: the golem set
@@ -334,8 +350,8 @@ fn replaced_chest_is_not_the_chosen_one() {
 }
 
 /// The other half replaced during the exchange by another container, or by another chest: the
-/// golem neither takes from it nor puts anything into it. `setblock` does not throw the contents:
-/// like the game, the golem still takes from the half taken away.
+/// golem neither takes from it nor puts anything into it. It goes on with the half it stands at: empty,
+/// or taking its stack.
 #[test]
 fn block_replacing_the_other_half_is_left_alone() {
     let mut w = world("otherhalf");
@@ -354,7 +370,7 @@ fn block_replacing_the_other_half_is_left_alone() {
             let before = w.p.s.block_entity(RIGHT).cloned();
             w.transport(&mut m, EXCHANGE - 10);
             assert_eq!(w.p.s.block_entity(RIGHT), before.as_ref(), "{block} touched, hand {hand}");
-            assert_eq!(held(&m), 16 - hand, "{block}, hand {hand}");
+            assert_eq!((held(&m), w.cobble_in(LEFT)[0]), (0, hand), "{block}, hand {hand}");
             w.set(RIGHT, "minecraft:air");
             w.set(LEFT, "minecraft:air");
         }
@@ -375,29 +391,27 @@ fn broken_other_half_is_empty() {
     assert_eq!((held(&m), w.cobble_in(LEFT)[0]), (0, 0));
 }
 
-/// The other half taken away with its contents by `setblock` still decides the drop-off: with
-/// another item in it the golem keeps its stack, full of the same item it sends the stack to the
-/// remaining half.
+/// The other half taken away with its contents by `setblock` no longer decides the drop-off: whatever
+/// it held, the stack goes into the remaining half.
 #[test]
-fn contents_of_the_removed_half_count_for_the_drop_off() {
+fn contents_of_the_removed_half_do_not_count() {
     let mut w = world("removedhalf");
     let dirt = Stack { id: "minecraft:dirt".into(), count: 1, components: None };
-    for (contents, left) in [(vec![Some(dirt)], (16, 0)), (vec![Some(cobble(64)); HALF], (0, 16))] {
+    for contents in [vec![Some(dirt)], vec![Some(cobble(64)); HALF]] {
         w.double_chest("minecraft:chest");
-        w.p.s.write_half(&Half::Here(RIGHT), &contents);
+        w.p.s.write_half(RIGHT, &contents);
         let mut m = w.golem(16);
         w.transport(&mut m, 10);
         let mut m = w.set_around(m, &[(RIGHT, "minecraft:air")]);
         w.transport(&mut m, EXCHANGE - 10);
-        assert_eq!((held(&m), w.cobble_in(LEFT)[0]), left);
+        assert_eq!((held(&m), w.cobble_in(LEFT)[0]), (0, 16));
         w.set(LEFT, "minecraft:air");
     }
 }
 
-/// Two golems chose the same chest: the half taken away is the same for both, its stacks are not
-/// taken twice.
+/// Two golems chose the same chest: neither takes anything from the half taken away.
 #[test]
-fn removed_half_is_shared_by_the_golems() {
+fn nobody_takes_from_a_removed_half() {
     let mut w = world("sharedhalf");
     w.double_chest("minecraft:copper_chest");
     w.put(RIGHT, 0, 20);
@@ -412,13 +426,13 @@ fn removed_half_is_shared_by_the_golems() {
     let mut second = second.expect("second golem");
     w.transport(&mut first, EXCHANGE - 1);
     w.transport(&mut second, EXCHANGE - 1);
-    assert_eq!((held(&first), held(&second)), (16, 4));
+    assert_eq!((held(&first), held(&second)), (0, 0));
 }
 
-/// Loot still sealed in the half taken away is drawn when the golem looks into it, the same as in
-/// a half in place.
+/// Loot still sealed is drawn when the golem looks into the half that holds it; that of a half taken
+/// away before is lost.
 #[test]
-fn sealed_loot_of_the_removed_half_is_drawn() {
+fn sealed_loot_of_a_removed_half_is_lost() {
     let mut w = world("sealedhalf");
     let mut hands = Vec::new();
     for removed in [false, true] {
@@ -436,13 +450,13 @@ fn sealed_loot_of_the_removed_half_is_drawn() {
         w.set(LEFT, "minecraft:air");
     }
     assert!(hands[0].is_some(), "nothing picked up from the loot");
-    assert_eq!(hands[0], hands[1]);
+    assert!(hands[1].is_none(), "picked up from a half that is gone");
 }
 
-/// Like the game, the end of the exchange also tells the comparators around the removed half: one
-/// that a strict `setblock` left on reads again.
+/// The end of the exchange no longer tells the comparators around a removed half: one that a strict
+/// `setblock` left on stays on.
 #[test]
-fn exchange_updates_the_comparators_of_the_removed_half() {
+fn exchange_leaves_the_comparators_of_a_removed_half() {
     let mut w = world("removedcomparator");
     let comparator = [RIGHT[0] + 1, Y, RIGHT[2]];
     let powered = |w: &mut World| {
@@ -464,8 +478,8 @@ fn exchange_updates_the_comparators_of_the_removed_half() {
     });
     assert!(powered(&mut w), "comparator told by the strict removal");
     w.transport(&mut m, EXCHANGE - 10);
-    assert_eq!(held(&m), 16);
-    assert!(!powered(&mut w), "comparator not told about the exchange");
+    assert_eq!(held(&m), 0);
+    assert!(powered(&mut w), "comparator told about the exchange");
 }
 
 /// A copper chest that oxidises is still the same chest: the exchange goes on.

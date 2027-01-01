@@ -184,7 +184,7 @@ mod tests {
     #[test]
     fn bodies_simulated_here_are_lifted() {
         use rc_client::EntityEvent;
-        use rc_proto_v777::entity::AddEntity;
+        use rc_packets::entity::AddEntity;
         let names = ["minecraft:item", "minecraft:arrow", "minecraft:pig", "minecraft:eye_of_ender"];
         let mut ents = Entities {
             type_names: names.iter().map(|&n| n.into()).collect(),

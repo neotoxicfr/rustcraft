@@ -60,9 +60,8 @@ pub struct SceneIn<'a> {
     pub me: Option<&'a crate::entities::Entity>,
     /// Network id of the `equippable` component (overlays of worn stacks).
     pub equippable: Option<u16>,
-    pub feet: [f64; 3],
-    /// Eyes of the player (outside the detached camera).
-    pub eye: [f64; 3],
+    /// Position of the camera.
+    pub camera: [f64; 3],
     /// Rotation of the player, then of the camera (degrees).
     pub yaw: f32,
     pub pitch: f32,
@@ -98,10 +97,10 @@ pub struct LocateIn<'a> {
 
 /// Tracked waypoint (`waypoint` packet).
 struct Tracked {
-    id: rc_proto_v777::waypoint::WaypointId,
+    id: rc_packets::waypoint::WaypointId,
     style: String,
     color: Option<u32>,
-    pos: rc_proto_v777::waypoint::WaypointPos,
+    pos: rc_packets::waypoint::WaypointPos,
 }
 
 /// Point to draw on the bar: sprite, horizontal offset, colour, arrow (−1 down, 1 up).
@@ -113,8 +112,8 @@ struct Dot {
 }
 
 /// Colour of a waypoint without colour: tint drawn from the hash (UUID or name), brightness 0.9.
-fn hash_color(id: &rc_proto_v777::waypoint::WaypointId) -> u32 {
-    use rc_proto_v777::waypoint::WaypointId;
+fn hash_color(id: &rc_packets::waypoint::WaypointId) -> u32 {
+    use rc_packets::waypoint::WaypointId;
     let h = match id {
         WaypointId::Uuid(u) => {
             let (msb, lsb) = ((u >> 64) as u64, *u as u64);
@@ -183,10 +182,10 @@ enum Blocking {
     Default,
     Never,
     Always,
-    /// Snow: 8 layers.
-    Snow,
-    /// Stairs, slabs: occlusion shape against the near plane.
+    /// Stairs: occlusion shape against the near plane.
     NearPlane,
+    /// Slabs, snow and the other low blocks: box around the outline against the near plane.
+    AroundOutline,
 }
 
 fn blocking_class(name: &str) -> Blocking {
@@ -194,9 +193,10 @@ fn blocking_class(name: &str) -> Blocking {
     match n {
         "barrier" | "light" | "structure_void" | "moving_piston" | "mangrove_roots" => Blocking::Never,
         "soul_sand" | "mud" | "farmland" | "dirt_path" => Blocking::Always,
-        "snow" => Blocking::Snow,
+        "snow" | "enchanting_table" | "end_portal_frame" | "stonecutter" => Blocking::AroundOutline,
         _ if n.ends_with("glass") || n.contains("leaves") || n.contains("copper_grate") => Blocking::Never,
-        _ if n.ends_with("_stairs") || n.ends_with("_slab") => Blocking::NearPlane,
+        _ if n.ends_with("_stairs") => Blocking::NearPlane,
+        _ if n.ends_with("_slab") => Blocking::AroundOutline,
         _ => Blocking::Default,
     }
 }
@@ -380,60 +380,66 @@ impl HudMore {
             * glam::Mat4::from_axis_angle(axis, -angle)
     }
 
-    /// State of the block that obstructs the view: 8 points around the eyes (width × 0.8, ±0.05 in height);
-    /// `near` = corners of the near plane (world frame), for stairs and slabs.
+    /// State of the block that obstructs the view: the first one, in the order of the game (section by section, then
+    /// upwards, southwards, eastwards), of those the box around `near`, the corners of the near plane (world frame),
+    /// touches.
     pub fn view_blocking(
         &mut self,
         data: &rc_data::VersionData,
         state_at: impl Fn(i32, i32, i32) -> u32,
-        feet: [f64; 3],
-        eye_y: f64,
         near: [[f64; 3]; 4],
     ) -> Option<usize> {
         if self.blocking.len() != data.blocks.len() {
             self.blocking = data.blocks.iter().map(|b| blocking_class(&b.name)).collect();
         }
-        let width = 0.6;
         let lo: [f64; 3] = std::array::from_fn(|a| near.iter().map(|c| c[a]).fold(f64::MAX, f64::min));
         let hi: [f64; 3] = std::array::from_fn(|a| near.iter().map(|c| c[a]).fold(f64::MIN, f64::max));
-        for i in 0..8 {
-            let p = [
-                feet[0] + (f64::from(i & 1) - 0.5) * width * 0.8,
-                eye_y + (f64::from((i >> 1) & 1) - 0.5) * 0.1,
-                feet[2] + (f64::from((i >> 2) & 1) - 0.5) * width * 0.8,
-            ];
-            let b = p.map(|v| v.floor() as i32);
+        let (from, to) = (lo.map(|v| v.floor() as i32), hi.map(|v| v.floor() as i32));
+        let blocks = |b: [i32; 3]| {
             let id = state_at(b[0], b[1], b[2]);
-            let Some(st) = data.state(id) else { continue };
-            if st.flags & rc_data::flags::AIR != 0 {
-                continue;
-            }
-            let block = st.block as usize;
-            let blocks = match self.blocking.get(block).copied().unwrap_or(Blocking::Default) {
+            let st = data.state(id).filter(|st| !st.has(rc_data::flags::AIR))?;
+            let touches = |min: [f64; 3], max: [f64; 3]| {
+                (0..3).all(|a| {
+                    let o = f64::from(b[a]);
+                    o + min[a] < hi[a] && o + max[a] > lo[a]
+                })
+            };
+            match self.blocking.get(usize::from(st.block)).copied().unwrap_or(Blocking::Default) {
                 Blocking::Never => false,
                 Blocking::Always => true,
-                Blocking::Default => {
-                    st.flags & rc_data::flags::FULL_COLLISION != 0 && st.flags & rc_data::flags::LEGACY_SOLID != 0
+                Blocking::Default => st.has(rc_data::flags::FULL_COLLISION) && st.has(rc_data::flags::LEGACY_SOLID),
+                Blocking::NearPlane => data.shape(st.occlusion).iter().any(|s| touches(s.min, s.max)),
+                Blocking::AroundOutline => {
+                    let shape = data.shape(st.outline);
+                    let min = std::array::from_fn(|a| shape.iter().map(|s| s.min[a]).fold(f64::MAX, f64::min));
+                    let max = std::array::from_fn(|a| shape.iter().map(|s| s.max[a]).fold(f64::MIN, f64::max));
+                    touches(min, max)
                 }
-                Blocking::Snow => data.state_properties(id).any(|kv| kv == ("layers", "8")),
-                Blocking::NearPlane => data.shape(st.occlusion).iter().any(|s| {
-                    (0..3).all(|a| {
-                        let o = f64::from(b[a]);
-                        o + s.min[a] < hi[a] && o + s.max[a] > lo[a]
-                    })
-                }),
-            };
-            if blocks {
-                return Some(id as usize);
+            }
+            .then_some(id as usize)
+        };
+        // The plane is a few centimetres wide: at most two blocks, hence two sections, along each axis.
+        for sx in from[0] >> 4..=to[0] >> 4 {
+            for sz in from[2] >> 4..=to[2] >> 4 {
+                for y in from[1]..=to[1] {
+                    for z in from[2].max(sz << 4)..=to[2].min(sz << 4 | 15) {
+                        for x in from[0].max(sx << 4)..=to[0].min(sx << 4 | 15) {
+                            if let Some(id) = blocks([x, y, z]) {
+                                return Some(id);
+                            }
+                        }
+                    }
+                }
             }
         }
         None
     }
 
-    /// Overlays and distortion of the frame. The block that obstructs the view is looked up at the
-    /// player's eyes with the camera's near plane (except spectator, who passes through blocks).
+    /// Overlays and distortion of the frame. The block that obstructs the view is looked up around the
+    /// camera's near plane (except spectator, who passes through blocks, and in bed).
     pub fn scene<'a>(&mut self, s: &SceneIn<'a>) -> (crate::overlays::Frame<'a>, glam::Mat4) {
-        let block = if s.spectator {
+        let sleeping = s.me.is_some_and(|me| me.sleeping_pos().is_some());
+        let block = if s.spectator || sleeping {
             None
         } else {
             let (right, up, fwd) = crate::camera::axes(s.shot.0, s.shot.1);
@@ -442,10 +448,10 @@ impl HudMore {
             // below the option (spyglass and water keep the option's plane).
             let hh = 0.05 * (f64::from(s.view.cull_fov).to_radians() / 2.0).tan();
             let hw = hh * f64::from(s.aspect);
-            let eye = glam::DVec3::from_array(s.eye);
+            let camera = glam::DVec3::from_array(s.camera);
             let near = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
-                .map(|(a, b)| (eye + fwd * 0.05 + right * (a * hw) + up * (b * hh)).to_array());
-            self.view_blocking(s.data, s.state_at, s.feet, s.eye[1], near)
+                .map(|(a, b)| (camera + fwd * 0.05 + right * (a * hw) + up * (b * hh)).to_array());
+            self.view_blocking(s.data, s.state_at, near)
         };
         // Spyglass mask: scale brought closer by 1.125 (half the difference per tick). The
         // step follows the cadence (game ticks elapsed), without being cut in pause or frozen, and without
@@ -469,9 +475,12 @@ impl HudMore {
             eye_brightness: s.eye_brightness,
             yaw: s.yaw,
             pitch: s.pitch,
-            on_fire: s.me.is_some_and(|me| me.flags() & 1 != 0),
+            on_fire: !sleeping && s.me.is_some_and(|me| me.flags() & 1 != 0),
             hud_fov: s.view.hud_fov,
         });
+        if sleeping {
+            f.water = None;
+        }
         // HUD hidden (F1): no camera overlays; the screen effects remain.
         if s.hud_hidden {
             f.gui.clear();
@@ -631,8 +640,8 @@ impl HudMore {
     }
 
     /// `waypoint` packet: track (replaces), untrack, update (same kind of position).
-    pub fn waypoint(&mut self, w: rc_proto_v777::waypoint::Waypoint) {
-        use rc_proto_v777::waypoint::WaypointOp;
+    pub fn waypoint(&mut self, w: rc_packets::waypoint::Waypoint) {
+        use rc_packets::waypoint::WaypointOp;
         let i = self.waypoints.iter().position(|t| t.id == w.id);
         match (w.op, i) {
             (WaypointOp::Track, Some(i)) => {
@@ -663,7 +672,7 @@ impl HudMore {
     /// Bar points for the frame: yaw angle at the camera in ]−60°, 60°], sprite
     /// according to the distance to the player, arrow if the waypoint leaves the screen in height.
     pub fn locate(&mut self, l: &LocateIn<'_>) {
-        use rc_proto_v777::waypoint::{WaypointId, WaypointPos};
+        use rc_packets::waypoint::{WaypointId, WaypointPos};
         self.dots.clear();
         if self.waypoints.is_empty() {
             return;
@@ -857,7 +866,7 @@ pub fn vehicle_of(
     let id = vehicle?;
     let e = entities.map.get(&id)?;
     let health = match e.meta.get(&9) {
-        Some(rc_proto_v777::entity::Meta::Float(h)) => *h,
+        Some(rc_packets::entity::Meta::Float(h)) => *h,
         _ => 0.0,
     };
     let controls = e.passengers.first() == Some(&local) && e.equipment[7].is_some();
@@ -877,7 +886,7 @@ pub fn vehicle_of(
 /// patch, removed by `!equippable`), otherwise the item's; `equippable`: its id. One place per
 /// equipment slot, in their order (no allocation on any frame).
 pub fn equipped_overlays<'a>(
-    equipment: &'a [Option<rc_proto_v777::item::ItemStack>; 8],
+    equipment: &'a [Option<rc_packets::item::ItemStack>; 8],
     data: &'a rc_data::VersionData,
     equippable: Option<u16>,
 ) -> [Option<&'a str>; 8] {
@@ -929,7 +938,7 @@ pub fn in_portal(
 
 /// Value of an attribute: base + additions, × (1 + Σ base multipliers), × Π (1 + totals).
 /// The result is brought into the attribute's range (`name`), a NaN giving the minimum.
-pub(crate) fn attribute_value(name: &str, a: &rc_proto_v777::play::Attribute) -> f64 {
+pub(crate) fn attribute_value(name: &str, a: &rc_packets::play::Attribute) -> f64 {
     let ops = |op: i32| a.modifiers.iter().filter(move |m| m.operation == op).map(|m| m.amount);
     let base = a.base + ops(0).sum::<f64>();
     let mut v = base * (1.0 + ops(1).sum::<f64>());
@@ -954,7 +963,7 @@ mod tests {
     /// ignored outside the designated slot; item default without patch.
     #[test]
     fn camera_overlay_follows_stack_components() {
-        use rc_proto_v777::item::ItemStack;
+        use rc_packets::item::ItemStack;
         const EQ: u16 = 9;
         let data = rc_data::VersionData {
             items: vec![
@@ -970,7 +979,7 @@ mod tests {
         };
         // Component: network slot, sound no. 1, no appearance, optional overlay.
         let comp = |slot: u8, overlay: Option<&str>| {
-            let mut b = vec![slot, 2, 0];
+            let mut b = vec![slot, 1, 2, 0];
             match overlay {
                 Some(o) => {
                     b.extend([1, o.len() as u8]);
@@ -1048,7 +1057,7 @@ mod tests {
     /// the XP bar for 100 ticks; the anvil / enchanting screen keeps it in front while open.
     #[test]
     fn xp_bar_priority_over_the_locator() {
-        use rc_proto_v777::waypoint::{Waypoint, WaypointId, WaypointOp, WaypointPos};
+        use rc_packets::waypoint::{Waypoint, WaypointId, WaypointOp, WaypointPos};
         let plain = |h: &mut HudMore| {
             h.tick(&TickIn { air: None, eyes_in_water: false, vehicle: None, jump: false, frozen: None, in_portal: false })
         };
@@ -1097,10 +1106,10 @@ mod tests {
     /// The scale received is brought into [0.0625, 16], a NaN giving the minimum.
     #[test]
     fn scale_attribute_is_clamped() {
-        let mk = |base: f64, amount: f64| rc_proto_v777::play::Attribute {
+        let mk = |base: f64, amount: f64| rc_packets::play::Attribute {
             id: 0,
             base,
-            modifiers: vec![rc_proto_v777::play::Modifier { id: "m".into(), amount, operation: 0 }],
+            modifiers: vec![rc_packets::play::Modifier { id: "m".into(), amount, operation: 0 }],
         };
         let n = "minecraft:scale";
         assert_eq!(attribute_value(n, &mk(100.0, 0.0)), 16.0);
@@ -1114,7 +1123,7 @@ mod tests {
     /// away, a swimmer passes under a portal the standing player touches. Before: 0.6 × 1.8 for all.
     #[test]
     fn the_portal_effect_takes_the_box_of_the_pose_and_scale() {
-        let data = rc_testdata::version_data().expect("26.3 version data missing");
+        let data = rc_testdata::version_data().expect("version data missing");
         let block = |n: &str| data.blocks.iter().find(|b| b.name == n).map(|b| b.default_state).expect("block");
         let (air, portal) = (block("minecraft:air"), block("minecraft:nether_portal"));
         let state_at = |x: i32, y: i32, z: i32| if (x, y, z) == (0, 65, 0) { portal } else { air };
@@ -1148,8 +1157,7 @@ mod tests {
                 state_at: &state_at,
                 me: None,
                 equippable: None,
-                feet: [eye[0], eye[1] - 1.62, eye[2]],
-                eye,
+                camera: eye,
                 yaw: 0.0,
                 pitch: 0.0,
                 shot: (0.0, 0.0),
@@ -1168,5 +1176,57 @@ mod tests {
         assert_eq!(block(7.0, 70.0), Some(slab as usize), "spyglass frame, option 70°");
         assert_eq!(block(70.0, 70.0), Some(slab as usize));
         assert_eq!(block(7.0, 7.0), None, "a 7° plane stays above the slab");
+    }
+
+    /// Block the view is stuck in, around a camera at `y` in a column of `state` looking level: a 0.07 high plane.
+    #[test]
+    fn low_blocks_hide_the_view_only_where_they_are() {
+        let d = rc_testdata::version_data().expect("version data missing");
+        let with = |n: &str, kv: &[(&str, &str)]| {
+            let b = d.blocks.iter().find(|b| b.name == n).expect(n);
+            std::iter::once(b.default_state)
+                .chain(b.first_state..b.first_state + b.state_count)
+                .find(|&s| kv.iter().all(|w| d.state_properties(s).any(|p| p == *w)))
+                .expect(n)
+        };
+        let mut h = HudMore::new();
+        let mut at = |state: u32, y: f64| {
+            let state_at = |x: i32, by: i32, z: i32| if (x, by, z) == (0, 64, 0) { state } else { 0 };
+            let near = [(0.4, -0.035), (0.6, -0.035), (0.6, 0.035), (0.4, 0.035)].map(|(x, dy)| [x, y + dy, 0.55]);
+            h.view_blocking(&d, state_at, near).is_some()
+        };
+        let snow = with("minecraft:snow", &[("layers", "4")]);
+        assert!(at(snow, 64.5), "half-high snow: the plane goes down to 64.465");
+        assert!(!at(snow, 64.54), "above it");
+        for (name, top) in [("enchanting_table", 0.75), ("end_portal_frame", 0.8125), ("stonecutter", 0.5625)] {
+            let state = with(&format!("minecraft:{name}"), &[]);
+            assert!(at(state, 64.0 + top), "{name}");
+            assert!(!at(state, 64.04 + top), "above the {name}");
+        }
+        assert!(at(with("minecraft:stone", &[]), 64.5));
+        assert!(!at(with("minecraft:glass", &[]), 64.5));
+    }
+
+    /// The block is looked up where the camera is (behind the player in third person), and the first one from the west
+    /// wins between two.
+    #[test]
+    fn the_view_is_stuck_where_the_camera_is() {
+        let d = rc_testdata::version_data().expect("version data missing");
+        let def = |n: &str| d.blocks.iter().find(|b| b.name == n).map(|b| b.default_state).expect(n);
+        let (stone, dirt) = (def("minecraft:stone"), def("minecraft:dirt"));
+        let mut h = HudMore::new();
+        let mut at = |x: f64| {
+            let state_at = |x: i32, _: i32, _: i32| match x {
+                -1 => stone,
+                0 => dirt,
+                _ => 0,
+            };
+            let near = [(-0.05, 64.5), (0.05, 64.5), (0.05, 64.6), (-0.05, 64.6)].map(|(dx, y)| [x + dx, y, 0.5]);
+            h.view_blocking(&d, state_at, near)
+        };
+        assert_eq!(at(-0.5), Some(stone as usize));
+        assert_eq!(at(0.5), Some(dirt as usize));
+        assert_eq!(at(0.0), Some(stone as usize), "both");
+        assert_eq!(at(1.5), None);
     }
 }

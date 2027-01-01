@@ -1177,11 +1177,11 @@ mod tests {
     #[test]
     fn flat_table_matches_game_fonts() {
         // Launcher asset index: Unicode fonts (unihex) included.
-        let found = rc_data::locate("26.3").ok().and_then(|i| {
+        let found = rc_data::locate(rc_data::game::VERSION).ok().and_then(|i| {
             let index = i.asset_index()?;
             crate::Assets::for_install(&i.client_jar, &[], Some((&index.0, &index.1))).ok()
         });
-        let Some(a) = rc_testdata::need(found, "installed game 26.3 with its asset index") else { return };
+        let Some(a) = rc_testdata::need(found, "installed game with its asset index") else { return };
         let ids = ["minecraft:default", "minecraft:uniform", "minecraft:alt", "minecraft:illageralt"];
         let mut total = 0;
         for uniform in [false, true] {

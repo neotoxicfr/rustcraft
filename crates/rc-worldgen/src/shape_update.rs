@@ -272,8 +272,290 @@ pub struct ShapeKeys {
     any: BlockSet,
     /// Blocks that no shape update changes (outside the families, general rule without effect).
     inert: BlockSet,
+    /// Ticks the update schedules, by block.
+    ticks: Vec<Ticks>,
     shape: Prop,
     in_wall: Prop,
+}
+
+/// Ticks a block asks for when its shape is updated, those of the water it holds aside.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Ticks {
+    #[default]
+    None,
+    /// Its distance to a trunk is computed again.
+    Leaves,
+    /// Whatever the neighbour, after this delay: falling and brushable blocks, creaking heart, scaffolding.
+    Always(i32),
+    /// Only when it no longer holds: it breaks at its tick.
+    Unsupported,
+    Liquid,
+    BubbleColumn,
+    Seagrass,
+    /// Vines which grow from their end, and kelp: `other`, the block of its stem for an end, of its end for
+    /// a stem.
+    Growing {
+        other: BlockId,
+        end: bool,
+        up: bool,
+        kelp: bool,
+    },
+    /// Dirt path, farmland: dirt again at its tick, once under a full block.
+    Covered,
+    Observer,
+    /// Living coral, which dies out of water.
+    Coral(Coral),
+    ChorusPlant,
+    ChorusFlower,
+    DripleafStem,
+    HangingMoss,
+    /// Stalactites and stalagmites.
+    Speleothem,
+    /// Ladder, sea pickle: gone at once without their support, before their water is asked to flow.
+    GoesDry,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Coral {
+    Block,
+    Standing,
+    OnWall,
+}
+
+impl Ticks {
+    /// `name`: without its namespace.
+    fn of(b: &Blocks, id: BlockId, name: &str) -> Ticks {
+        use crate::decor_rules::Kind;
+        if let Some((other, end, up)) = match name {
+            "kelp" => Some(("kelp_plant", true, true)),
+            "kelp_plant" => Some(("kelp", false, true)),
+            "twisting_vines" => Some(("twisting_vines_plant", true, true)),
+            "twisting_vines_plant" => Some(("twisting_vines", false, true)),
+            "weeping_vines" => Some(("weeping_vines_plant", true, false)),
+            "weeping_vines_plant" => Some(("weeping_vines", false, false)),
+            "cave_vines" => Some(("cave_vines_plant", true, false)),
+            "cave_vines_plant" => Some(("cave_vines", false, false)),
+            _ => None,
+        } {
+            let other = b.block_id(&format!("minecraft:{other}")).unwrap_or(id);
+            return Ticks::Growing { other, end, up, kelp: name.starts_with("kelp") };
+        }
+        if name.contains("_coral") && !name.starts_with("dead_") {
+            return Ticks::Coral(match name {
+                _ if name.ends_with("_block") => Coral::Block,
+                _ if name.ends_with("_wall_fan") => Coral::OnWall,
+                _ => Coral::Standing,
+            });
+        }
+        match name {
+            "water" | "lava" => Ticks::Liquid,
+            "bubble_column" => Ticks::BubbleColumn,
+            "sand" | "red_sand" | "gravel" | "suspicious_sand" | "suspicious_gravel" => Ticks::Always(2),
+            "anvil" | "chipped_anvil" | "damaged_anvil" => Ticks::Always(2),
+            "dragon_egg" => Ticks::Always(5),
+            "dirt_path" | "farmland" => Ticks::Covered,
+            "observer" => Ticks::Observer,
+            "chorus_plant" => Ticks::ChorusPlant,
+            "chorus_flower" => Ticks::ChorusFlower,
+            "big_dripleaf_stem" => Ticks::DripleafStem,
+            "pale_hanging_moss" => Ticks::HangingMoss,
+            "pointed_dripstone" | "sulfur_spike" | "icicle" => Ticks::Speleothem,
+            "ladder" | "sea_pickle" => Ticks::GoesDry,
+            // Goes at once.
+            "bamboo_sapling" => Ticks::None,
+            "creaking_heart" | "scaffolding" => Ticks::Always(1),
+            _ if name.ends_with("_concrete_powder") => Ticks::Always(2),
+            _ if b.has(b.default_state(id), b.p.distance) => Ticks::Leaves,
+            _ => match b.kind(id) {
+                Kind::SugarCane | Kind::Cactus | Kind::Bamboo => Ticks::Unsupported,
+                Kind::Seagrass => Ticks::Seagrass,
+                _ => Ticks::None,
+            },
+        }
+    }
+}
+
+fn tagged(b: &Blocks, s: State, t: u16) -> bool {
+    t != u16::MAX && b.in_tag(s, t)
+}
+
+/// The water of a block which can hold some flows.
+fn held_water(r: &mut Region, s: State, p: [i32; 3]) {
+    if r.b.water_source(s) && r.b.prop("waterlogged").is_some_and(|w| r.b.has(s, w)) {
+        r.schedule_flow(p, s);
+    }
+}
+
+fn chorus_plant_holds(r: &Region, plant: BlockId, p: [i32; 3]) -> bool {
+    let b = r.b;
+    let bears = |q: [i32; 3]| {
+        let s = r.get_p(q);
+        b.is(s, plant) || tagged(b, s, b.rules.supports_chorus)
+    };
+    let below = add(p, Dir::Down);
+    let between = !b.is_air(r.get_p(add(p, Dir::Up))) && !b.is_air(r.get_p(below));
+    for side in Dir::NESW.map(|d| add(p, d)) {
+        if b.is(r.get_p(side), plant) {
+            if between {
+                return false;
+            }
+            if bears(add(side, Dir::Down)) {
+                return true;
+            }
+        }
+    }
+    bears(below)
+}
+
+fn chorus_flower_holds(r: &Region, p: [i32; 3]) -> bool {
+    let b = r.b;
+    let plant = |s: State| b.shape.ticks[b.block(s) as usize] == Ticks::ChorusPlant;
+    let below = r.get_p(add(p, Dir::Down));
+    if plant(below) || tagged(b, below, b.rules.supports_chorus_flower) {
+        return true;
+    }
+    // Over a void, one branch beside it and nothing else.
+    let sides = Dir::NESW.map(|d| r.get_p(add(p, d)));
+    b.is_air(below)
+        && sides.iter().all(|&s| plant(s) || b.is_air(s))
+        && sides.iter().filter(|&&s| plant(s)).count() == 1
+}
+
+/// Schedules the ticks the game does as it updates the shape of `s` at `p` from the neighbour `n` in direction
+/// `d`: they run once the chunk ticks (leaves count their distance again, sand falls, water flows).
+pub fn schedule(r: &mut Region, s: State, p: [i32; 3], d: Dir, n: State) {
+    let b = r.b;
+    let block = b.block(s);
+    let ticks = b.shape.ticks[block as usize];
+    match ticks {
+        Ticks::None => held_water(r, s, p),
+        Ticks::GoesDry => {
+            if !b.is_air(update(r, s, p, d, n)) {
+                held_water(r, s, p);
+            }
+        }
+        Ticks::Leaves => {
+            r.schedule_flow(p, s);
+            let through = if b.in_tag(n, b.rules.prevents_leaf_decay) { 0 } else { b.get_int(n, b.p.distance).unwrap_or(7) };
+            if b.get_int(s, b.p.distance) != Some(through + 1) {
+                r.schedule_block_tick(p, block, 1);
+            }
+        }
+        Ticks::Always(delay) => {
+            r.schedule_flow(p, s);
+            r.schedule_block_tick(p, block, delay);
+        }
+        Ticks::Unsupported => {
+            if !crate::decor_rules::can_survive(r, s, p) {
+                r.schedule_block_tick(p, block, 1);
+            }
+        }
+        Ticks::Seagrass => {
+            if crate::decor_rules::can_survive(r, s, p) {
+                r.schedule_flow(p, s);
+            }
+        }
+        Ticks::Growing { other, end, up, kelp } => {
+            let grows = if up { Dir::Up } else { Dir::Down };
+            let same = |q: State| b.is(q, block) || b.is(q, other);
+            if d == grows.opposite() {
+                let held = r.get_p(add(p, d));
+                let refused = kelp && tagged(b, held, b.rules.cannot_support_kelp);
+                if refused || !same(held) && !b.sturdy(held, grows) {
+                    r.schedule_block_tick(p, block, 1);
+                } else if end && same(r.get_p(add(p, grows))) {
+                    return;
+                }
+            }
+            // An end which becomes a stem, or a stem an end, asks for nothing.
+            if kelp && (d != grows || same(n) != end) {
+                r.schedule_flow(p, s);
+            }
+        }
+        Ticks::Covered => {
+            if d == Dir::Up {
+                let above = r.get_p(add(p, Dir::Up));
+                let spared = if b.is(s, b.k.farmland) { b.rules.maintains_farmland } else { b.rules.fence_gates };
+                if b.legacy_solid(above) && !tagged(b, above, spared) {
+                    r.schedule_block_tick(p, block, 1);
+                }
+            }
+        }
+        Ticks::Observer => {
+            if facing(r, s) == Some(d) && get(r, s, "powered") != Some("true") {
+                r.schedule_block_tick(p, block, 2);
+            }
+        }
+        Ticks::Coral(coral) => {
+            // Its support lost, it goes at once.
+            let lost = match coral {
+                Coral::Block => false,
+                Coral::Standing => d == Dir::Down && !b.sturdy(r.get_p(add(p, d)), Dir::Up),
+                Coral::OnWall => facing(r, s) == Some(d.opposite()) && !b.sturdy(r.get_p(add(p, d)), d.opposite()),
+            };
+            if lost {
+                return;
+            }
+            held_water(r, s, p);
+            if !b.water_source(s) && Dir::ALL.iter().all(|&d| b.fluid(r.get_p(add(p, d))) != 1) {
+                let delay = 60 + r.region_rng.next_int_bounded(40);
+                r.schedule_block_tick(p, block, delay);
+            }
+        }
+        Ticks::ChorusPlant => {
+            if !chorus_plant_holds(r, block, p) {
+                r.schedule_block_tick(p, block, 1);
+            }
+        }
+        Ticks::ChorusFlower => {
+            if d != Dir::Up && !chorus_flower_holds(r, p) {
+                r.schedule_block_tick(p, block, 1);
+            }
+        }
+        Ticks::DripleafStem => {
+            if d.axis() == 1 {
+                let [below, above] = [Dir::Down, Dir::Up].map(|d| r.get_p(add(p, d)));
+                let held = b.is(below, block) || tagged(b, below, b.rules.supports_big_dripleaf);
+                if !held || !b.is(above, block) && !b.is(above, b.k.big_dripleaf) {
+                    r.schedule_block_tick(p, block, 1);
+                }
+            }
+            held_water(r, s, p);
+        }
+        Ticks::HangingMoss => {
+            let above = r.get_p(add(p, Dir::Up));
+            if !b.is(above, block) && !crate::decor_rules::can_attach_to(b, above, Dir::Up) {
+                r.schedule_block_tick(p, block, 1);
+            }
+        }
+        Ticks::Speleothem => {
+            held_water(r, s, p);
+            let towards = |q: State| b.prop("vertical_direction").and_then(|v| b.get_dir(q, v));
+            let Some(tip) = towards(s) else { return };
+            if d == tip.opposite() {
+                let base = r.get_p(add(p, d));
+                if !b.sturdy(base, tip) && !(b.is(base, block) && towards(base) == Some(tip)) {
+                    r.schedule_block_tick(p, block, if tip == Dir::Down { 2 } else { 1 });
+                }
+            }
+        }
+        Ticks::Liquid => {
+            if b.is_source(s) || b.is_source(n) {
+                r.schedule_flow(p, s);
+            }
+            if d == Dir::Down && b.water_source(s) && (b.is(n, b.k.soul_sand) || b.is(n, b.k.magma_block)) {
+                r.schedule_block_tick(p, block, 20);
+            }
+        }
+        Ticks::BubbleColumn => {
+            r.schedule_flow(p, s);
+            let below = r.get_p(add(p, Dir::Down));
+            let held = [block, b.k.soul_sand, b.k.magma_block].contains(&b.block(below));
+            if !held || d == Dir::Down || d == Dir::Up && b.is(n, b.k.water) && b.water_source(n) {
+                r.schedule_block_tick(p, block, 5);
+            }
+        }
+    }
 }
 
 impl ShapeKeys {
@@ -296,6 +578,7 @@ impl ShapeKeys {
             standing: BlockSet::with_capacity(blocks),
             any: BlockSet::with_capacity(blocks),
             inert: BlockSet::with_capacity(blocks),
+            ticks: Vec::new(),
             shape: Prop(u8::MAX),
             in_wall: Prop(u8::MAX),
         }
@@ -341,6 +624,7 @@ impl ShapeKeys {
                     hit = true;
                 }
             }
+            k.ticks.push(Ticks::of(b, id, name));
             let t = &b.rules;
             if hit
                 || [t.fences, t.walls, t.stairs, t.fence_gates, t.doors]
@@ -591,13 +875,49 @@ mod keyed {
 /// Order of the neighbours of the game's shape updates.
 pub const ORDER: [Dir; 6] = [Dir::West, Dir::East, Dir::North, Dir::South, Dir::Down, Dir::Up];
 
-/// Shape recomputed from the six neighbours (game order).
-pub fn from_neighbours(r: &Region, s: State, p: [i32; 3]) -> State {
+/// Shape recomputed from the six neighbours (game order), and the ticks it asks for.
+fn from_neighbours(r: &mut Region, s: State, p: [i32; 3]) -> State {
     let mut s = s;
     for d in ORDER {
-        s = update(r, s, p, d, r.get_p(add(p, d)));
+        let n = r.get_p(add(p, d));
+        schedule(r, s, p, d, n);
+        s = update(r, s, p, d, n);
     }
     s
+}
+
+/// The faces of a volume between a full cell and an empty one, in the game's order: along z, along y, then
+/// along x; from the full cell, towards the empty one.
+pub(crate) fn faces<C>(
+    c: &mut C,
+    size: [i32; 3],
+    full: impl Fn(&C, [i32; 3]) -> bool,
+    mut face: impl FnMut(&mut C, [i32; 3], Dir),
+) {
+    // Axis walked last, then the two others, outer one first.
+    for (along, outer, inner, back, ahead) in
+        [(2, 0, 1, Dir::North, Dir::South), (1, 2, 0, Dir::Down, Dir::Up), (0, 1, 2, Dir::West, Dir::East)]
+    {
+        let mut p = [0; 3];
+        for a in 0..size[outer] {
+            for b in 0..size[inner] {
+                (p[outer], p[inner]) = (a, b);
+                let mut last = false;
+                for at in 0..=size[along] {
+                    p[along] = at;
+                    let now = at != size[along] && full(c, p);
+                    if !last && now {
+                        face(c, p, back);
+                    }
+                    if last && !now {
+                        p[along] = at - 1;
+                        face(c, p, ahead);
+                    }
+                    last = now;
+                }
+            }
+        }
+    }
 }
 
 /// Shape updates of a template placed without known shape: faces of the placed volume, then each
@@ -617,42 +937,32 @@ pub fn after_template(r: &mut Region, placed: &[[i32; 3]], flags: u32) {
         }
     }
     let size = [hi[0] - lo[0] + 1, hi[1] - lo[1] + 1, hi[2] - lo[2] + 1];
-    let idx = |p: [i32; 3]| ((p[0] - lo[0]) * size[1] + (p[1] - lo[1])) * size[2] + (p[2] - lo[2]);
+    let idx = |p: [i32; 3]| ((p[0] * size[1] + p[1]) * size[2] + p[2]) as usize;
     let mut filled = vec![false; (size[0] * size[1] * size[2]) as usize];
     for p in placed {
-        filled[idx(*p) as usize] = true;
+        filled[idx([p[0] - lo[0], p[1] - lo[1], p[2] - lo[2]])] = true;
     }
-    let inside = |q: [i32; 3]| (0..3).all(|i| q[i] >= lo[i] && q[i] <= hi[i]);
-    // Faces of the volume (axes x, y, z; negative side then positive).
-    for (axis, dirs) in [(0, [Dir::West, Dir::East]), (1, [Dir::Down, Dir::Up]), (2, [Dir::North, Dir::South])] {
-        let _ = axis;
-        for x in lo[0]..=hi[0] {
-            for y in lo[1]..=hi[1] {
-                for z in lo[2]..=hi[2] {
-                    let p = [x, y, z];
-                    if !filled[idx(p) as usize] {
-                        continue;
-                    }
-                    for d in dirs {
-                        let q = add(p, d);
-                        if inside(q) && filled[idx(q) as usize] {
-                            continue;
-                        }
-                        let s = r.get_p(p);
-                        let ns = r.get_p(q);
-                        let s2 = update(r, s, p, d, ns);
-                        if s2 != s {
-                            r.set_p(p, s2, flags);
-                        }
-                        let n2 = update(r, ns, q, d.opposite(), s2);
-                        if n2 != ns {
-                            r.set_p(q, n2, flags);
-                        }
-                    }
-                }
+    faces(
+        r,
+        size,
+        |_, p| filled[idx(p)],
+        |r, p, d| {
+            let p = [lo[0] + p[0], lo[1] + p[1], lo[2] + p[2]];
+            let q = add(p, d);
+            let s = r.get_p(p);
+            let ns = r.get_p(q);
+            schedule(r, s, p, d, ns);
+            let s2 = update(r, s, p, d, ns);
+            if s2 != s {
+                r.set_p(p, s2, flags);
             }
-        }
-    }
+            schedule(r, ns, q, d.opposite(), s2);
+            let n2 = update(r, ns, q, d.opposite(), s2);
+            if n2 != ns {
+                r.set_p(q, n2, flags);
+            }
+        },
+    );
     // Each placed block from its neighbours: written without a shape update nor a post-processing
     // mark (flag 16), then its neighbours updated (only the live world has them).
     for p in placed {
@@ -671,7 +981,7 @@ pub fn after_template(r: &mut Region, placed: &[[i32; 3]], flags: u32) {
 mod tests {
     use super::{H4, update_by_name, update_keyed};
     use crate::chunkgen::WorldData;
-    use crate::decor_blocks::{Blocks, State};
+    use crate::decor_blocks::{Blocks, Dir, State};
     use crate::decor_region::{DecoChunk, LiveOp, Region, add};
     use crate::structure::tests::world_data;
     use crate::structure_place::{Placing, place_template};
@@ -785,5 +1095,77 @@ mod tests {
             assert_eq!(r.get_p(below), want, "live world: {live}");
             assert_eq!(r.live_log.take().unwrap_or_default(), [], "journal, live world: {live}");
         }
+    }
+
+    /// A log or leaves put next to a pale moss carpet gives it the side it had not; the carpet goes with the
+    /// block under it.
+    #[test]
+    fn a_moss_carpet_climbs_the_log_put_next_to_it() {
+        let Some(w) = world_data() else { return };
+        let b = &*w.blocks;
+        let carpet = |sides: &str| state(b, &format!("minecraft:pale_moss_carpet[bottom=true,{sides}]"));
+        let plain = carpet("east=none,north=none,south=low,west=low");
+        let mut chunks = empty_chunks();
+        let mut r = region(&mut chunks, b);
+        let p = [8, 70, 8];
+        let log = state(b, "minecraft:pale_oak_log");
+        for (at, s) in [([8, 69, 8], "minecraft:pale_moss_block"), ([7, 70, 8], "minecraft:dirt"), ([8, 70, 9], "minecraft:dirt")] {
+            r.set_p(at, state(b, s), 2);
+        }
+        r.set_p([9, 70, 8], log, 2);
+        for update in [update_by_name, update_keyed] {
+            assert_eq!(update(&r, plain, p, Dir::East, log), carpet("east=low,north=none,south=low,west=low"));
+        }
+        let air = state(b, "minecraft:air");
+        r.set_p([8, 69, 8], air, 2);
+        for update in [update_by_name, update_keyed] {
+            assert_eq!(update(&r, plain, p, Dir::Down, air), air);
+        }
+    }
+
+    /// A villager of a template keeps the type its data gives, whatever the biome; one without data takes the
+    /// biome's.
+    #[test]
+    fn a_villager_of_a_template_keeps_its_type() {
+        use rc_proto::nbt::Nbt;
+        let Some(w) = world_data() else { return };
+        let mut chunks = empty_chunks();
+        let mut r = region(&mut chunks, &w.blocks);
+        let data = |ty: &str| Nbt::Compound(vec![("type".into(), Nbt::String(ty.into()))]);
+        let villager = |x: i32, more: Vec<(String, Nbt)>| crate::template::TEntity {
+            pos: [f64::from(x) + 0.5, 0.0, 0.5],
+            block_pos: [x, 0, 0],
+            nbt: Nbt::Compound([vec![("id".into(), Nbt::String("minecraft:villager".into()))], more].concat()),
+        };
+        let t = Template {
+            size: [2, 1, 1],
+            cats: vec![[1, 1]],
+            palettes: vec![vec![TBlock { pos: [0, 0, 0], state: state(&w.blocks, "minecraft:air"), nbt: None }]],
+            jigsaws: vec![Vec::new()],
+            entities: vec![
+                villager(0, vec![("VillagerData".into(), data("minecraft:plains"))]),
+                villager(1, Vec::new()),
+            ],
+        };
+        let types: std::sync::Arc<[&'static str]> = vec!["minecraft:taiga"; 256].into();
+        let s = Placing {
+            mirror: Mirror::None,
+            rot: Rot::None,
+            pivot: [0, 0, 0],
+            bbox: None,
+            procs: Vec::new().into(),
+            waterlog: false,
+            seed: None,
+            shared: false,
+            known_shape: true,
+            entities: Some(Some(types)),
+        };
+        let mut rng = crate::decor_rng::DecoRng::legacy(1);
+        let p = [4, 70, 4];
+        assert!(place_template(&mut r, &w.blocks, &w.templates.transforms, 1, &t, p, p, &s, &mut rng, 2));
+        let placed: Vec<Nbt> = r.chunks.iter().flat_map(|c| c.entities.clone()).collect();
+        let types: Vec<_> = placed.iter().map(|e| e.get("VillagerData").cloned()).collect();
+        assert_eq!(types, [Some(data("minecraft:plains")), Some(data("minecraft:taiga"))]);
+        assert!(placed.iter().all(|e| matches!(e.get("VillagerDataFinalized"), Some(Nbt::Byte(1)))));
     }
 }

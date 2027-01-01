@@ -15,7 +15,7 @@ mod tests;
 mod world_tests;
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::goals::{Goal, Melee, TBase, Who};
 use super::mob::{Ent, Mob};
@@ -148,14 +148,9 @@ pub fn define_data(m: &mut Mob) {
 /// Own values, called after the common values (the drowned has none: its swimming and its raised
 /// trident are common flags).
 pub fn sync_data(m: &mut Mob) {
-    match m.kind {
-        Kind::Guardian | Kind::ElderGuardian => {
-            m.set(16, Meta::Bool(m.aqua.moving));
-            let id = if m.aqua.beam.is_some() { m.aqua.beam_id } else { 0 };
-            m.set(17, Meta::Int(id));
-        }
-        _ => {}
-    }
+    m.set(16, Meta::Bool(m.aqua.moving));
+    let id = if m.aqua.beam.is_some() { m.aqua.beam_id } else { 0 };
+    m.set(17, Meta::Int(id));
 }
 
 /// Own NBT read: the elder guardian's residence zone (`home_pos`, `home_radius`).
@@ -358,8 +353,7 @@ pub fn walk_target_value(s: &Server, m: &Mob, p: [i32; 3]) -> Option<f32> {
 /// Swim update after the fluids.
 pub fn update_swimming(s: &Server, m: &mut Mob) {
     if m.kind == Kind::Drowned {
-        let under = m.was_eyes_in_water && m.in_water;
-        m.aqua.swimming = !m.no_ai && under && drowned::wants_to_swim(s, m);
+        m.aqua.swimming = !m.no_ai && m.eyes_in_water && drowned::wants_to_swim(s, m);
     }
 }
 
@@ -370,8 +364,7 @@ pub fn travel_in_water(s: &mut Server, m: &mut Mob) -> bool {
     }
     match m.kind {
         Kind::Drowned => {
-            let under = m.was_eyes_in_water && m.in_water;
-            if !(under && drowned::wants_to_swim(s, m)) {
+            if !(m.eyes_in_water && drowned::wants_to_swim(s, m)) {
                 return false;
             }
             move_relative(m, 0.01);

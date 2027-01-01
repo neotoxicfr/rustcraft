@@ -151,6 +151,8 @@ fn others_see_the_arm_of_a_use_on_a_block() {
         if let Some(block) = block {
             assert!(t.s.perform(src, &format!("setblock {x} {y} {z} {block}")).0, "{block}");
         }
+        // The anchor of a case before killed the host, whose clicks no longer counted.
+        (t.s.life.vit.dead, t.s.life.vit.health) = (false, 20.0);
         seen(&t, &g);
         click_block(&mut t, if block.is_some() { at } else { below }, item.map(|i| stack(i, 4)));
         assert_eq!(seen(&t, &g), (to_guest.clone(), to_self), "{item:?} on {block:?}");
@@ -190,7 +192,7 @@ fn others_see_the_arm_that_throws_an_item() {
     let slot = t.s.hand_slot(0);
     t.s.slots[slot] = Some(stack("minecraft:iron_sword", 1));
     t.s.mobs.attack_ticker = 50;
-    t.s.on_hand_action(4);
+    t.s.on_hand_action(5);
     assert_eq!(t.s.mobs.attack_ticker, 0, "charge kept");
     assert_eq!(seen(&t, &g), (vec![[0, 1, 6]], 0), "drop key");
     for s in 5..46 {

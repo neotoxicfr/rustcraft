@@ -116,7 +116,7 @@ fn chained_tnt_sends_its_short_fuse() {
         .into_iter()
         .filter_map(|e| match e {
             Event::Entity(EntityEvent::Data { values, .. }) => values.into_iter().find_map(|(i, m)| match m {
-                rc_proto_v777::entity::Meta::Int(v) if i == 8 => Some(v),
+                rc_packets::entity::Meta::Int(v) if i == 8 => Some(v),
                 _ => None,
             }),
             _ => None,
@@ -144,32 +144,54 @@ fn anvil_blocked_drops_original_item() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Fall distance reset: a movement of one block or more that crosses
-/// water or a cobweb; below one block, the fall keeps counting.
+/// Whatever its length, a movement through water forgets the fall and its own descent; one whose
+/// feet go through a cobweb forgets what was fallen before.
 #[test]
-fn fall_ray_resets_in_water_only_from_one_block() {
+fn a_fall_is_forgotten_by_what_it_crosses() {
     let Some((mut p, dir)) = probe("w4b-reset") else { return };
     p.run(&format!("{BASE}fill 105 -59 105 105 -50 105 minecraft:water\nsetblock 108 -55 108 minecraft:cobweb\n"));
-    let at = [105.5, -49.0, 105.5];
-    let mut fall = 10.0;
-    assert!(!p.s.fall_step(&mut fall, at, [0.0, -1.96, 0.0], false, false));
-    assert!((fall - 1.96).abs() < 1.0e-6, "reset then movement accumulated: {fall}");
-    let mut fall = 10.0;
-    p.s.fall_step(&mut fall, at, [0.0, -0.9, 0.0], false, false);
-    assert!((fall - 10.9).abs() < 1.0e-6, "under one block: the fall continues: {fall}");
-    // Ray that misses the water: the distance accumulates.
-    let mut fall = 10.0;
-    p.s.fall_step(&mut fall, [110.5, -45.0, 110.5], [0.0, -1.96, 0.0], false, false);
-    assert!((fall - 11.96).abs() < 1.0e-5, "out of the water: {fall}");
-    // Cobweb from the tag.
-    let mut fall = 10.0;
-    p.s.fall_step(&mut fall, [108.5, -50.0, 108.5], [0.0, -5.0, 0.0], false, false);
-    assert!((fall - 5.0).abs() < 1.0e-6, "cobweb: {fall}");
+    let fall = |p: &mut Probe, from: [f64; 3], dy: f64| {
+        let to = [from[0], from[1] + dy, from[2]];
+        let box_at =
+            |p: [f64; 3]| Aabb { min: [p[0] - 0.49, p[1], p[2] - 0.49], max: [p[0] + 0.49, p[1] + 0.98, p[2] + 0.49] };
+        let crossed = p.s.crossed_by_fall(&[crate::inside_blocks::Move::straight(from, to)], box_at, |_| false);
+        rc_physics::fall_after(if crossed.forgotten { 0.0 } else { 10.0 }, dy, crossed.water, false)
+    };
+    assert_eq!(fall(&mut p, [105.5, -49.0, 105.5], -1.96), 0.0, "water");
+    assert_eq!(fall(&mut p, [105.5, -49.0, 105.5], -0.9), 0.0, "water, under one block");
+    assert!((fall(&mut p, [110.5, -45.0, 110.5], -1.96) - 11.96).abs() < 1.0e-9, "out of the water");
+    assert!((fall(&mut p, [108.5, -50.0, 108.5], -5.0) - 5.0).abs() < 1.0e-9, "cobweb");
+    assert!((fall(&mut p, [107.9, -50.0, 108.5], -5.0) - 15.0).abs() < 1.0e-9, "cobweb met by its side only");
     drop(p);
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Item, TNT and falling block emit `hit_ground` on landing.
+/// A falling block never looks at the fluids around it: once through water, it forgets its fall
+/// until it lands, even far below in the air.
+#[test]
+fn a_falling_block_that_went_through_water_never_falls_again() {
+    let Some((mut p, dir)) = probe("w4b-reset-block") else { return };
+    // One layer of still water held by glass, 40 blocks up.
+    p.run(&format!("{BASE}fill 104 -20 104 106 -20 106 minecraft:glass\nsetblock 105 -20 105 minecraft:water\n"));
+    let src = p.s.server_source();
+    let sand = "summon minecraft:falling_block 105.5 -15 105.5 {BlockState:{Name:\"minecraft:sand\"},Time:1}";
+    assert!(p.s.perform(src, sand).0);
+    let mut below = 0.0f64;
+    for _ in 0..30 {
+        p.s.tick_sim_entities();
+        if let Some(e) = p.s.bs.entities.list.first()
+            && e.pos[1] < -24.0
+        {
+            below = below.max(e.fall);
+        }
+    }
+    assert_eq!(below, 0.0);
+    drop(p);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Item, TNT and falling block emit `hit_ground` on landing: an item once more for each tick it rests
+/// before it is moved again, its last movement counting anew.
 #[test]
 fn landing_emits_hit_ground_for_plain_entities() {
     let Some((mut p, dir)) = probe("w4b-hit") else { return };
@@ -186,12 +208,12 @@ fn landing_emits_hit_ground_for_plain_entities() {
         p.s.drops_tick();
     }
     let n = |p: &Probe| p.s.mobs.rec.vib.log.iter().filter(|e| e.0 == "minecraft:hit_ground").count();
-    assert_eq!(n(&p), 1, "item");
+    assert_eq!(n(&p), 2, "item");
     p.s.tnt_prime([110, -50, 110]);
     p.run("tick 30\n");
-    assert_eq!(n(&p), 2, "TNT");
+    assert_eq!(n(&p), 3, "TNT");
     p.run("setblock 115 -50 115 minecraft:sand\ntick 30\n");
-    assert_eq!(n(&p), 3, "falling block");
+    assert_eq!(n(&p), 4, "falling block");
     drop(p);
     let _ = std::fs::remove_dir_all(dir);
 }

@@ -4,7 +4,7 @@
 //! client tick of each living entity, local player included, may add one of them inside its box.
 //! Client-side randomness (`WorldRandom`): the game's chances, bounds and draw order.
 
-use rc_proto_v777::entity::{Meta, Particle};
+use rc_packets::entity::{Meta, Particle};
 
 use crate::entities::{Entities, Entity};
 use crate::level_events::WorldRandom;
@@ -145,7 +145,7 @@ impl crate::App {
 #[cfg(test)]
 mod tests {
     use rc_client::EntityEvent;
-    use rc_proto_v777::entity::AddEntity;
+    use rc_packets::entity::AddEntity;
 
     use super::*;
 

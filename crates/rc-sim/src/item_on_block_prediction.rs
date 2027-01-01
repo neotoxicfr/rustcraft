@@ -9,7 +9,8 @@ use rc_data::{PropKey, VersionData};
 use rc_physics::Aabb;
 use serde_json::Value;
 
-use crate::blocks::growth::{transform_particle_event, transform_sound};
+use crate::blocks::growth::transform_particle_event;
+use crate::sound_word::{sound_name, sound_word};
 use crate::blocks::rules::*;
 use crate::blocks::{Dir, Kind, P, above, rel};
 use crate::click_prediction::HeldFacts;
@@ -74,7 +75,7 @@ pub enum ItemEffect {
     SetBlock([i32; 3], u32),
     /// One unit of the stack is used, outside infinite materials.
     UseOne,
-    /// One unit of the stack becomes this item (the game's filled-result rule).
+    /// One unit of the stack becomes this item, outside infinite materials.
     TurnOneInto(&'static str),
     /// Sound of a block, heard by the player from their own client.
     BlockSound(String, [i32; 3]),
@@ -194,24 +195,17 @@ impl<W: Surroundings + ?Sized> ClientReader<'_, W> {
         if c.shield_ready && !c.sneaking {
             return Some(Pass.into());
         }
-        let Some((data, mut new)) = self.transformation(transformer, c.pos, Dir::from_index(usize::from(c.face)))
-        else {
+        let Some((data, _)) = self.transformation(transformer, c.pos, Dir::from_index(usize::from(c.face))) else {
             return Some(Pass.into());
         };
-        if flag_of(&data["update_from_neighbors"]) {
-            for d in Dir::SHAPE_ORDER {
-                let beside = rel(c.pos, d);
-                new = self.client_shape(new, c.pos, d, beside, self.get(beside));
-            }
-        }
+        // The block itself changes when the server says so.
         let mut effects = Vec::new();
         // A tool wears out on the server only; anything that stacks is used up.
         if flag_of(&data["consume_on_use"]) && c.held.stacks() {
             effects.push(UseOne);
         }
-        effects.push(SetBlock(c.pos, new));
-        if let Some(sound) = transform_sound(&data["sound"]) {
-            effects.push(BlockSound(sound.to_owned(), c.pos));
+        if let Some(sound) = sound_word(&data["sound"]) {
+            effects.push(BlockSound(sound_name(&sound).to_owned(), c.pos));
         }
         let particles = transform_particle_event(data["particle"].as_str());
         if particles != 0 {

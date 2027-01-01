@@ -9,10 +9,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use rayon::prelude::*;
-use rc_worldgen::biome::BiomeSource;
 use rc_worldgen::chunkgen::{ConversionOpts, DimGen, GenSpec, SourceSpec, WorldData};
 use rc_worldgen::decor_region::{DecoChunk, FINAL_HMS, Retro};
-use rc_worldgen::palette::AIR;
 use rc_worldgen::proto::ProtoTerrain;
 use rc_worldgen::structure_beard::Beard;
 use rc_worldgen::terrain::{BiomeCache, Stage, StructureDensity, TerrainGenerator, TerrainOpts};
@@ -81,8 +79,8 @@ mod counting {
     }
 }
 
-/// Noise settings of the main world whose filling block is cave air (a data pack may pick any
-/// block): cells that count for no map and no section without being plain air.
+/// Noise settings of the main world whose ground is cave air (a data pack may write any material
+/// rule): cells that count for no map and no section without being plain air.
 const CAVE_AIR_SETTINGS: &str = "minecraft:rustcraft_test_cave_air_filling";
 
 const SEEDS: [i64; 3] = [0, -6_214_586_474_519_478_921, 1_234_567_890_123_456_789];
@@ -96,31 +94,31 @@ fn world() -> Option<&'static WorldData> {
     static WORLD: OnceLock<Option<WorldData>> = OnceLock::new();
     WORLD
         .get_or_init(|| {
-            let jar = rc_data::locate("26.3").ok().map(|i| i.client_jar).filter(|j| j.is_file());
-            let jar = rc_testdata::need(jar, "jar client 26.3")?;
-            let version = rc_testdata::need(rc_data::load_cached("26.3"), "rc-data cache 26.3")?;
-            let reports = rc_data::cache_root().join("26.3").join("generated").join("reports");
+            let jar = rc_data::locate(rc_data::game::VERSION).ok().map(|i| i.client_jar).filter(|j| j.is_file());
+            let jar = rc_testdata::need(jar, "client jar")?;
+            let version = rc_testdata::need(rc_data::load_cached(rc_data::game::VERSION), "rc-data cache")?;
+            let reports = rc_data::cache_root().join(rc_data::game::VERSION).join("generated").join("reports");
             let mut w = WorldData::load(&jar, Some(&reports), &version).expect("world data");
             let overworld =
                 w.pack.raw("noise_settings", "minecraft:overworld").expect("main world settings").to_owned();
-            let cave_air = with_default_block(&overworld, "minecraft:cave_air");
+            let cave_air = with_ground(&overworld, "minecraft:cave_air");
             Arc::make_mut(&mut w.pack).insert(&format!("noise_settings/{CAVE_AIR_SETTINGS}"), cave_air);
             Some(w)
         })
         .as_ref()
 }
 
-/// Main world settings text with another filling block than stone.
-fn with_default_block(settings: &str, block: &str) -> String {
-    let stone = "\"default_block\": \"minecraft:stone\"";
-    assert!(settings.contains(stone), "filling block of the main world settings not found");
-    settings.replacen(stone, &format!("\"default_block\": \"{block}\""), 1)
+/// Main world settings text with a ground made of `block`.
+fn with_ground(settings: &str, block: &str) -> String {
+    let rule = "\"material_rule\": \"minecraft:overworld\"";
+    assert!(settings.contains(rule), "material rule of the main world settings not found");
+    let ground = format!("\"material_rule\": {{\"type\": \"minecraft:block\", \"result_state\": \"{block}\"}}");
+    settings.replacen(rule, &ground, 1)
 }
 
 // ---- Filling --------------------------------------------------------------------------------
 
-/// Terrain generators compared: main world (normal, amplified), Nether, End, main world filled
-/// with cave air.
+/// Terrain generators compared: main world (normal, amplified), Nether, End.
 fn terrain_generators(w: &WorldData, seed: i64) -> Vec<(&'static str, TerrainGenerator)> {
     let presets = [
         ("main world", "minecraft:normal", "minecraft:overworld"),
@@ -128,16 +126,12 @@ fn terrain_generators(w: &WorldData, seed: i64) -> Vec<(&'static str, TerrainGen
         ("Nether", "minecraft:normal", "minecraft:the_nether"),
         ("End", "minecraft:normal", "minecraft:the_end"),
     ];
-    let mut out: Vec<_> = presets
+    presets
         .iter()
         .map(|&(label, preset, dim)| {
             (label, TerrainGenerator::from_preset(&w.pack, preset, dim, seed).expect("generator"))
         })
-        .collect();
-    let (source, _) = BiomeSource::from_preset(&w.pack, "minecraft:normal", "minecraft:overworld").expect("source");
-    let cave_air = TerrainGenerator::new(&w.pack, CAVE_AIR_SETTINGS, source, seed, -64, 384).expect("generator");
-    out.push(("cave air filling", cave_air));
-    out
+        .collect()
 }
 
 fn generate_targets(t: &TerrainGenerator, cache: &BiomeCache, stage: Stage) -> Vec<ProtoTerrain> {
@@ -196,7 +190,7 @@ fn column_filling_matches_block_by_block() {
         }
     }
     assert!(failures.is_empty(), "{} differences:\n{}", failures.len(), failures.join("\n"));
-    assert_eq!(compared, SEEDS.len() * 5 * 2 * 2 * TARGETS.len(), "chunks compared");
+    assert_eq!(compared, SEEDS.len() * 4 * 2 * 2 * TARGETS.len(), "chunks compared");
 }
 
 /// What a column filling keeping the LOWEST counted block of each column (instead of the first one
@@ -216,23 +210,12 @@ fn maps_at_lowest_counted_block(c: &ProtoTerrain, t: &TerrainGenerator) -> Proto
     s
 }
 
-/// What a filling counting every cell that is not plain air (cave air included) would give.
-fn counts_of_cells_not_plain_air(c: &ProtoTerrain) -> ProtoTerrain {
-    let mut s = c.clone();
-    for (count, section) in s.section_counts.iter_mut().zip(c.blocks.as_chunks::<4096>().0) {
-        *count = section.iter().filter(|&&b| b != AIR).count() as u16;
-    }
-    s
-}
-
 /// The data and the comparison of `column_filling_matches_block_by_block` see the mistakes a
-/// column filling could make: maps set at the last counted block, cave air counted (only the cave
-/// air filling has such cells, so it must be the one that catches it), last block left out.
+/// column filling could make: maps set at the last counted block, last block left out.
 #[test]
 fn filling_comparison_catches_sabotage() {
     let Some(w) = world() else { return };
     let mut caught_maps = Vec::new();
-    let mut caught_counts = Vec::new();
     for (label, mut t) in terrain_generators(w, SEEDS[0]) {
         t.opts = TerrainOpts { fill_column_tracking: true, ..TerrainOpts::from_env() };
         let mut cache = BiomeCache::default();
@@ -242,16 +225,12 @@ fn filling_comparison_catches_sabotage() {
             if proto_difference(&c, &maps_at_lowest_counted_block(&c, &t)).is_some() {
                 caught_maps.push(label);
             }
-            if proto_difference(&c, &counts_of_cells_not_plain_air(&c)).is_some() {
-                caught_counts.push(label);
-            }
             let mut truncated = c.clone();
             truncated.blocks.pop();
             assert!(proto_difference(&c, &truncated).is_some(), "{label}: missing last block not seen");
         }
     }
     assert!(caught_maps.len() >= 8, "maps at the last counted block seen only in {caught_maps:?}");
-    assert!(caught_counts.contains(&"cave air filling"), "cave air counted not seen ({caught_counts:?})");
 }
 
 // ---- Conversion -----------------------------------------------------------------------------
@@ -267,8 +246,8 @@ fn main_world(w: &WorldData, seed: i64) -> DimGen {
     dg
 }
 
-/// Generators compared: main world with structures (3 seeds), Nether, End, main world filled with
-/// cave air (whole sections of cave air under the ground).
+/// Generators compared: main world with structures (3 seeds), Nether, End, main world with a
+/// ground of cave air (whole sections of cave air under the ground).
 fn dim_generators(w: &WorldData) -> Vec<(String, DimGen)> {
     let noise = |settings: &str, source: &str, dim: &str, seed: i64| {
         let spec = GenSpec::Noise { settings: settings.into(), source: SourceSpec::MultiNoise(source.into()) };
@@ -282,7 +261,7 @@ fn dim_generators(w: &WorldData) -> Vec<(String, DimGen)> {
     let end = GenSpec::Noise { settings: "minecraft:end".into(), source: SourceSpec::TheEnd };
     out.push(("End".into(), DimGen::new(w, &end, "minecraft:the_end", SEEDS[2]).expect("generator")));
     out.push((
-        "cave air filling".into(),
+        "cave air ground".into(),
         noise(CAVE_AIR_SETTINGS, "minecraft:overworld", "minecraft:overworld", SEEDS[0]),
     ));
     out
@@ -346,7 +325,7 @@ fn noise_proto_carries_the_structures() {
     let t = dg.terrain_generator().expect("noise generator");
     for (x, z) in shaped {
         let reference = dg.terrain(x, z, &cache, None);
-        let converted = |p: ProtoTerrain| dg.convert_noise_terrain(t, &p, &cache);
+        let converted = |mut p: ProtoTerrain| dg.convert_noise_terrain(t, &mut p, &cache);
         assert_eq!(chunk_difference(&reference, &converted(noise_proto(&dg, &cache, x, z))), None, "({x}, {z})");
         let noise_alone = converted(t.generate(x, z, &cache, None));
         assert!(chunk_difference(&reference, &noise_alone).is_some(), "({x}, {z}) not shaped by a structure");
@@ -354,7 +333,7 @@ fn noise_proto_carries_the_structures() {
 }
 
 /// Every conversion path against the old one, twice in a row (the second run takes the buffers
-/// handed back by the first). The cave air filling must hold sections of cave air only, which a
+/// handed back by the first). The cave air ground must hold sections of cave air only, which a
 /// skip keyed on the section counts would turn into plain air.
 #[test]
 fn conversion_paths_match_old() {
@@ -565,14 +544,14 @@ fn conversion_bench() {
     let mut cache = BiomeCache::default();
     dg.prepare_biomes(&mut cache, &around);
     counting::client_options();
-    let protos: Vec<ProtoTerrain> = around.iter().map(|&(x, z)| noise_proto(&dg, &cache, x, z)).collect();
+    let mut protos: Vec<ProtoTerrain> = around.iter().map(|&(x, z)| noise_proto(&dg, &cache, x, z)).collect();
     let mut variants = vec![("old", ConversionOpts::OLD)];
     variants.extend(conversion_variants().into_iter().filter(|(_, o)| !o.reuse_proto_buffer));
     alternated("conversion alone, 1 thread", "ms / chunk", 20, &variants, |o| {
         dg.conversion = o;
         let t = dg.terrain_generator().expect("noise generator");
         let s = Instant::now();
-        for p in &protos {
+        for p in &mut protos {
             std::hint::black_box(dg.convert_noise_terrain(t, p, &cache));
         }
         s.elapsed().as_secs_f64() * 1e3 / protos.len() as f64
@@ -581,7 +560,7 @@ fn conversion_bench() {
         dg.conversion = o;
         let t = dg.terrain_generator().expect("noise generator");
         megacycles_per_item(protos.len(), || {
-            for p in &protos {
+            for p in &mut protos {
                 std::hint::black_box(dg.convert_noise_terrain(t, p, &cache));
             }
         })

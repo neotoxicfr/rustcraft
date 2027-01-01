@@ -3,8 +3,8 @@
 //! llama through the stretched and inflated box, smoothed rotation).
 
 use rc_client::Event;
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::entity::Meta;
+use rc_packets::play::SoundRef;
 
 use super::mob::{Ent, Mob};
 use super::mounts::SADDLE;
@@ -60,7 +60,7 @@ fn sounds(p: &Probe, events: &[Event]) -> Vec<String> {
         .filter_map(|e| match e {
             Event::Sound(s) => Some(match &s.sound {
                 SoundRef::Id(i) => reg.entries.get(*i as usize).cloned().unwrap_or_default(),
-                SoundRef::Named(n) => n.clone(),
+                SoundRef::Named(n, _) => n.clone(),
             }),
             _ => None,
         })
@@ -71,7 +71,7 @@ fn stack(id: &str, count: i32) -> Option<Stack> {
     Some(Stack { id: id.into(), count, components: None })
 }
 
-/// Saddle fitted (pig sound), mount, carrot in hand: the player steers; boost of 140 to 980
+/// Saddle fitted (pig sound), mount, carrot in hand: the player steers; boost of 140 to 700
 /// ticks (index 18), stick worn by 7; second use during the boost: no boost, "used"
 /// statistic. Without the carrot, the pig is no longer steered.
 #[test]
@@ -98,7 +98,7 @@ fn saddled_pig_steered_with_carrot() {
 
     p.s.on_use_item(0);
     let total = mob(&p, pig).neth.boost_total;
-    assert!((140..=980).contains(&total), "no boost: {total}");
+    assert!((140..=700).contains(&total), "no boost: {total}");
     let st = p.s.slots[slot].clone().expect("stick");
     assert_eq!(p.s.life.items.damage(&st), 7, "carrot on a stick wear");
     let mut m = p.s.mob_ref(pig).cloned().expect("pig");

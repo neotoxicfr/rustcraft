@@ -6,8 +6,8 @@
 use crossbeam_channel::Receiver;
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::play::{PlayerPosition, SoundPacket, SoundRef};
+use rc_packets::entity::Meta;
+use rc_packets::play::{PlayerPosition, SoundPacket, SoundRef};
 
 use crate::blocks::probe::Probe;
 use crate::dims::rel;
@@ -71,7 +71,7 @@ fn heard(p: &Probe) -> Vec<(String, SoundPacket)> {
     let sounds = p.s.data.registry("minecraft:sound_event").expect("sound registry");
     let named = |s: SoundPacket| match &s.sound {
         SoundRef::Id(i) => (sounds.entries[*i as usize].clone(), s),
-        SoundRef::Named(n) => (format!("{n:?}"), s),
+        SoundRef::Named(n, _) => (format!("{n:?}"), s),
     };
     p.take_events()
         .into_iter()
@@ -93,6 +93,7 @@ fn use_flags(m: &mut Mob) -> i8 {
 
 fn mob(p: &mut Probe, kind: Kind, pos: [f64; 3]) -> Mob {
     let mut m = p.s.new_mob(kind, pos, 0.0);
+    m.head_yaw = 0.0;
     m.tick_count = 1;
     m
 }
@@ -633,7 +634,7 @@ fn told_to_host(events: Vec<Event>, me: i32) -> Vec<Told> {
 
 /// The same for the guest `me`, from its packets read back by the client's decoders.
 fn told_to_guest(p: &Probe, packets: &Receiver<Vec<u8>>, me: i32) -> Vec<Told> {
-    use rc_proto_v777::{entity, play};
+    use rc_packets::{entity, play};
     let ids = *p.s.peer.ids();
     let told = |b: Vec<u8>| {
         let mut r = rc_proto::Reader::new(&b);
@@ -703,11 +704,12 @@ fn seat_on(p: &mut Probe, who: Option<usize>, what: &str, at: [f64; 3]) -> i32 {
 }
 
 /// A player, host or guest, taken off a horse, a boat or a cushion by the spear of a mob: its client
-/// is told first that it is no longer seated, then where it stands, its velocity and its view kept,
-/// so that it flies away from the charge. Fails on the code before: the client, told of the seat at
-/// the end of the tick, ignored the spot, and the cushion's teleport stopped it.
+/// is told first that it is no longer seated, then where it stands, its velocity and its view kept.
+/// Fails on the code before: the client, told of the seat at the end of the tick, ignored the spot,
+/// and the cushion's teleport stopped it. The push of the charge does not outlive the seat
+/// (ECART-CP-09): the spot restarts the velocity the server holds, as in the game.
 #[test]
-fn the_client_of_an_unseated_player_lands_beside_and_flies_off() {
+fn the_client_of_an_unseated_player_lands_beside() {
     let ahead = [0.5, G, 2.0];
     for what in ["horse", "boat", "cushion"] {
         for who in [None, Some(0)] {
@@ -729,7 +731,7 @@ fn the_client_of_an_unseated_player_lands_beside_and_flies_off() {
             let mut m = charger(&mut p, stack("minecraft:iron_spear"), 0.5);
             m.pitch = if what == "horse" { 0.0 } else { 15.0 }; // seated low
             p.s.spear_use_tick(&mut m);
-            // The player's own tick, then the tracking of the next one, which sends the velocity.
+            // The player's own tick, then a tracking, which sends the velocity.
             p.s.as_player(who, |s| s.player_velocity_tick());
             p.s.send_requested_velocities();
 
@@ -740,7 +742,7 @@ fn the_client_of_an_unseated_player_lands_beside_and_flies_off() {
             let (pos, velocity) = p.s.as_player(who, |s| (s.pos, s.mobs.player_vel));
             let quantized = crate::mobs::track::lp_quantize(velocity);
             let place = format!("{what}, guest {}: {told:?}", who.is_some());
-            assert!(quantized[2] > 0.0, "setup: pushed south, {place}");
+            assert_eq!((quantized[0], quantized[2]), (0.0, 0.0), "pushed all the same, {place}");
             assert_ne!(pos, seat, "setup: set down elsewhere, {place}");
             let seen = seen_by_the_client(&told, vehicle, me);
             let (at, speed) = seen.unwrap_or_else(|| panic!("still seated or never set down, {place}"));

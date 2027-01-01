@@ -3,7 +3,7 @@
 
 use rc_proto::varint::read_varint;
 use rc_proto::{Decode, Reader, Result};
-use rc_proto_v777::item::{ItemCodec, ItemStack};
+use rc_packets::item::{ItemCodec, ItemStack};
 
 /// Set of item references: named tag or list of identifiers.
 #[derive(Debug, Clone, PartialEq)]

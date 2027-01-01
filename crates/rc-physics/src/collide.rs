@@ -347,6 +347,11 @@ pub fn sweep(boxes: &[Aabb], start: &Aabb, d: [f64; 3]) -> [f64; 3] {
 
 /// `sweep` over boxes given in several slices, in order (see `clip_axis_parts`).
 fn sweep_parts(parts: &[&[Aabb]], start: &Aabb, d: [f64; 3]) -> [f64; 3] {
+    // Nothing around: the movement is allowed as it is, however small. A box anywhere in the zone,
+    // even out of the way, stops the movements under `EPS`.
+    if parts.iter().all(|part| part.is_empty()) {
+        return d;
+    }
     let mut m = [0.0f64; 3];
     let mut b = *start;
     let order = if d[0].abs() >= d[2].abs() { [1, 0, 2] } else { [1, 2, 0] };

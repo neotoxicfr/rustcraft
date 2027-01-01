@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use rc_client::Event;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::play::SoundRef;
 
 use super::goals::surface_goals::SGoal;
 use super::goals::{Food, Goal, Who, max_head_y};

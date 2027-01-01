@@ -14,9 +14,9 @@ use rc_data::VersionData;
 use rc_net::{FrameDecoder, Next};
 use rc_proto::varint::{read_varint, write_varint};
 use rc_proto::{Decode, Encode, Reader};
-use rc_proto_v777::chunk::{ChunkContext, read_chunk};
-use rc_proto_v777::config::{DimensionHeight, Login, SpawnInfo, read_login, read_registry_data, read_spawn_info};
-use rc_proto_v777::play::{self, ChunkBatchRate};
+use rc_packets::chunk::{ChunkContext, read_chunk};
+use rc_packets::config::{DimensionHeight, Login, SpawnInfo, read_login, read_registry_data, read_spawn_info};
+use rc_packets::play::{self, ChunkBatchRate};
 
 use crate::dispatch::{
     BorderPacket, ChatPacket, ConfigurationPacket, ContainerPacket, Dispatch, EntityPacket, HudPacket, LoginPacket,
@@ -51,10 +51,14 @@ pub fn connect(mut cfg: Config, data: Arc<VersionData>) -> Result<Session, Error
     let ids = Ids::resolve(&data)?;
     // Services keys (player chat sessions), asked for at startup; at the latest here.
     crate::chat_verify::start_services_keys();
-    let typed = crate::status::ServerAddress::new(cfg.host.clone(), cfg.port);
+    let typed = crate::status::ServerAddress {
+        host: cfg.host.clone(),
+        port: cfg.port,
+        properties: std::mem::take(&mut cfg.properties),
+    };
     let resolved =
         crate::status::resolve(&typed).ok_or_else(|| Error::Invalid(format!("unknown host: {}", cfg.host)))?;
-    (cfg.host, cfg.port) = (resolved.host, resolved.port);
+    (cfg.host, cfg.port) = (resolved.announced_host(&typed), resolved.port);
     // Connection timeout of 30 s per address (Netty default in the game).
     let mut last = std::io::Error::from(std::io::ErrorKind::AddrNotAvailable);
     let mut opened = None;
@@ -242,11 +246,17 @@ struct Connection<'a> {
     /// Key set of the services for the chat sessions (`chat_verify::services_keys`).
     services_keys: fn() -> Arc<Vec<Vec<u8>>>,
     phase: Phase,
+    /// Agreed with the server, in force once it says so ([`Connection::apply_options`]).
+    login_keys: Option<crate::login_keys::LoginKeys>,
+    /// Compression threshold announced, in force once the server says so.
+    compression: i32,
+    /// What we send is compressed.
+    compressed: bool,
     uuid: u128,
     dims: Vec<Option<DimensionHeight>>,
     biome_names: Vec<String>,
     clock_names: Vec<String>,
-    chat_types: Vec<rc_proto_v777::play::ChatType>,
+    chat_types: Vec<rc_packets::play::ChatType>,
     chat_index: i32,
     /// Chat lines waiting for the account's block list, oldest first (`chat_line`).
     held_chat: VecDeque<ChatLine>,
@@ -255,14 +265,16 @@ struct Connection<'a> {
     blocklist_settled: fn() -> bool,
     /// Known players and validation of their signed messages (`chat_verify.rs`).
     remote: crate::chat_verify::Remote,
-    items: rc_proto_v777::item::ItemCodec,
-    meta: rc_proto_v777::entity::MetaCodec,
+    items: rc_packets::item::ItemCodec,
+    meta: rc_packets::entity::MetaCodec,
     /// Item codec handed to the pool's decodings.
-    heavy_items: Arc<rc_proto_v777::item::ItemCodec>,
+    heavy_items: Arc<rc_packets::item::ItemCodec>,
     /// Inflates the first bytes of a large packet to learn its kind (`large_packet`).
     peek: flate2::Decompress,
     ctx: Option<ChunkContext>,
     batch_start: Instant,
+    /// Clock of the batches of chunks; stands still for a scripted player.
+    now: fn() -> Instant,
     rate: ChunkBatchRate,
     states: u32,
     /// The game's own data: known packs, contents of the entries the server omits.
@@ -280,11 +292,11 @@ impl<'a> Connection<'a> {
         services_keys: fn() -> Arc<Vec<Vec<u8>>>,
     ) -> Self {
         let names = |r: &str| data.registry(r).map(|r| r.entries.clone()).unwrap_or_default();
-        let items = rc_proto_v777::item::ItemCodec::new(
+        let items = rc_packets::item::ItemCodec::new(
             &names("minecraft:data_component_type"),
             &names("minecraft:consume_effect_type"),
         );
-        let meta = rc_proto_v777::entity::MetaCodec::new(items.clone(), &names("minecraft:particle_type"));
+        let meta = rc_packets::entity::MetaCodec::new(items.clone(), &names("minecraft:particle_type"));
         Connection {
             cfg,
             link,
@@ -292,6 +304,9 @@ impl<'a> Connection<'a> {
             progress: crate::progress::ids(&link.ids),
             services_keys,
             phase: Phase::Login,
+            login_keys: None,
+            compression: 0,
+            compressed: false,
             uuid: cfg.uuid.unwrap_or_else(|| crate::offline_uuid(&cfg.name)),
             dims: Vec::new(),
             biome_names: Vec::new(),
@@ -307,6 +322,7 @@ impl<'a> Connection<'a> {
             meta,
             ctx: None,
             batch_start: Instant::now(),
+            now: Instant::now,
             rate: ChunkBatchRate::default(),
             states: data.states.len() as u32,
             data,
@@ -320,7 +336,7 @@ impl<'a> Connection<'a> {
         // Intent 3 for a connection opened by a transfer (§ 10).
         let intent = if cfg.transfer { 3 } else { 2 };
         link.send(link.ids.intention, |w| {
-            play::write_handshake(w, rc_proto_v777::PROTOCOL, &cfg.host, cfg.port, intent)
+            play::write_handshake(w, rc_packets::PROTOCOL, &cfg.host, cfg.port, intent)
         })?;
         link.names.set_phase(rc_data::Phase::Login);
         link.send(link.ids.hello, |w| play::write_hello(w, &cfg.name, self.uuid))?;
@@ -456,6 +472,20 @@ impl<'a> Connection<'a> {
         Ok(Flow::Next)
     }
 
+    /// Command tree (configuration or play): held for the signed commands, and told to the game.
+    fn commands(&self, r: &mut Reader<'_>, out: &mut Emit<'_>) -> Flow {
+        match commands_event(r) {
+            Event::Disconnected(reason) => Flow::End(reason),
+            ev => {
+                if let Event::Commands(t) = &ev {
+                    self.link.set_commands(out.n, t);
+                }
+                out.push(ev);
+                Flow::Next
+            }
+        }
+    }
+
     /// Result of a packet of `extra.rs` (configuration or play).
     fn extra_outcome(&self, handled: Handled, out: &mut Emit<'_>) -> Flow {
         match handled {
@@ -489,15 +519,15 @@ impl<'a> Connection<'a> {
         let ids = &link.ids;
         match packet {
             LoginPacket::Common(c) => return self.common_packet(c, id, r, out),
-            LoginPacket::Compression => {
-                let t = read_varint(r)?;
-                link.set_compression(t);
-                dec.set_compression_unvalidated(t);
+            LoginPacket::SetupCompression => self.compression = read_varint(r)?,
+            LoginPacket::ApplyOptions => {
+                let options = r.u8()?;
+                self.apply_options(options, ids.login_options_applied, dec)?;
             }
             LoginPacket::Finished => {
-                read_login_finished(r)?;
+                let options = read_login_finished(r)?;
                 out.push(Event::LoginFinished);
-                link.send(ids.login_acknowledged, |_| {})?;
+                self.apply_options(options, ids.login_acknowledged, dec)?;
                 self.phase = Phase::Configuration;
                 link.names.set_phase(rc_data::Phase::Configuration);
                 // Client brand, before the client information (§ 13): that of the official game,
@@ -506,19 +536,25 @@ impl<'a> Connection<'a> {
                     rc_proto::write_str(w, "minecraft:brand");
                     rc_proto::write_str(w, "vanilla");
                 })?;
+                // The mods of the client, after its brand: none.
+                link.send(ids.cfg_custom_payload_out, |w| {
+                    rc_proto::write_str(w, "minecraft:mod_list");
+                    write_varint(w, 0);
+                })?;
                 link.send(ids.cfg_client_information, |w| play::write_client_information(w, &cfg.info))?;
             }
             LoginPacket::EncryptionRequest => {
-                // Online server (`authentication.md` § 2): `join`, then plaintext reply
-                // and encryption in both directions.
-                let req = crate::session::read_encryption_request(r)?;
+                // Online server (`authentication.md` § 2): `join`, then our half of the keys. The
+                // streams stay in the clear until the server says so.
+                let opening = crate::login_keys::Opening::read(r)?;
                 out.push(Event::LoginStatus("connect.authorizing"));
-                match crate::session::answer(&req, cfg.token.as_ref(), self.uuid, cfg.lan) {
-                    Ok((body, secret)) => {
+                match crate::session::answer(&opening, &cfg.name, cfg.token.as_ref(), self.uuid, cfg.lan) {
+                    Ok((public_key, keys)) => {
                         out.push(Event::LoginStatus("connect.encrypting"));
-                        link.send(ids.login_key, |w| w.extend_from_slice(&body))?;
-                        link.enable_encryption(&secret);
-                        dec.enable_encryption(&secret);
+                        link.send(ids.login_key, |w| {
+                            crate::login_keys::write_answer(w, &public_key, &keys.signature)
+                        })?;
+                        self.login_keys = Some(keys);
                     }
                     Err(reason) => {
                         out.push(Event::Kicked(reason));
@@ -557,6 +593,32 @@ impl<'a> Connection<'a> {
         Ok(Flow::Next)
     }
 
+    /// Puts in force what the login agreed on: encryption (bit 0), compression (bit 1). What the
+    /// server sends next is read with it; our `acknowledgement` still leaves without it.
+    fn apply_options(&mut self, options: u8, acknowledgement: i32, dec: &mut FrameDecoder) -> Result<(), Error> {
+        let encryption = options & 1 != 0;
+        let keys = if encryption { self.login_keys.take() } else { None };
+        if encryption && keys.is_none() {
+            return Err(invalid("encryption without a key"));
+        }
+        let compression = options & 2 != 0;
+        if let Some(keys) = &keys {
+            dec.enable_encryption(&keys.to_client);
+        }
+        if compression {
+            dec.set_compression_unvalidated(self.compression);
+        }
+        self.link.send(acknowledgement, |_| {})?;
+        if let Some(keys) = &keys {
+            self.link.enable_encryption(&keys.to_server);
+        }
+        if compression {
+            self.link.set_compression(self.compression);
+        }
+        self.compressed = compression;
+        Ok(())
+    }
+
     // ---------- Configuration ----------
 
     fn configuration_packet(
@@ -593,6 +655,7 @@ impl<'a> Connection<'a> {
             }
             C::Tags => out.push(self.update_tags(r)?),
             C::CustomPayload => link.stats.custom_payload(r)?,
+            C::Commands => return Ok(self.commands(r, out)),
             C::Disconnect => {
                 if let Some(c) = rc_proto::nbt::read(r).ok().flatten().as_ref().and_then(rc_text::from_nbt) {
                     out.push(Event::Kicked(Box::new(c)));
@@ -667,6 +730,11 @@ impl<'a> Connection<'a> {
                 self.chat_types = reg.entries.iter().map(|(n, nbt)| crate::chat::chat_type(n, nbt.as_ref())).collect();
             }
             name if crate::registry_kept_by_app(name) => {
+                // One set the game cannot read ends the connection.
+                if name == "minecraft:block_sound_set" {
+                    let sets = crate::world_types::block_sounds(&reg.entries);
+                    rc_data::check_block_sounds(&sets, self.data).map_err(|e| Error::Registry(e.to_string()))?;
+                }
                 out.push(Event::Registry { name: name.to_owned(), entries: reg.entries });
             }
             _ => {}
@@ -796,9 +864,6 @@ impl<'a> Connection<'a> {
             // only on an online server (`authentication.md` § 3.2).
             self.chat_index = 0;
             self.remote = crate::chat_verify::Remote::new(l.enforces_secure_chat, (self.services_keys)());
-            // A tree of the previous session still decoding on the pool must not land in this one:
-            // the barrier goes up before the reset clears the tree.
-            link.drop_commands_before(out.n);
             let generation = link.chat_reset(self.uuid, l.online_mode, l.enforces_secure_chat);
             if l.online_mode
                 && let Some(t) = &self.cfg.token
@@ -849,12 +914,12 @@ impl<'a> Connection<'a> {
                 }
             }
             W::ChunkBatchStart => {
-                self.batch_start = Instant::now();
+                self.batch_start = (self.now)();
                 return Ok(Flow::Next);
             }
             W::ChunkBatchFinished => {
                 let size = read_varint(r)?;
-                self.rate.on_batch(size, self.batch_start.elapsed().as_nanos() as f64);
+                self.rate.on_batch(size, ((self.now)() - self.batch_start).as_nanos() as f64);
                 let desired = self.rate.desired_chunks_per_tick();
                 self.link.send(self.link.ids.chunk_batch_received, |w| desired.encode(w))?;
                 return Ok(Flow::Next);
@@ -907,7 +972,7 @@ impl<'a> Connection<'a> {
                 let c = self.ctx.ok_or_else(|| invalid("light before entering the game"))?;
                 let x = read_varint(r)?;
                 let z = read_varint(r)?;
-                let light = rc_proto_v777::chunk::read_light(r, c.sections)?;
+                let light = rc_packets::chunk::read_light(r, c.sections)?;
                 Event::LightUpdate { x, z, light: Box::new(light) }
             }
             W::GameEvent => {
@@ -920,7 +985,7 @@ impl<'a> Connection<'a> {
             W::LevelParticles => Event::Particles(Box::new(self.meta.read_level_particles(r)?)),
             W::BlockChangedAck => Event::BlockChangedAck(read_varint(r)?),
             W::BlockDestruction => {
-                let (id, pos, stage) = rc_proto_v777::interact::read_block_destruction(r)?;
+                let (id, pos, stage) = rc_packets::interact::read_block_destruction(r)?;
                 Event::BlockDestruction { id, pos, stage }
             }
             W::LevelEvent => {
@@ -931,7 +996,7 @@ impl<'a> Connection<'a> {
                 let (category, name) = play::read_stop_sound(r)?;
                 Event::StopSound { category, name }
             }
-            W::MapData => Event::MapData(rc_proto_v777::map::read_map_item_data(r)?),
+            W::MapData => Event::MapData(rc_packets::map::read_map_item_data(r)?),
             W::SpawnPosition => {
                 let (dimension, pos, _, _) = play::read_spawn_position(r)?;
                 Event::SpawnPosition { dimension, pos: [pos.x, pos.y, pos.z] }
@@ -967,20 +1032,12 @@ impl<'a> Connection<'a> {
                     Err(e) => return Ok(Flow::End(e)),
                 }
             }
-            ChatPacket::Commands => match commands_event(r) {
-                Event::Disconnected(reason) => return Ok(Flow::End(reason)),
-                ev => {
-                    if let Event::Commands(t) = &ev {
-                        self.link.set_commands(out.n, t);
-                    }
-                    out.push(ev)
-                }
-            },
+            ChatPacket::Commands => return Ok(self.commands(r, out)),
             ChatPacket::CommandSuggestions => {
-                out.push(Event::CommandSuggestions(rc_proto_v777::commands::read_command_suggestions(r)?))
+                out.push(Event::CommandSuggestions(rc_packets::commands::read_command_suggestions(r)?))
             }
             ChatPacket::ChatCompletions => {
-                let (action, entries) = rc_proto_v777::commands::read_chat_completions(r)?;
+                let (action, entries) = rc_packets::commands::read_chat_completions(r)?;
                 out.push(Event::ChatCompletions { action, entries });
             }
             ChatPacket::DisguisedChat => {
@@ -1097,10 +1154,10 @@ impl<'a> Connection<'a> {
 
     fn hud_packet(&mut self, packet: HudPacket, r: &mut Reader<'_>, out: &mut Emit<'_>) -> Result<(), Error> {
         use HudPacket as H;
-        use rc_proto_v777::scores;
+        use rc_packets::scores;
         let event = match packet {
             H::PlayerInfoUpdate => {
-                let u = rc_proto_v777::players::read_info_update(r)?;
+                let u = rc_packets::players::read_info_update(r)?;
                 self.remote.apply(&u).map_err(invalid)?;
                 for e in &u.entries {
                     if let Some((name, _)) = &e.profile {
@@ -1115,7 +1172,7 @@ impl<'a> Connection<'a> {
             H::ResetScore => Event::Score(Box::new(scores::read_reset_score(r)?)),
             H::PlayerTeam => Event::Score(Box::new(scores::read_player_team(r)?)),
             H::BossEvent => Event::Boss(play::read_boss_event(r)?),
-            H::Waypoint => Event::Waypoint(Box::new(rc_proto_v777::waypoint::read_waypoint(r)?)),
+            H::Waypoint => Event::Waypoint(Box::new(rc_packets::waypoint::read_waypoint(r)?)),
             H::TitleText => Event::Title(rc_proto::nbt::read(r)?),
             H::SubtitleText => Event::Subtitle(rc_proto::nbt::read(r)?),
             H::TitlesAnimation => Event::TitleTimes(play::read_titles_animation(r)?),
@@ -1125,7 +1182,7 @@ impl<'a> Connection<'a> {
                 Event::TabList { header, footer }
             }
             H::PlayerInfoRemove => {
-                let gone = rc_proto_v777::players::read_info_remove(r)?;
+                let gone = rc_packets::players::read_info_remove(r)?;
                 self.remote.remove(&gone);
                 Event::PlayersRemoved(gone)
             }
@@ -1182,21 +1239,21 @@ impl<'a> Connection<'a> {
                 Event::Recipes(ev)
             }
             K::OpenScreen => {
-                let (window, kind, title) = rc_proto_v777::container::read_open_screen(r)?;
+                let (window, kind, title) = rc_packets::container::read_open_screen(r)?;
                 let title = title.as_ref().and_then(rc_text::from_nbt).map(Box::new);
                 Event::OpenScreen { window, kind, title }
             }
             K::MerchantOffers => {
-                Event::MerchantOffers(Box::new(rc_proto_v777::special::read_merchant_offers(items, r)?))
+                Event::MerchantOffers(Box::new(rc_packets::special::read_merchant_offers(items, r)?))
             }
-            K::UpdateRecipes => Event::UpdateRecipes(Box::new(rc_proto_v777::special::read_update_recipes(items, r)?)),
+            K::UpdateRecipes => Event::UpdateRecipes(Box::new(rc_packets::special::read_update_recipes(items, r)?)),
             K::MountScreenOpen => {
-                let (window, columns, entity) = rc_proto_v777::special::read_mount_screen_open(r)?;
+                let (window, columns, entity) = rc_packets::special::read_mount_screen_open(r)?;
                 Event::MountScreen { window, columns, entity }
             }
             K::OpenBook => Event::OpenBook(read_varint(r)?),
             K::OpenSignEditor => {
-                let (p, front) = rc_proto_v777::special::read_open_sign_editor(r)?;
+                let (p, front) = rc_packets::special::read_open_sign_editor(r)?;
                 Event::OpenSignEditor { pos: [p.x, p.y, p.z], front }
             }
             K::TagQuery => {
@@ -1216,7 +1273,7 @@ impl<'a> Connection<'a> {
                 Event::ContainerClosed
             }
             K::SetData => {
-                let (window, prop, value) = rc_proto_v777::container::read_set_data(r)?;
+                let (window, prop, value) = rc_packets::container::read_set_data(r)?;
                 Event::ContainerData { window, prop, value }
             }
         };
@@ -1228,11 +1285,11 @@ impl<'a> Connection<'a> {
 /// Entity packets (`entities.md` part 1).
 fn entity_packet(
     packet: EntityPacket,
-    meta: &rc_proto_v777::entity::MetaCodec,
+    meta: &rc_packets::entity::MetaCodec,
     r: &mut Reader<'_>,
 ) -> rc_proto::Result<crate::EntityEvent> {
     use crate::EntityEvent as E;
-    use rc_proto_v777::entity as en;
+    use rc_packets::entity as en;
     Ok(match packet {
         EntityPacket::Add => E::Add(Box::new(en::read_add_entity(r)?)),
         EntityPacket::Remove => E::Remove(en::read_remove_entities(r)?),
@@ -1248,6 +1305,10 @@ fn entity_packet(
         EntityPacket::Motion => {
             let (id, velocity) = en::read_motion(r)?;
             E::Motion { id, velocity }
+        }
+        EntityPacket::Push => {
+            let (id, impulse) = en::read_motion(r)?;
+            E::Push { id, impulse }
         }
         EntityPacket::Data => {
             let (id, values) = meta.read_entity_data(r)?;
@@ -1269,10 +1330,7 @@ fn entity_packet(
             let (id, yaw) = en::read_hurt_animation(r)?;
             E::Hurt { id, yaw }
         }
-        EntityPacket::Damage => {
-            let (id, source) = en::read_damage_event(r)?;
-            E::Damage { id, source }
-        }
+        EntityPacket::Damage => E::Damage(en::read_damage_event(r)?),
         EntityPacket::Passengers => {
             let (vehicle, passengers) = en::read_passengers(r)?;
             E::Passengers { vehicle, passengers }
@@ -1291,8 +1349,8 @@ fn entity_packet(
 }
 
 /// One of the six world border packets.
-fn read_border(packet: BorderPacket, r: &mut Reader<'_>) -> rc_proto::Result<rc_proto_v777::border::BorderPacket> {
-    use rc_proto_v777::border as b;
+fn read_border(packet: BorderPacket, r: &mut Reader<'_>) -> rc_proto::Result<rc_packets::border::BorderPacket> {
+    use rc_packets::border as b;
     match packet {
         BorderPacket::Initialize => b::read_init(r),
         BorderPacket::Center => b::read_center(r),
@@ -1320,7 +1378,8 @@ fn read_known_packs(r: &mut Reader<'_>) -> rc_proto::Result<Vec<(String, String,
 /// The login's last packet, read like the game's client: the profile (UUID, name, at most 16
 /// properties), then the session identifier, and nothing after. A packet without the identifier
 /// is a decoding failure that ends the connection, as in the game.
-fn read_login_finished(r: &mut Reader<'_>) -> rc_proto::Result<()> {
+/// The options it puts in force.
+fn read_login_finished(r: &mut Reader<'_>) -> rc_proto::Result<u8> {
     let _profile_id = u128::decode(r)?;
     let _name = rc_proto::read_str(r, 16)?;
     let properties = rc_proto::read_len(r, 16)?;
@@ -1332,7 +1391,9 @@ fn read_login_finished(r: &mut Reader<'_>) -> rc_proto::Result<()> {
         }
     }
     let _session_id = u128::decode(r)?;
-    r.finish()
+    let options = r.u8()?;
+    r.finish()?;
+    Ok(options)
 }
 
 /// Unknown state identifier: decoding error that ends the session, like the game
@@ -1350,7 +1411,7 @@ fn commands_event(r: &mut Reader<'_>) -> Event {
     if let Some(path) = rc_data::env_os!("RUSTCRAFT_CMDDUMP") {
         let _ = std::fs::write(path, r.rest());
     }
-    match rc_proto_v777::commands::read_commands(r) {
+    match rc_packets::commands::read_commands(r) {
         Ok(t) => Event::Commands(Box::new(t)),
         Err(_) => Event::Disconnected(crate::reason::decode_failed("minecraft:commands")),
     }
@@ -1371,7 +1432,7 @@ fn decode_heavy(
     raw: &[u8],
     (chunk_id, light_id, commands_id, map_id, recipe_id): (i32, i32, i32, i32, i32),
     ctx: &ChunkContext,
-    items: &rc_proto_v777::item::ItemCodec,
+    items: &rc_packets::item::ItemCodec,
 ) -> Event {
     let mut r = Reader::new(raw);
     match read_varint(&mut r) {
@@ -1390,7 +1451,7 @@ fn decode_heavy(
             let light = (|| -> rc_proto::Result<Event> {
                 let x = read_varint(&mut r)?;
                 let z = read_varint(&mut r)?;
-                let light = rc_proto_v777::chunk::read_light(&mut r, ctx.sections)?;
+                let light = rc_packets::chunk::read_light(&mut r, ctx.sections)?;
                 Ok(Event::LightUpdate { x, z, light: Box::new(light) })
             })();
             light.unwrap_or_else(|_| Event::Disconnected(crate::reason::decode_failed("minecraft:light_update")))
@@ -1398,7 +1459,7 @@ fn decode_heavy(
         // Command tree of an operator (often more than 16 KiB compressed).
         Ok(id) if id == commands_id => commands_event(&mut r),
         // Full map (128 × 128 bytes: more than 16 KiB).
-        Ok(id) if id == map_id => rc_proto_v777::map::read_map_item_data(&mut r).map_or_else(
+        Ok(id) if id == map_id => rc_packets::map::read_map_item_data(&mut r).map_or_else(
             |_| Event::Disconnected(crate::reason::decode_failed("minecraft:map_item_data")),
             Event::MapData,
         ),
@@ -1421,8 +1482,8 @@ fn read_game_test_highlight(r: &mut Reader<'_>) -> rc_proto::Result<Event> {
 mod highlight_tests {
     use super::*;
 
-    /// The login's last packet must hold the session identifier after the profile, and nothing
-    /// more: a server that stops after the profile (or writes extra bytes) is refused like the
+    /// The login's last packet must hold the session identifier and the connection options after the
+    /// profile, and nothing more: a server that stops after the profile (or writes extra bytes) is refused like the
     /// game's client refuses it.
     #[test]
     fn login_finished_needs_the_session_identifier() {
@@ -1433,7 +1494,9 @@ mod highlight_tests {
         assert!(read_login_finished(&mut Reader::new(&profile)).is_err(), "profile alone accepted");
         let mut full = profile.clone();
         9u128.encode(&mut full);
-        assert!(read_login_finished(&mut Reader::new(&full)).is_ok(), "profile and session refused");
+        assert!(read_login_finished(&mut Reader::new(&full)).is_err(), "options missing, accepted");
+        full.push(3);
+        assert_eq!(read_login_finished(&mut Reader::new(&full)).ok(), Some(3), "whole packet refused");
         full.push(0);
         assert!(read_login_finished(&mut Reader::new(&full)).is_err(), "extra byte accepted");
     }
@@ -1536,6 +1599,9 @@ mod network_thread_tests {
         assert!(conn.handle(&pop, &mut out, &mut dec, &mut decoding).is_err(), "bundle past the limit accepted");
     }
 }
+
+#[path = "scripted.rs"]
+pub mod scripted;
 
 #[cfg(test)]
 #[path = "held_chat_tests.rs"]

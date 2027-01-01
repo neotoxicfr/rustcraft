@@ -49,8 +49,11 @@ fn add_evil_goals(m: &mut Mob) {
 
 /// The killer gets armor, damage, attack goals and its name.
 pub fn set_variant(m: &mut Mob, v: i32) {
+    // Looked at for every rabbit, which is enough to be written.
+    m.attrs.attack.saved = true;
     if v == EVIL {
         m.attrs.armor.base = 8.0;
+        m.attrs.armor.saved = true;
         add_evil_goals(m);
         m.attrs.attack.set_mod(EVIL_MOD, 5.0, 0);
         if m.custom_name.is_none() {
@@ -242,7 +245,7 @@ pub fn eat_carrot(s: &mut Server, m: &mut Mob, p: [i32; 3]) {
             let to = s.with_prop_int(st, PropKey::Age, age - 1).unwrap_or(st);
             s.set_block(crops, to, 2);
             s.game_event_block("minecraft:block_change", crops, Some(Ent::Mob(m.id)), None);
-            s.level_event(2001, crops, st as i32);
+            s.mob_breaks(m, crops, st);
         }
         m.surf.more_carrot = 40;
     }

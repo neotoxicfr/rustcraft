@@ -6,8 +6,8 @@
 
 use rc_assets::item::EvalEnv;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::Meta;
+use rc_packets::item::ItemStack;
 
 use super::tests_g2f03::Kit;
 use super::*;
@@ -16,7 +16,7 @@ use crate::block_entities::{BlockEntities, Data};
 /// The common test kit, with the special item models (shield, chest, head) the game loads.
 fn kit() -> Option<Kit> {
     let mut k = super::tests_g2f03::kit()?;
-    let install = rc_data::locate("26.3").expect("installed game");
+    let install = rc_data::locate(rc_data::game::VERSION).expect("installed game");
     let assets = rc_assets::source::Assets::for_install(&install.client_jar, &[], None).expect("resources");
     k.r.special = crate::item_special::SpecialAssets::load(&assets, &k.r.source).geometry_only();
     Some(k)
@@ -359,9 +359,9 @@ fn overlay_covers_the_carried_chest() {
     }
 }
 
-/// An `equippable` component as the network sends it: slot (network id), look, everyone allowed.
+/// An `equippable` component as the network sends it: slot (network id), a sound, look, everyone allowed.
 fn equippable(slot: u8, look: Option<&str>) -> Box<[u8]> {
-    let mut b = vec![slot, 1];
+    let mut b = vec![slot, 1, 1];
     match look {
         Some(look) => {
             b.extend([1, look.len() as u8]);

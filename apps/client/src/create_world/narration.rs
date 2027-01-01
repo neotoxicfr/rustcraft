@@ -47,6 +47,7 @@ impl CreateWorld {
                 self.layout(gui);
                 out.title(&[&t(gui, "selectWorld.create")]);
                 let tabs = Extra::Tabs {
+                    bar: None,
                     names: TABS.map(|k| t(gui, k)).to_vec(),
                     shown: self.tab,
                     hovered: self.tab_hover,

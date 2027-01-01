@@ -8,8 +8,10 @@
 
 mod blocks;
 mod fluid_use;
+mod player_footsteps; // footsteps of a player as the others hear them
 mod arm_swing; // the arm swing of a player: when one may start, who sees it
 pub mod chunk;
+mod biome_rerun; // the step the chunks of worlds older than 26.4 go through again as they are read
 mod chunk_disk;
 mod stored_light; // the game's reading of a chunk's light sheets, shared by every server reader
 mod relight_on_load; // light of the chunks saved without it
@@ -82,7 +84,7 @@ pub mod datapack;
 pub mod packs;
 mod world_presets; // world types, flat presets and biomes offered by the creation screen, data packs included
 mod pack_types; // dimension types, biomes and timelines in force, data packs included
-mod pack_check;
+pub mod pack_check;
 pub mod drops;
 mod block_loot;
 mod display; // G5-F05: display and interaction entities
@@ -156,9 +158,13 @@ mod tests_ecarts_m03; // clicks on a block foreseen by the client, shapes around
 #[cfg(test)]
 mod tests_ecarts_m04; // hoppers on double chests and shelves, dispensers on mobs, stands and rails
 #[cfg(test)]
+mod tests_ecarts_cp11; // recipes, stations, loot and fishing: what the comparison with the game showed
+#[cfg(test)]
 mod tests_ecarts_m14; // clicks and care on the mobs: babies from an egg, leftovers, orbs, reach, vibrations
 #[cfg(test)]
 mod tests_ecarts_m15; // vex, shulker, silent mobs, warden, fangs, structure starts on disk
+#[cfg(test)]
+mod tests_ecarts_cp02r; // cubes, rabbit, ominous item spawner, guardians, blown-up TNT, tiny movements
 #[cfg(test)]
 mod tests_ecarts_m17; // projectiles in blocks, everything they hit, bobber, dragon's breath, lightning
 mod thorns; // G5-F02d: player thorns
@@ -179,6 +185,7 @@ pub mod randsrc;
 pub mod commands;
 // Advancements and statistics (S9).
 pub mod progress;
+pub(crate) mod sound_word; // sounds named by data: a registry entry, or one described in place
 mod resource_id; // identifiers compared and completed with their default namespace, without allocating
 pub mod stats;
 pub mod score_criteria;
@@ -327,6 +334,8 @@ mod tests_g6f11;
 #[cfg(test)]
 mod tests_g3f11;
 #[cfg(test)]
+mod tests_every_block; // every block and item of the installed game placed, used and ticked
+#[cfg(test)]
 mod tests_g3f13;
 #[cfg(test)]
 mod tests_chunk_tickets; // pearl and fight tickets, state kept with its dimension
@@ -337,7 +346,11 @@ mod tests_ecarts_zs1; // living zone around the players on every view and simula
 #[cfg(test)]
 mod tests_ecarts_zs2; // the whole square loaded around the players, sent or not
 #[cfg(test)]
+mod compare_guest; // players who come by the network in a scene of `compare_probe`
+#[cfg(test)]
 mod compare_probe; // scenes of the reference server played here, same record (`tools/compare`)
+#[cfg(test)]
+mod compare_worldgen; // new terrain in the order the reference decorated it (`tools/compare`)
 #[cfg(test)]
 mod compare_probe_tests; // the probe itself: repeatable, seeds, numbers, imposed values, mistakes
 #[cfg(test)]
@@ -429,6 +442,8 @@ mod tests_ecarts_m27; // vehicles: boarding, blocks stepped on, bounces, collisi
 #[cfg(test)]
 mod tests_ecarts_m19; // `/data`, text data, selector rotations, `/spectate`, `/datapack`, refused reloads
 #[cfg(test)]
+mod tests_ecarts_cp09; // survival of the player: order of its tick, body on the server's side, death, respawn
+#[cfg(test)]
 mod tests_ecarts_m35; // dragon parts named by the client's packets
 #[cfg(test)]
 mod tests_ecarts_m16; // spawners read all their data, riders and vehicles of every family, spawn yaw
@@ -442,6 +457,8 @@ mod tests_ecarts_m21; // clone, place, locate poi, structure and test blocks, bo
 mod tests_ecarts_m39; // name and type of the world told on login and on a change of world
 #[cfg(test)]
 mod tests_ecarts_m43; // team damage, a player's own boat, summoned yaw, spears on what is no creature
+#[cfg(test)]
+mod tests_ecarts_cp4; // new terrain against the game: first animals, structure mobs, names of the ticks
 #[cfg(test)]
 mod tests_ecarts_m34; // a tamed animal is in the team of its owner
 #[cfg(test)]

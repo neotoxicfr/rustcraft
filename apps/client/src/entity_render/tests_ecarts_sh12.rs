@@ -74,7 +74,7 @@ fn a_carried_portal_has_the_corners_of_the_game() {
     let Some(mut k) = kit() else { return };
     let gateway = k.r.source.blocks.iter().find(|b| b.name == "minecraft:end_gateway").expect("gateway").default_state;
     k.draw(&Kit::entity("tnt", 7, |e| {
-        e.meta.insert(9, rc_proto_v777::entity::Meta::BlockState(Some(gateway as i32)));
+        e.meta.insert(9, rc_packets::entity::Meta::BlockState(Some(gateway as i32)));
     }));
     let corners: Vec<Vec3> = k.r.objects.portals.iter().map(|v| v.pos.into()).collect();
     assert_eq!(corners.len(), 36);

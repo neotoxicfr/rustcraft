@@ -10,6 +10,8 @@
 
 use hashbrown::HashMap;
 
+use crate::mobs::nav::{PathType, path_states};
+
 macro_rules! tag_ids {
     ($($v:ident = $n:literal,)*) => {
         /// Block tag named in code.
@@ -85,15 +87,26 @@ tag_ids! {
     GuardedByPiglins = "minecraft:guarded_by_piglins",
     HappyGhastAvoids = "minecraft:happy_ghast_avoids",
     InvalidSpawnInside = "minecraft:invalid_spawn_inside",
+    JukeboxContainers = "minecraft:jukebox_containers",
     Leaves = "minecraft:leaves",
     Logs = "minecraft:logs",
     MaintainsFarmland = "minecraft:maintains_farmland",
+    MeltsIcicleAbove = "minecraft:melts_icicle_above",
     MobInteractableDoors = "minecraft:mob_interactable_doors",
     MooshroomsSpawnableOn = "minecraft:mooshrooms_spawnable_on",
     NetherPortalFrame = "minecraft:nether_portal_frame",
     Nylium = "minecraft:nylium",
     PaleOakLogs = "minecraft:pale_oak_logs",
     ParrotsSpawnableOn = "minecraft:parrots_spawnable_on",
+    PathfindingAvoidInAir = "minecraft:pathfinding/avoid_in_air",
+    PathfindingDamageCautious = "minecraft:pathfinding/damage_cautious",
+    PathfindingDamaging = "minecraft:pathfinding/damaging",
+    PathfindingDropDown = "minecraft:pathfinding/drop_down",
+    PathfindingLeaves = "minecraft:pathfinding/leaves",
+    PathfindingOpen = "minecraft:pathfinding/open",
+    PathfindingPowderSnow = "minecraft:pathfinding/powder_snow",
+    PathfindingRails = "minecraft:pathfinding/rails",
+    PathfindingSticky = "minecraft:pathfinding/sticky",
     PolarBearImmuneTo = "minecraft:polar_bear_immune_to",
     PolarBearsSpawnableOnAlternate = "minecraft:polar_bears_spawnable_on_alternate",
     Portals = "minecraft:portals",
@@ -132,6 +145,7 @@ tag_ids! {
     VillagersCanSleepOnBed = "minecraft:villagers_can_sleep_on_bed",
     WallCorals = "minecraft:wall_corals",
     WallPostOverride = "minecraft:wall_post_override",
+    WallSideShapeOverride = "minecraft:wall_side_shape_override",
     Walls = "minecraft:walls",
     WashedAwayByFluids = "minecraft:washed_away_by_fluids",
     WitherImmune = "minecraft:wither_immune",
@@ -163,6 +177,8 @@ pub(crate) struct TagBits {
     sets: HashMap<String, Box<[u64]>>,
     /// Per block: bit `TagId as usize` set if the block carries the tag.
     named: Box<[u128]>,
+    /// Per block: the path type its `pathfinding/*` tags give it, if any.
+    path_types: Box<[Option<PathType>]>,
     blocks: usize,
     /// Full block name → index (the first block of that name, like a walk of the list).
     by_name: HashMap<String, u16>,
@@ -194,7 +210,8 @@ impl TagBits {
                 }
             }
         }
-        TagBits { sets, named, blocks, by_name }
+        let path_types = named.iter().map(|w| path_states::tagged_type(|t| w >> t as u32 & 1 != 0)).collect();
+        TagBits { sets, named, path_types, blocks, by_name }
     }
 
     /// Index of the block with full name `name` (`minecraft:` included).
@@ -218,6 +235,11 @@ impl TagBits {
             return None;
         }
         Some(self.sets.get(tag).is_some_and(|b| b[block as usize / 64] >> (block % 64) & 1 != 0))
+    }
+
+    /// Path type the `pathfinding/*` tags give the block, `None` without one (or outside the table).
+    pub(crate) fn path_type(&self, block: u32) -> Option<PathType> {
+        self.path_types.get(block as usize).copied().flatten()
     }
 
     /// The block carries the named tag `t`; `None` outside the table.

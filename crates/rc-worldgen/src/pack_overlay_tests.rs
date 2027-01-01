@@ -7,19 +7,19 @@ use std::sync::Arc;
 use crate::PackOverlay;
 use crate::chunkgen::{DimGen, GenSpec, SourceSpec, WorldData};
 use crate::decor_region::DecoChunk;
-use crate::json::{self, Json};
+use crate::json;
 use crate::structure::tests::world_data;
 use crate::template::{Mirror, Rot};
 use crate::terrain::BiomeCache;
 
 const OVERWORLD: &str = "minecraft:overworld";
-const SETTINGS: &str = "data/minecraft/worldgen/noise_settings/overworld.json";
+const GROUND: &str = "data/minecraft/worldgen/material_rule/overworld.json";
 
 /// The game's generation data under `packs`.
 fn under(packs: PackOverlay) -> Arc<WorldData> {
-    let v = rc_data::load_cached("26.3").expect("26.3 data");
-    let jar = rc_data::locate("26.3").expect("26.3 install").client_jar;
-    let reports = rc_data::cache_root().join("26.3").join("generated").join("reports");
+    let v = rc_data::load_cached(rc_data::game::VERSION).expect("game data");
+    let jar = rc_data::locate(rc_data::game::VERSION).expect("game installation").client_jar;
+    let reports = rc_data::cache_root().join(rc_data::game::VERSION).join("generated").join("reports");
     WorldData::shared(&jar, Some(&reports), &v, &Arc::new(packs)).expect("generation data")
 }
 
@@ -34,18 +34,15 @@ fn noise(settings: &str, source: SourceSpec) -> GenSpec {
     GenSpec::Noise { settings: settings.into(), source }
 }
 
-/// A pack that turns the default block of the overworld's noise settings into sandstone: the deep
+/// A pack that turns the block the overworld's material rules end with into sandstone: the deep
 /// ground is made of it, and the game's own data stay what they were.
 #[test]
 fn a_pack_changes_the_ground() {
     let Some(w) = world_data() else { return };
-    let own = w.pack.raw("noise_settings", OVERWORLD).expect("noise settings");
-    assert!(own.contains("minecraft:stone"), "default block of the overworld");
+    let own = w.pack.raw("material_rule", OVERWORLD).expect("material rule");
+    assert_eq!(own.matches("minecraft:stone").count(), 1, "the block of the last rule");
     let changed = own.replacen("minecraft:stone", "minecraft:sandstone", 1);
-    let j = json::parse(&changed).unwrap();
-    let default_block = j.get("default_block").and_then(|b| b.get("Name").or(Some(b))).and_then(Json::as_str);
-    assert_eq!(default_block, Some("minecraft:sandstone"), "the first stone of the file is the default block");
-    let packs = PackOverlay { files: [(SETTINGS.to_owned(), Arc::from(changed.into_bytes()))].into(), ..Default::default() };
+    let packs = PackOverlay { files: [(GROUND.to_owned(), Arc::from(changed.into_bytes()))].into(), ..Default::default() };
     let packed = under(packs.clone());
     assert!(Arc::ptr_eq(&packed, &under(packs)), "same packs: same data");
 

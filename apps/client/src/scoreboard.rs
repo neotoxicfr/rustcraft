@@ -7,7 +7,7 @@ use hashbrown::HashMap;
 use rc_commands::suggest::cmp_ignore_case;
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::scores::{NumberFormat, ScoreEvent, TeamParams};
+use rc_packets::scores::{NumberFormat, ScoreEvent, TeamParams};
 use rc_text::{Component, StyledChar};
 
 use crate::gui::{Gui, TextContext};

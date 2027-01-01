@@ -107,6 +107,12 @@ mod crafter_craft_tests;
 #[cfg(test)]
 mod bubble_column_tests;
 #[cfg(test)]
+mod block_sound_pack_tests; // block sound sets a data pack replaces
+#[cfg(test)]
+mod jukebox_playlist_tests; // discs of the chest above played in turn, its menu, menu numbers
+#[cfg(test)]
+mod ice_and_icicle_tests; // brittle ice, icicles, ice crystals and the block rules 26.4.1 changed
+#[cfg(test)]
 mod melting_tests; // snow melted by light, broken ice and stalactite drops where water evaporates
 #[cfg(test)]
 mod use_on_block_tests; // off hand, entities in the way, concrete, candles, block entity data after its block
@@ -409,6 +415,40 @@ impl JavaRandom {
         level_draw!(self, next_double());
         let hi = i64::from(self.next(26)) << 27;
         (hi + i64::from(self.next(27))) as f64 * (1.0 / (1u64 << 53) as f64)
+    }
+}
+
+/// For the numbers data describes (volume and pitch of a dispenser's sound).
+impl crate::randsrc::Rand for JavaRandom {
+    fn next_int(&mut self) -> i32 {
+        JavaRandom::next_int(self)
+    }
+    fn next_int_bound(&mut self, bound: i32) -> i32 {
+        JavaRandom::next_int_bound(self, bound)
+    }
+    fn next_long(&mut self) -> i64 {
+        let high = i64::from(JavaRandom::next_int(self)) << 32;
+        high.wrapping_add(i64::from(JavaRandom::next_int(self)))
+    }
+    fn next_float(&mut self) -> f32 {
+        JavaRandom::next_float(self)
+    }
+    fn next_double(&mut self) -> f64 {
+        JavaRandom::next_double(self)
+    }
+    fn next_bool(&mut self) -> bool {
+        JavaRandom::next_bool(self)
+    }
+    /// The second value of each pair is not kept for the next draw.
+    fn next_gaussian(&mut self) -> f64 {
+        loop {
+            let a = 2.0 * JavaRandom::next_double(self) - 1.0;
+            let b = 2.0 * JavaRandom::next_double(self) - 1.0;
+            let s = a * a + b * b;
+            if s < 1.0 && s != 0.0 {
+                return a * (-2.0 * s.ln() / s).sqrt();
+            }
+        }
     }
 }
 

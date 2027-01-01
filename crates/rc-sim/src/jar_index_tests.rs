@@ -9,7 +9,7 @@ use crate::registries::{Jar, client_jar, load_jar};
 #[test]
 fn shared_jar_matches_rereading() {
     let Some(data) = rc_testdata::version_data() else { return };
-    let Some(path) = need(client_jar(&data), "jar client 26.3") else { return };
+    let Some(path) = need(client_jar(&data), "client jar") else { return };
     let old = Jar::read_direct(&path).unwrap();
     let new = Jar::from_index(&path).unwrap();
     assert!(old.files.len() > 5000, "too few files: {}", old.files.len());

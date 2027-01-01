@@ -157,8 +157,8 @@ fn threads(t: usize, b: &Blocks, which: u8) -> f64 {
 #[test]
 #[ignore = "benchmark"]
 fn name_lookup_timing() {
-    let jar = common::client_jar().expect("jar client 26.3");
-    let v = rc_data::load_or_prepare("26.3", |m| eprintln!("rc-data : {m}")).expect("rc-data");
+    let jar = common::client_jar().expect("client jar");
+    let v = rc_data::load_or_prepare(rc_data::game::VERSION, |m| eprintln!("rc-data : {m}")).expect("rc-data");
     let data = DecorData::from_jar(&jar).expect("decoration data");
     let b = Blocks::new(&v, &data).expect("blocks");
     let mode = ["TAG_BORROW", "PROP_IDX", "SHAPE_KEYS"]

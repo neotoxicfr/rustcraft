@@ -3,7 +3,7 @@
 //! if it kills; magic 5 otherwise; wither effect depending on difficulty) and the power-1 explosion
 //! (blue skull: destructible blocks of resistance 0.8 at most).
 
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::super::mob::Ent;
 use crate::player::Stack;
@@ -41,7 +41,7 @@ impl Server {
     pub(crate) fn wither_skull_hit_entity(&mut self, p: &mut Proj, t: Ent, owner: Option<Ent>, kb: (f64, f64)) {
         let hurt = match owner {
             Some(o) => {
-                let hurt = self.proj_damage(t, "minecraft:wither_skull", 8.0, Some(o), kb);
+                let hurt = self.proj_damage(p, t, "minecraft:wither_skull", 8.0, Some(o), kb);
                 // Victim killed: the author regains 5 HP; alive: thorns (G5-F02d).
                 if hurt && !self.ent_alive(t) {
                     self.heal_ent(o, 5.0);
@@ -51,7 +51,7 @@ impl Server {
                 }
                 hurt
             }
-            None => self.proj_damage(t, "minecraft:magic", 5.0, None, kb),
+            None => self.proj_damage(p, t, "minecraft:magic", 5.0, None, kb),
         };
         if !hurt {
             return;
@@ -86,9 +86,12 @@ impl Server {
         let src = crate::mobs::recent::vibration::Src::Projectile(by);
         self.game_event_src("minecraft:explode", p.pos, Some(src), None);
         self.prog.expl_cause_next = Some("minecraft:wither_skull"); // W8c
+        self.proj.blast_name_next =
+            by.is_none().then(|| self.loose_display(crate::commands::loose_ents::Loose::Proj(p)));
         self.carts.blast_direct = Some(false); // G5-F06: the skull does not burn
         self.deco.blast_wet = p.in_water; // direct source: the skull
         self.proj.blast_by_next = Some(p.uuid);
+        self.proj.blast_silent_next = p.kept.silent;
         self.explode_core(None, by, None, p.pos, 1.0, false, ty);
         self.prog.expl_cause_next = None;
         self.mobs.wither.dangerous_blast = false;

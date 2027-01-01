@@ -7,7 +7,7 @@
 //! `docs/specs/integrated-server.md`, § 3.4.
 
 use crate::blocks::ticks::chunk_and_neighbours;
-use crate::server::Server;
+use crate::server::{Server, in_sent_view};
 
 type Pos = (i32, i32);
 
@@ -28,7 +28,7 @@ pub(crate) struct ZoneLoading {
 
 /// The square around each player is loaded (`RUSTCRAFT_OPT_LOADED_SQUARE`; `0`: the chunks sent to
 /// the clients alone, to measure what the others cost).
-fn loaded_square_on() -> bool {
+pub(crate) fn loaded_square_on() -> bool {
     rc_data::opt_switch!("RUSTCRAFT_OPT_LOADED_SQUARE")
 }
 
@@ -44,6 +44,14 @@ impl Server {
     pub(crate) fn in_loaded_square(&self, center: Pos, p: Pos) -> bool {
         let gap = p.0.abs_diff(center.0).max(p.1.abs_diff(center.1));
         loaded_square_on() && gap <= self.loaded_radius().unsigned_abs()
+    }
+
+    /// Chunk `p` is sent to a player in chunk `center` of view distance `view`, touches one that is
+    /// (which leaves once its neighbours are there), or is in its loaded square.
+    pub(crate) fn wanted_from(&self, center: Pos, view: i32, p: Pos) -> bool {
+        in_sent_view(center, view, p)
+            || self.in_loaded_square(center, p)
+            || loaded_square_on() && chunk_and_neighbours(p).any(|a| in_sent_view(center, view, a))
     }
 
     /// Loads the next chunks the current player's tickets hold, the nearest first, after those its

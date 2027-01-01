@@ -35,7 +35,7 @@ const UNCOUNTED_MARKER_TYPES: [&str; 18] = [
 
 #[test]
 fn only_players_frames_plain_markers_and_banners_are_counted() {
-    let data = rc_testdata::version_data().expect("26.3 data cache missing");
+    let data = rc_testdata::version_data().expect("game data cache missing");
     let types = &data.registry("minecraft:map_decoration_type").expect("marker type registry").entries;
     // A type added by a later version of the game has to be classified here first.
     assert_eq!(types.len(), 40, "marker types of the game: {types:?}");

@@ -2,7 +2,7 @@
 //! offline server (unsigned, accepted).
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::{ChatType, ChatTypeRef, Decoration, PlayerChat};
+use rc_packets::play::{ChatType, ChatTypeRef, Decoration, PlayerChat};
 use rc_text::{Arg, Component};
 
 use crate::ChatTag;
@@ -113,6 +113,17 @@ pub fn player_message(
     visible: bool,
     now_ms: i64,
 ) -> (Option<PlayerLine>, bool) {
+    message_line(m, types, verdict, (visible, only_secure()), now_ms)
+}
+
+/// [`player_message`] with the option "only show secure chat" given (`(visible, only_secure)`).
+pub(crate) fn message_line(
+    m: &PlayerChat,
+    types: &[ChatType],
+    verdict: crate::chat_verify::Verdict,
+    (visible, only_secure): (bool, bool),
+    now_ms: i64,
+) -> (Option<PlayerLine>, bool) {
     use crate::chat_verify::Verdict;
     let decorate_with =
         |content: Component| decorate(&m.chat_type, types, content, m.sender_name.as_ref(), m.target_name.as_ref());
@@ -130,10 +141,9 @@ pub fn player_message(
         }
         Verdict::Accepted { signed } => signed,
     };
-    let only_secure = only_secure();
     let unsigned = m.unsigned.as_ref().map(|n| rc_text::from_nbt(n).unwrap_or_else(|| Component::text("")));
     // Secure chat only: the content decorated by the server is ignored.
-    let displayed = if only_secure { None } else { unsigned.clone() };
+    let displayed = unsigned.clone().filter(|_| !only_secure);
     let signed_text = || Component::text(m.content.clone());
     let (decorated, mut told) = decorate_with(displayed.unwrap_or_else(signed_text));
     let tag = if !signed || now_ms > m.timestamp_ms.saturating_add(crate::chat_verify::CLIENT_EXPIRY_MS) {
@@ -156,9 +166,6 @@ pub fn player_message(
     let mut component = decorated;
     if m.filter.0 == 2 {
         (component, told) = decorate_with(filtered(&m.content, &m.filter.1));
-    } else if only_secure && let Some(u) = unsigned {
-        // The content decorated by the server is still the one said, like in the game.
-        told = decorate_with(u).1;
     }
     let original = (tag == ChatTag::Modified).then(|| m.content.clone());
     (Some(PlayerLine { component, tag, original, told }), true)
@@ -327,10 +334,12 @@ pub(crate) fn asks_block_list(uuid: u128) -> bool {
     uuid != 0 && !is_local(uuid)
 }
 
-/// Account limited to chat between friends: only friends (active friends list) are read. Rustcraft
-/// keeps no friends list: no player is a friend, so all the others are hidden.
+/// Account limited to chat between friends: the messages of the players that the last friends list
+/// read does not hold are hidden.
 pub fn friend_only_restricted(uuid: u128) -> bool {
-    crate::session::user_properties().flag(crate::session::flag::CHAT_FRIENDS_ONLY) && !is_local(uuid)
+    crate::session::user_properties().flag(crate::session::flag::CHAT_FRIENDS_ONLY)
+        && !is_local(uuid)
+        && !crate::friends::is_friend(uuid)
 }
 
 /// Is a system message displayed? Sender guessed from the raw text (known `<username>`):

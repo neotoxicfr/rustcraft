@@ -54,9 +54,18 @@ fn encode_nested(id: &str, v: &Nbt, ids: &dyn RegistryIds, nesting: u32) -> Opti
 /// Canonical value of the component `id` from its network value; `None` when it is not read to
 /// its last byte.
 pub fn decode(id: &str, bytes: &[u8], ids: &dyn RegistryIds) -> Option<Nbt> {
+    decode_form(id, bytes, ids, false)
+}
+
+/// [`decode`] of a value written as 26.3 sent it, `ids` giving the names of its numbers.
+pub fn decode_26_3(id: &str, bytes: &[u8], ids: &dyn RegistryIds) -> Option<Nbt> {
+    decode_form(id, bytes, ids, true)
+}
+
+fn decode_form(id: &str, bytes: &[u8], ids: &dyn RegistryIds, form_26_3: bool) -> Option<Nbt> {
     let shape = sent_shape_of(id)?;
     let mut r = Reader::new(bytes);
-    let v = ValueReader { r: &mut r, ids, nesting: 0 }.value(shape)?;
+    let v = ValueReader { r: &mut r, ids, nesting: 0, form_26_3 }.component(id)?;
     if !r.is_empty() {
         return None;
     }
@@ -308,7 +317,12 @@ impl Writer<'_> {
             }
             Shape::Block => self.record(BLOCK_PREDICATE, v)?,
             // Never sent apart from the NBT of the value that holds them.
-            Shape::NamedMap(..) | Shape::BlockProperties | Shape::Bounds(_) | Shape::Collection(_) => return None,
+            Shape::NamedMap(..)
+            | Shape::BlockProperties
+            | Shape::Bounds(_)
+            | Shape::Collection(_)
+            | Shape::FloatProvider(_)
+            | Shape::Reals(_) => return None,
         }
         Some(())
     }
@@ -419,6 +433,8 @@ struct ValueReader<'a, 'r> {
     r: &'a mut Reader<'r>,
     ids: &'a dyn RegistryIds,
     nesting: u32,
+    /// Three components were sent otherwise in 26.3 ([`Self::record_26_3`]).
+    form_26_3: bool,
 }
 
 impl ValueReader<'_, '_> {
@@ -605,7 +621,7 @@ impl ValueReader<'_, '_> {
                 let mut out: Fields = Vec::new();
                 for _ in 0..n {
                     let name = r.entry_name(COMPONENT)?;
-                    let v = r.value(sent_shape_of(&name)?)?;
+                    let v = r.component(&name)?;
                     out.push((name, v));
                 }
                 Some(Nbt::Compound(out))
@@ -621,8 +637,40 @@ impl ValueReader<'_, '_> {
                 Nbt::Compound(out)
             }
             Shape::Block => self.record(BLOCK_PREDICATE, Vec::new())?,
-            Shape::NamedMap(..) | Shape::BlockProperties | Shape::Bounds(_) | Shape::Collection(_) => return None,
+            Shape::NamedMap(..)
+            | Shape::BlockProperties
+            | Shape::Bounds(_)
+            | Shape::Collection(_)
+            | Shape::FloatProvider(_)
+            | Shape::Reals(_) => return None,
         })
+    }
+
+    /// The value of the component `id`.
+    fn component(&mut self, id: &str) -> Option<Nbt> {
+        match sent_shape_of(id)? {
+            Shape::Record(fields)
+                if self.form_26_3 && matches!(short(id), "tooltip_display" | "consumable" | "equippable") =>
+            {
+                self.record_26_3(fields)
+            }
+            shape => self.value(shape),
+        }
+    }
+
+    /// These records in 26.3: their sounds were always there, and the lines of a tooltip always split.
+    fn record_26_3(&mut self, fields: &[Field]) -> Option<Nbt> {
+        let mut out: Fields = Vec::new();
+        for f in fields.iter().filter(|f| f.name != "split_lines") {
+            let v = match f.need {
+                Need::Optional if !matches!(f.name, "sound" | "equip_sound" | "shearing_sound") => {
+                    self.optional(&f.shape)?
+                }
+                _ => Some(self.value(&f.shape)?),
+            };
+            out.extend(v.map(|v| (f.name.to_owned(), v)));
+        }
+        Some(Nbt::Compound(out))
     }
 
     fn record(&mut self, fields: &[Field], mut out: Fields) -> Option<Nbt> {
@@ -662,7 +710,7 @@ impl ValueReader<'_, '_> {
         let mut patch: Fields = Vec::new();
         for _ in 0..added {
             let name = self.entry_name(COMPONENT)?;
-            let v = self.value(sent_shape_of(&name)?)?;
+            let v = self.component(&name)?;
             patch.push((name, v));
         }
         for _ in 0..removed {

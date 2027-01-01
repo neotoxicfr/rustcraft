@@ -4,7 +4,7 @@
 //! leaves the set alone gets the bar added or removed.
 
 use rc_client::Event;
-use rc_proto_v777::play::{BossEvent, BossOp};
+use rc_packets::play::{BossEvent, BossOp};
 use smallvec::SmallVec;
 
 use crate::server::Server;

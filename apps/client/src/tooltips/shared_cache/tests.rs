@@ -28,7 +28,7 @@ fn kept(
     (advanced, creative): (bool, bool),
 ) -> Rc<ItemTooltip> {
     let it = world.items();
-    let request = Request { stack, it: &it, enchantments: &world.enchantments, advanced, creative };
+    let request = Request { stack, it: &it, enchantments: &world.enchantments, advanced, creative, fold: false };
     kept_or_built(&request, &text.source(), true)
 }
 
@@ -39,7 +39,8 @@ fn rebuilt(
     (advanced, creative): (bool, bool),
 ) -> ItemTooltip {
     let it = world.items();
-    build(&Request { stack, it: &it, enchantments: &world.enchantments, advanced, creative }, &text.source())
+    let request = Request { stack, it: &it, enchantments: &world.enchantments, advanced, creative, fold: false };
+    build(&request, &text.source())
 }
 
 /// Every stack under every flag pair: the kept tooltip equals a rebuild made now.
@@ -86,14 +87,14 @@ fn assert_change_is_followed(
     assert_kept_equals_rebuilt(world, stacks, text, what);
 }
 
-fn enchantment_tags(order: &[i32], curses: &[i32]) -> rc_proto_v777::play::Tags {
+fn enchantment_tags(order: &[i32], curses: &[i32]) -> rc_packets::play::Tags {
     let tags =
         vec![("minecraft:tooltip_order".to_owned(), order.to_vec()), ("minecraft:curse".to_owned(), curses.to_vec())];
     vec![("minecraft:enchantment".to_owned(), tags)]
 }
 
-fn map_packet(id: i32) -> rc_proto_v777::map::MapItemData {
-    rc_proto_v777::map::MapItemData { id, scale: 1, locked: false, decorations: None, patch: None }
+fn map_packet(id: i32) -> rc_packets::map::MapItemData {
+    rc_packets::map::MapItemData { id, scale: 1, locked: false, decorations: None, patch: None }
 }
 
 #[test]
@@ -242,7 +243,7 @@ fn enchantment_name_lists_are_told_apart() {
     let text = Text { lang: &world.english, widths: FixedWidths { space: 4.0 }, font_generation: 1 };
     let it = world.items();
     let named = kept(&world, stack, &text, (false, false));
-    let request = Request { stack, it: &it, enchantments: &[], advanced: false, creative: false };
+    let request = Request { stack, it: &it, enchantments: &[], advanced: false, creative: false, fold: false };
     let nameless = kept_or_built(&request, &text.source(), true);
     assert_same_tooltip(&nameless, &build(&request, &text.source()), "no enchantment names");
     assert_ne!(text_of(&named), text_of(&nameless), "the names give the enchantment lines");
@@ -255,7 +256,7 @@ fn enchantment_name_lists_are_told_apart() {
 fn extended_tooltip_is_redone_only_on_change() {
     let widths = FixedWidths { space: 4.0 };
     let line = |text: &str| crate::gui::plain(text);
-    let base = |text: &str| Rc::new(ItemTooltip { lines: vec![line(text)], width: 0, style: Some("fancy".into()) });
+    let base = |text: &str| Rc::new(ItemTooltip::of_texts(vec![line(text)], false, Some("fancy".into()), &widths));
     let mut kept: Option<ExtendedTooltip<u8>> = None;
     let mut runs = 0;
     let mut refresh = |kept: &mut Option<ExtendedTooltip<u8>>, base: &Rc<ItemTooltip>, own: u8| {
@@ -275,6 +276,55 @@ fn extended_tooltip_is_redone_only_on_change() {
     let other_base = refresh(&mut kept, &rebuilt_stone, 1);
     assert_eq!((other_inputs, other_base), (first.clone(), first));
     assert_eq!(runs, 3, "first, own inputs changed, shared tooltip replaced");
+}
+
+/// Slot tooltip: name and other lines folded at 170 px, the gap after every line of the name; whole
+/// lines for a merchant's offer, a hovered text or a stack that asks for it. 6 px per letter, 4 per
+/// space.
+#[test]
+fn long_lines_are_folded_at_170_pixels() {
+    let widths = FixedWidths { space: 4.0 };
+    let texts = || {
+        [
+            "aaaaaaaaaaaaaa bbbbbbbbbbbbb",  // 14 × 6 + 4 + 13 × 6 = 166
+            "aaaaaaaaaaaaaa bbbbbbbbbbbbbb", // 172
+            "",
+            "c",
+        ]
+        .map(crate::gui::plain)
+        .to_vec()
+    };
+    let folded = ItemTooltip::of_texts(texts()[1..].to_vec(), true, None, &widths);
+    assert_eq!(text_of(&folded), ["aaaaaaaaaaaaaa", "bbbbbbbbbbbbbb", "", "c"]);
+    assert_eq!((folded.title_lines, folded.width), (2, 84));
+    let folded = ItemTooltip::of_texts(texts(), true, None, &widths);
+    assert_eq!(text_of(&folded)[..3], ["aaaaaaaaaaaaaa bbbbbbbbbbbbb", "aaaaaaaaaaaaaa", "bbbbbbbbbbbbbb"]);
+    assert_eq!((folded.title_lines, folded.width), (1, 166));
+    let whole = ItemTooltip::of_texts(texts(), false, None, &widths);
+    assert_eq!((text_of(&whole).len(), whole.title_lines, whole.width), (4, 1, 172));
+    // An empty name takes no line, and then leaves no gap.
+    let nameless = ItemTooltip::of_texts(vec![Vec::new(), crate::gui::plain("c")], true, None, &widths);
+    assert_eq!((text_of(&nameless), nameless.title_lines), (vec!["c".to_owned()], 0));
+}
+
+/// `tooltip_display.split_lines` false (first byte of the component): lines kept whole in a slot.
+#[test]
+fn a_stack_can_keep_its_lines_whole() {
+    let _one_at_a_time = world_inputs_lock();
+    let world = TooltipWorld::new();
+    let text = Text { lang: &world.english, widths: FixedWidths { space: 4.0 }, font_generation: 1 };
+    let it = world.items();
+    let mut stack = stack_named(&world.stacks(), "plain block").clone();
+    let display = world.ids.of("tooltip_display").expect("component");
+    let mut lines = |split: Option<u8>, fold: bool| {
+        stack.added.retain(|(id, _)| *id != display);
+        stack.added.extend(split.map(|split| (display, vec![split, 0, 0].into())));
+        let request =
+            Request { stack: &stack, it: &it, enchantments: &[], advanced: false, creative: false, fold };
+        build(&request, &text.source()).folded
+    };
+    assert!(lines(None, true) && lines(Some(1), true));
+    assert!(!lines(Some(0), true) && !lines(None, false));
 }
 
 /// Micro-bench (ignored): `cargo test --release -p rc-app bench_hovered_tooltip -- --ignored
@@ -299,7 +349,7 @@ fn bench_hovered_tooltip() {
     };
     for (label, stack) in world.stacks() {
         let request =
-            Request { stack: &stack, it: &it, enchantments: &world.enchantments, advanced: false, creative: false };
+            Request { stack: &stack, it: &it, enchantments: &world.enchantments, advanced: false, creative: false, fold: false };
         let hover = |keep: bool| drop(std::hint::black_box(kept_or_built(&request, &text.source(), keep)));
         let (built, kept) = (nanoseconds_per_frame(&|| hover(false)), nanoseconds_per_frame(&|| hover(true)));
         println!("{label:<44} built {built:>8.0} ns per frame, kept {kept:>6.1} ns per frame");

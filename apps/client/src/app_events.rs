@@ -2,7 +2,7 @@
 
 use rc_client::Event;
 use rc_mesh::blocks::{self, Tables};
-use rc_proto_v777::config::{DimensionHeight, SpawnInfo};
+use rc_packets::config::{DimensionHeight, SpawnInfo};
 use rc_world::Column;
 use std::sync::Arc;
 
@@ -19,7 +19,7 @@ use crate::{
 /// name tag distances in their own fields.
 pub(crate) fn store_attributes(
     e: &mut crate::entities::Entity,
-    attributes: &[rc_proto_v777::play::Attribute],
+    attributes: &[rc_packets::play::Attribute],
     names: &[String],
 ) {
     for a in attributes {
@@ -88,6 +88,10 @@ impl App {
         // New player: player-specific states reset to zero except retention of the entity
         // data (flag 2), attribute modifiers dropped except their retention (flag 1).
         self.player.respawn(keep);
+        // Neither side holds a key for a new player: one still pressed is told again.
+        if !keep_data {
+            self.last_input = Some(0);
+        }
         let names = std::mem::take(&mut self.biome_names);
         let changed = self.world_entry(&names).respawn(spawn, height);
         self.biome_names = names;
@@ -236,6 +240,8 @@ impl App {
                     screens_work::set_patterns(&entries);
                 } else if name == "minecraft:jukebox_song" {
                     self.fx.set_songs(&entries);
+                } else if name == "minecraft:block_sound_set" {
+                    self.set_block_sounds(&entries);
                 } else {
                     self.packs.remember_registry(&name, &entries);
                     self.pending_registries.push((name, entries));
@@ -332,6 +338,17 @@ impl App {
                     rc_client::EntityEvent::Motion { id, velocity } if id == self.player_id => {
                         self.player.set_motion(velocity);
                     }
+                    // Explosion: added to the velocity of the local player.
+                    rc_client::EntityEvent::Push { id, impulse } if id == self.player_id => {
+                        if self.player.push(impulse) && rc_data::env_flag!("RUSTCRAFT_PROTOLOG") {
+                            eprintln!("explosion: knockback {impulse:?}, velocity {:?}", self.player.vel);
+                        }
+                    }
+                    // Knockback or explosion on the vehicle the local player pilots, moved here.
+                    rc_client::EntityEvent::Motion { id, velocity } => self.riding.vehicle_thrown(id, |_| velocity),
+                    rc_client::EntityEvent::Push { id, impulse } => {
+                        self.riding.vehicle_thrown(id, |v| std::array::from_fn(|i| v[i] + impulse[i]));
+                    }
                     // The local player's own arm: its effects change how long it swings.
                     rc_client::EntityEvent::Swing { id, hand, kind, duration } if id == self.player_id => {
                         let duration = self.own_swing_ticks(duration);
@@ -354,7 +371,7 @@ impl App {
                 }
                 // Mount removed from under the player: its teleport applies to the player (without acknowledgement).
                 if let Some(t) = self.entities.track_player_vehicle(&e, self.player_id) {
-                    let p = rc_proto_v777::play::PlayerPosition {
+                    let p = rc_packets::play::PlayerPosition {
                         id: t.id,
                         pos: t.pos,
                         delta: t.velocity,

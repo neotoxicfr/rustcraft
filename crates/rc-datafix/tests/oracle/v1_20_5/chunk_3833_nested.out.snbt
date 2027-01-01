@@ -1,5 +1,4 @@
 {
-    Status: "minecraft:full",
     zPos: 0,
     block_entities: [
         {
@@ -454,7 +453,6 @@
                         }
                     }
                 ],
-                "minecraft:can_place_on": [{blocks: "minecraft:iron_chain"}, {blocks: 5}],
                 "minecraft:container": [
                     {
                         item: {
@@ -465,10 +463,16 @@
                         slot: 0
                     }
                 ],
+                "minecraft:can_place_on": [{blocks: "minecraft:iron_chain"}, {blocks: 5}],
                 "minecraft:can_break": [
                     {blocks: "minecraft:iron_chain"},
                     {blocks: ["minecraft:iron_chain", "#minecraft:logs"]}
                 ],
+                "minecraft:consumable": {
+                    consume_seconds: 1.6f,
+                    on_consume_effects: [],
+                    sound: "minecraft:entity.generic.eat"
+                },
                 "minecraft:charged_projectiles": [
                     {
                         count: 58,
@@ -476,7 +480,6 @@
                         id: "minecraft:iron_chain"
                     }
                 ],
-                "minecraft:consumable": {consume_seconds: 1.6f, on_consume_effects: []},
                 "minecraft:entity_data": {
                     Type: "birch",
                     attributes: [{id: "minecraft:luck"}],
@@ -529,16 +532,18 @@
     ],
     yPos: -4,
     entities: [{Type: "birch", attributes: [{id: "minecraft:luck"}], id: "minecraft:birch_boat", n: 69}],
+    retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:full"},
     block_ticks: [{p: 0, x: 0, i: "minecraft:iron_chain", y: 0, z: 0, t: 1}],
     structures: {starts: {"minecraft:igloo": {id: "INVALID"}}, References: {}},
     DataVersion: 3833,
     xPos: 0,
-    fluid_ticks: [{p: 0, t: 1, x: 0, i: "water", y: 0, z: 0}],
+    fluid_ticks: [{p: 0, x: 0, i: "minecraft:water", y: 0, z: 0, t: 1}],
     sections: [
         {
-            biomes: {palette: ["minecraft:plains"]},
             Y: 0b,
+            noise_biomes: {palette: ["minecraft:plains"]},
             block_states: {palette: [{properties: {axis: "y"}, id: "minecraft:iron_chain"}]}
         }
-    ]
+    ],
+    status: "minecraft:noise_biomes"
 }

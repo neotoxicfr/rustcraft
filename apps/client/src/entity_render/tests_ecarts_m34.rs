@@ -5,7 +5,7 @@
 
 use rc_assets::geom::Dir;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::keyframes::testkit;
 use super::tests_g2f03::{Kit, kit};
@@ -98,7 +98,7 @@ fn fall(k: &mut Kit, state: u32, from: [f64; 3], pos: [f64; 3], start: Option<[i
     let names = k.r.source.registry("minecraft:entity_type").expect("types").entries.clone();
     let kind = names.iter().position(|n| n == "minecraft:falling_block").expect("falling_block") as i32;
     let mut all = crate::entities::Entities { type_names: names, ..Default::default() };
-    all.apply(rc_client::EntityEvent::Add(Box::new(rc_proto_v777::entity::AddEntity {
+    all.apply(rc_client::EntityEvent::Add(Box::new(rc_packets::entity::AddEntity {
         id: 7,
         uuid: 1007,
         kind,

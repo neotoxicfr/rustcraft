@@ -1,7 +1,6 @@
 {
-    "minecraft:husbandry/bred_all_animals": {criteria: {"minecraft:cow": "2021-01-01 00:00:00 +0000"}, done: false},
-    "minecraft:adventure/kill_all_mobs": {criteria: {zombie: 5}, done: false},
     "minecraft:adventure/kill_a_mob": {criteria: {"minecraft:zombie": "2021-01-01 00:00:00 +0000"}, done: true},
+    "minecraft:adventure/kill_all_mobs": {criteria: {zombie: 5}, done: false},
     "minecraft:adventure/adventuring_time": {
         criteria: {
             "minecraft:badlands": "2021-01-14 00:00:00 +0000",
@@ -33,5 +32,6 @@
             "my:mountains": "2021-01-16 00:00:00 +0000"
         },
         done: false
-    }
+    },
+    "minecraft:husbandry/bred_all_animals": {criteria: {"minecraft:cow": "2021-01-01 00:00:00 +0000"}, done: false}
 }

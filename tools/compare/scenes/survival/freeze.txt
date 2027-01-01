@@ -1,0 +1,7 @@
+# Powder snow: frozen after 140 ticks, a point every 40, then the thaw.
+region 4 -61 4 12 -54 12
+fill 8 -60 8 8 -59 8 minecraft:powder_snow
+tp AgentS6 8.5 -60 8.5
+tick 230
+tp AgentS6 5.5 -60 5.5
+tick 100

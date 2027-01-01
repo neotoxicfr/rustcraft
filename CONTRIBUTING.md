@@ -21,7 +21,7 @@ A contribution that breaks this rule is refused, even if it is correct.
 
 ## Fidelity
 
-- A behaviour is checked against the official game: local 26.3 server, compared block by block,
+- A behaviour is checked against the official game: local 26.4.1 server, compared block by block,
   tick by tick or bit by bit depending on the subject (see `docs/test-map.md` and the `*_ref.rs`
   tests).
 - What still differs from the game is written down, with the reason, in the relevant spec.
@@ -51,8 +51,8 @@ cargo test --release --workspace
 ```
 
 Clippy must report no warning in the files you touched. Most tests compare with the official game's
-data: install 26.3 with the official launcher (or point `RUSTCRAFT_MC_DIR` to a game folder), then
-prepare the data once with `cargo run --release -p rc-data --example prepare -- 26.3`. The project
+data: install 26.4.1 with the official launcher (or point `RUSTCRAFT_MC_DIR` to a game folder), then
+prepare the data once with `cargo run --release -p rc-data --example prepare -- 26.4.1`. The project
 is developed on Windows; on Linux you also need the
 ALSA and udev development packages, and code specific to one system goes behind `#[cfg(...)]` with a
 version for the others. The CI runs the same clippy and tests on Windows and Linux for every PR.

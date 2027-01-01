@@ -11,6 +11,7 @@ use super::improved::PastTrack;
 use super::{CKind, Cart};
 use crate::blocks::rules::BlockReader;
 use crate::inside_blocks::{Crossed, Move};
+use crate::mobs::aquatic::splash::{Splash, sound_speed};
 use crate::mobs::mob::Passenger;
 use crate::mobs::mth::{atan2, wrap};
 use crate::mobs::recent::vibration::Src;
@@ -497,8 +498,61 @@ impl Server {
             self.improved_move(c, delta, false);
             return;
         }
+        let y = c.pos[1];
         self.cart_move_without_effects(c, delta);
+        self.cart_effects_then_fall(c, c.pos[1] - y);
+    }
+
+    /// The effects of the blocks where `c` stands after a move that went `dy` up, then the fall of
+    /// that move (a boat's own tick works out its fall).
+    fn cart_effects_then_fall(&mut self, c: &mut Cart, dy: f64) {
         self.cart_block_effects(c);
+        if c.removed || c.kind.is_boat() {
+            return;
+        }
+        if dy < 0.0 {
+            self.cart_crossed_by_fall(c, &[Move::straight(c.pos, c.pos)]);
+        }
+        self.cart_falls(c, dy);
+    }
+
+    /// What the movements `moves` of `c` crossed that acts on its fall.
+    fn cart_crossed_by_fall(&mut self, c: &mut Cart, moves: &[Move]) {
+        let kind = c.kind;
+        let crossed = self.crossed_by_fall(moves, |p| super::bbox_of(kind, p), |_| false);
+        c.crossed_water |= crossed.water;
+        if crossed.forgotten {
+            c.fall_distance = 0.0;
+        }
+    }
+
+    /// Fall distance of a minecart after movements that went `dy` up in all, then its landing.
+    fn cart_falls(&mut self, c: &mut Cart, dy: f64) {
+        c.fall_distance = rc_physics::fall_after(c.fall_distance, dy, c.in_water || c.crossed_water, c.in_lava);
+        if !c.on_ground {
+            return;
+        }
+        if c.fall_distance > 0.0 {
+            let effect = self.cart_on_pos(c, 0.2);
+            self.cart_fall_on(c, effect);
+            let st = self.st(c.support.unwrap_or(effect));
+            self.game_event_src("minecraft:hit_ground", c.pos, Some(Src::Other), Some(st));
+        }
+        c.fall_distance = 0.0;
+    }
+
+    /// The fall of a boat's movement `m` once the blocks crossed have acted: its vertical speed
+    /// kept, its fall forgotten on the ground; no landing effect, never fall damage.
+    pub(crate) fn boat_falls(&mut self, c: &mut Cart, m: Move) {
+        let dy = Move::rise(&[m]);
+        if c.fall_distance != 0.0 || dy < 0.0 {
+            self.cart_crossed_by_fall(c, &[m]);
+            c.fall_distance = rc_physics::fall_after(c.fall_distance, dy, c.in_water || c.crossed_water, c.in_lava);
+        }
+        c.boat.float.remember_vertical_speed(c.vel[1]);
+        if c.on_ground && !self.cart_is_passenger(c) {
+            c.fall_distance = 0.0;
+        }
     }
 
     /// The movement with collisions, without the effects of the blocks passed through (a boat
@@ -525,9 +579,14 @@ impl Server {
             self.improved_piston_move(c, d);
             return;
         }
+        let from = c.pos;
         self.cart_move_by_piston(c, d);
-        self.cart_block_effects(c);
-        self.cart_block_effects(c);
+        for _ in 0..2 {
+            self.cart_effects_then_fall(c, c.pos[1] - from[1]);
+        }
+        if c.kind.is_boat() && !c.removed {
+            self.boat_falls(c, Move::straight(from, c.pos));
+        }
     }
 
     /// The movement a piston gives, under its cap.
@@ -563,10 +622,6 @@ impl Server {
                 *p += v;
             }
             if improved {
-                // A fast fall through water or a ladder is broken on the way.
-                if c.fall_distance != 0.0 && self.move_resets_fall(from, mv, |_| false) {
-                    c.fall_distance = 0.0;
-                }
                 c.improved.moves.record(from, c.pos, delta);
             }
         }
@@ -588,25 +643,6 @@ impl Server {
         };
         let effect = self.cart_on_pos(c, 0.2);
         let effect_st = self.st(effect);
-        // The fall damage check (a boat has its own, without any landing effect).
-        if c.kind.is_boat() {
-            self.boat_fall_check(c, mv[1]);
-        } else {
-            if !c.in_water && mv[1] < 0.0 {
-                c.fall_distance -= f64::from(mv[1] as f32);
-            }
-            if c.on_ground {
-                if c.fall_distance > 0.0 {
-                    self.cart_fall_on(c, effect);
-                    let st = self.st(c.support.unwrap_or(effect));
-                    self.game_event_src("minecraft:hit_ground", c.pos, Some(Src::Other), Some(st));
-                }
-                c.fall_distance = 0.0;
-            }
-        }
-        if c.removed {
-            return;
-        }
         // Bounce: no bounce of its own; bouncing block
         // under the minecart × 0.8 (non-living entity).
         if (delta[1].abs() > 0.0 && c.vertical_collision) || c.horizontal_collision {
@@ -645,7 +681,7 @@ impl Server {
             }
             if bounced {
                 self.bounced_off(c.pos, c.support, effect_st, true, Src::Other);
-                c.needs_sync = true;
+                c.track.look_next();
             }
             c.vel = v;
         }
@@ -865,6 +901,16 @@ impl Server {
         for s in &steps {
             self.cart_inside_effects(c, s);
         }
+        // Its fall, once the blocks crossed have acted.
+        if !c.removed && !c.kind.is_boat() {
+            let here = [Move::straight(c.pos, c.pos)];
+            let moves = if path.is_empty() { &here } else { path };
+            let dy = Move::rise(moves);
+            if c.fall_distance != 0.0 || dy < 0.0 {
+                self.cart_crossed_by_fall(c, moves);
+                self.cart_falls(c, dy);
+            }
+        }
         // End of effects: rain, extinguishing sound, 0 off fire (only the player keeps −20).
         if !c.removed {
             let top = [c.pos[0].floor() as i32, c.bbox().max[1].floor() as i32, c.pos[2].floor() as i32];
@@ -873,11 +919,9 @@ impl Server {
                 c.fire = c.fire.min(0);
             }
             let freezing = thaws && crate::nbtio::int(&c.nbt, "TicksFrozen").unwrap_or(0) > 0;
-            if (was_on_fire && c.fire <= 0) || (was_freezing && !freezing) {
+            if ((was_on_fire && c.fire <= 0) || (was_freezing && !freezing)) && self.may_hiss(c.id, c.silent) {
                 let pitch = 1.6 + (c.rng.next_float() - c.rng.next_float()) * 0.4;
-                if !c.silent {
-                    self.world_sound("minecraft:entity.generic.extinguish_fire", 6, c.pos, 0.7, pitch);
-                }
+                self.world_sound("minecraft:entity.generic.extinguish_fire", 6, c.pos, 0.7, pitch);
             }
             if c.fire <= 0 && c.fire <= before {
                 c.fire = 0;
@@ -1009,10 +1053,10 @@ impl Server {
         } else {
             crate::nbtio::set(&mut c.nbt, "TicksFrozen", rc_proto::nbt::Nbt::Int(t));
         }
-        c.set_meta(7, rc_proto_v777::entity::Meta::Int(t));
+        c.set_meta(7, rc_packets::entity::Meta::Int(t));
     }
 
-    /// Fluids: water (fall reset, splash, current), lava. Water puts a fire out with the other blocks
+    /// Fluids: water (splash, current), lava. Water puts a fire out with the other blocks
     /// touched (`cart_block_effects`).
     pub(crate) fn cart_fluids(&mut self, c: &mut Cart) {
         let eye = c.pos[1] + c.kind.eye_height();
@@ -1022,14 +1066,11 @@ impl Server {
             rc_physics::scan_fluids_entity(&w, &self.phys, &c.bbox(), c.pos, eye, true, self.fast_lava(), &mut flow);
         c.vel = flow;
         let in_water = water > 0.0;
-        if in_water {
-            c.fall_distance = 0.0;
-            if !c.in_water && !c.first_tick {
-                self.cart_splash(c);
-            }
+        if in_water && !c.in_water && !c.first_tick {
+            self.cart_splash(c);
         }
-        c.in_water = in_water;
-        c.in_lava = !c.first_tick && lava > 0.0;
+        (c.in_water, c.crossed_water) = (in_water, false);
+        c.in_lava = lava > 0.0;
     }
 
     /// The splash in the water of a non-living entity (volume × 0.2); the server
@@ -1038,24 +1079,9 @@ impl Server {
     fn cart_splash(&mut self, c: &mut Cart) {
         let player_pilots = crate::boat::riding::player_pilots(c);
         let (v, factor) = if player_pilots { ([0.0; 3], 0.9f32) } else { (c.vel, 0.2f32) };
-        let speed = ((v[0] * v[0] * f64::from(0.2f32) + v[1] * v[1] + v[2] * v[2] * f64::from(0.2f32)).sqrt() as f32
-            * factor)
-            .min(1.0);
-        let pitch = 1.0 + (c.rng.next_float() - c.rng.next_float()) * 0.4;
-        if !c.silent {
-            self.world_sound("minecraft:entity.generic.splash", 6, c.pos, speed, pitch);
-        }
-        let n = (1.0 + c.width() as f32 * 20.0).ceil() as i32;
-        for _ in 0..n {
-            c.rng.next_double();
-            c.rng.next_double();
-            c.rng.next_double();
-        }
-        for _ in 0..n {
-            c.rng.next_double();
-            c.rng.next_double();
-        }
-        self.game_event_src("minecraft:splash", c.pos, Some(Src::Other), None);
+        let speed = sound_speed(v, factor);
+        let splash = Splash { category: 6, pos: c.pos, speed, width: c.width() as f32, silent: c.silent };
+        self.thing_splash(splash, &mut c.rng, Some(Src::Other));
     }
 
     /// A simple minecart that rolls takes aboard, while empty, the first thing touched that rides

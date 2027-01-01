@@ -17,8 +17,8 @@ use rc_proto::nbt::Nbt;
 /// nested over thousands of levels, like the game whose queue has no depth
 /// limit (W11, `commands::exec::MAX_NESTING`).
 pub const SOLO_STACK: usize = 1 << 30;
-use rc_proto_v777::chunk::{BlockEntity, ChunkPacket, LightData};
-use rc_proto_v777::config::{Login, SpawnInfo};
+use rc_packets::chunk::{BlockEntity, ChunkPacket, LightData};
+use rc_packets::config::{Login, SpawnInfo};
 use rc_world::LightLayer;
 
 use crate::Error;
@@ -44,7 +44,7 @@ pub struct Options {
     pub name: String,
     /// Profile UUID: who the host is in every world, whoever's file it takes over there.
     pub uuid: u128,
-    pub info: rc_proto_v777::play::ClientInformation,
+    pub info: rc_packets::play::ClientInformation,
     /// Client simulation distance (`simulationDistance` setting), at least 2.
     pub sim_distance: i32,
     pub packs: crate::packs::OpenRules,
@@ -104,7 +104,7 @@ impl Handle {
 
     /// F3 generator lines at the `feet` block (last computed; the request is picked up on the
     /// server's next loop turn).
-    pub fn gen_debug(&self, feet: [i32; 3]) -> Vec<String> {
+    pub fn gen_debug(&self, feet: [i32; 3]) -> Vec<crate::gen_debug::Fact> {
         self.gen_debug.request(feet)
     }
 
@@ -289,9 +289,6 @@ pub struct Server {
     pub(crate) world: PathBuf,
     /// World generation settings, read once at opening (`dims.rs`).
     pub(crate) wgs: crate::dims::GenSettings,
-    /// World of every block state (`minecraft:debug` generator): no block of any of its
-    /// dimensions changes.
-    pub(crate) debug_world: bool,
     /// Portal tickets of the world the server works in (swapped with each world).
     pub(crate) portal_tickets: crate::dims::PortalTickets,
     lock: Option<SessionLock>,
@@ -344,7 +341,7 @@ pub struct Server {
     pub(crate) name: String,
     /// Host profile properties (signed skin of the launcher's account), like the game's
     /// singleplayer profile.
-    pub(crate) host_properties: (u128, Vec<rc_proto_v777::players::Property>),
+    pub(crate) host_properties: (u128, Vec<rc_packets::players::Property>),
     pub(crate) pdata: PlayerData,
     pub(crate) pos: [f64; 3],
     pub(crate) yaw: f32,
@@ -589,8 +586,12 @@ impl Server {
         // as it is (after the backup offered by the world list), like the game. A world whose
         // files are still to be moved (`ready_to_open`) is refused.
         let version = level.data_version;
+        if let Err(e) = crate::level::refuse_unconverted(version) {
+            return fail(peer, e);
+        }
         if rc_datafix::requires_file_fixing(version) {
-            let e = Error::Refused(format!("world with data version {version}: open it first with the official game 26.3"));
+            let game = rc_data::game::VERSION;
+            let e = Error::Refused(format!("world with data version {version}: open it first with the official game {game}"));
             return fail(peer, e);
         }
         let Some(jar) = crate::registries::client_jar(&data) else {
@@ -662,7 +663,9 @@ impl Server {
                 generator
             })
         });
-        let dim = Dimension::new(&world, &dim_name, height).with_generator(wgs.generator_type(&dim_name));
+        let dim = Dimension::new(&world, &dim_name, height)
+            .with_generator(wgs.generator_type(&dim_name))
+            .with_seed(wgs.seed());
         let rules_path = world.join("data").join("minecraft").join("game_rules.dat");
         let rules = crate::saved_data::read(&rules_path, rc_datafix::SavedData::GameRules)
             .and_then(|v| v.get("data").cloned())
@@ -702,12 +705,17 @@ impl Server {
         cmd.data.dimensions = wgs.dimension_names();
         cmd.pack_rules = opts.packs;
         cmd.scheduled.read_saved(&world); // `/schedule` entries saved with the world
+        // World of every block state: its time stands still until `tick unfreeze`.
+        cmd.ticking.set_frozen(wgs.is_debug("minecraft:overworld"));
         cmd.read_other_borders(&world, &dim.dir, &wgs.dimension_names());
         let tree = crate::progress::Tree::shared(&jar, packs.vanilla_only()); // S9
         let prog = match crate::progress::Progress::new(tree, &world, uuid, &opts.name) {
             Ok(prog) => Box::new(prog), // S9
             Err(e) => return fail(peer, e),
         };
+        if let Err(e) = crate::saved_data::refuse_kept(&world) {
+            return fail(peer, e);
+        }
         step("commands and advancements");
         eprintln!("singleplayer: opened in {:.0} ms", opened.elapsed().as_secs_f64() * 1e3);
         // Before the literal: uses no random source (the order of test seeds does not move).
@@ -736,7 +744,6 @@ impl Server {
             pcart: crate::minecart::PlayerCart::default(),
             maps: Box::default(), // S8
             peer,
-            debug_world: wgs.is_debug("minecraft:overworld"),
             wgs,
             portal_tickets: crate::commands::cmds_world::read_portal_tickets(&dim.dir),
             world,
@@ -870,6 +877,18 @@ impl Server {
             let near = self.players_near_particles(p.pos, p.force);
             return !near.is_empty() && self.to_audience(near, || self.send_to_players(e));
         }
+        // A sound described in place that sets how far it carries is not heard farther.
+        if let Event::Sound(rc_packets::play::SoundPacket {
+            sound: rc_packets::play::SoundRef::Named(_, Some(range)),
+            pos: Some(at),
+            ..
+        }) = &e
+            && !self.audience_chosen()
+        {
+            let (at, range) = (*at, f64::from(*range));
+            let near = self.players_here_where(|pos| (0..3).map(|i| (pos[i] - at[i]).powi(2)).sum::<f64>() < range * range);
+            return !near.is_empty() && self.to_audience(near, || self.send_to_players(e));
+        }
         self.send_to_players(e)
     }
 
@@ -884,6 +903,11 @@ impl Server {
             let d2: f64 = (0..3).map(|i| (feet[i] - at[i]).powi(2)).sum();
             d2 < reach * reach
         };
+        self.players_here_where(near)
+    }
+
+    /// The players of the world the server works in whose feet pass `near`.
+    fn players_here_where(&self, near: impl Fn([f64; 3]) -> bool) -> crate::lan::Audience {
         let mut to = crate::lan::Audience { host: false, guests: 0 };
         let mut add = |seat: Option<usize>| match seat {
             None => to.host = true,
@@ -904,13 +928,16 @@ impl Server {
     /// to a world (a custom boss bar): it leaves whatever world the server works in.
     pub(crate) fn send_to_players(&self, e: Event) -> bool {
         // Synced values of the installed player's own entity: remembered as its clients hold
-        // them; its own client receives them at once, the other players at the tracking pass with
-        // the rest of the tick's changes (`lan_broadcast_players`).
+        // them; the host receives its own at once, the other players at the tracking pass with the
+        // rest of the changes, a guest its own included (`lan_broadcast_players`).
         if let Event::Entity(EntityEvent::Data { id, values }) = &e
             && *id == self.player_id
         {
             let world_open = self.lan.is_some();
             self.entity_data.borrow_mut().record(values, world_open);
+            if self.installed_seat().is_some() {
+                return true;
+            }
             return if world_open { self.send_to_current(e) } else { self.peer.send(e) };
         }
         if self.lan.is_some() {
@@ -933,10 +960,10 @@ impl Server {
     }
 
     /// Abilities by mode (creative: flight and instant break; spectator: flight).
-    pub(crate) fn abilities(&self) -> rc_proto_v777::play::Abilities {
+    pub(crate) fn abilities(&self) -> rc_packets::play::Abilities {
         let creative = self.game_mode == 1;
         let spectator = self.game_mode == 3;
-        rc_proto_v777::play::Abilities {
+        rc_packets::play::Abilities {
             invulnerable: creative || spectator,
             flying: self.flying && (creative || spectator),
             may_fly: creative || spectator,
@@ -991,9 +1018,12 @@ impl Server {
             self.muted = muted;
         }
         self.dims_read_player(); // S6: portal delay, credits seen
-        let _ = self.send(Event::EnabledFeatures(self.features.clone()));
-        self.send_registries_to_host_client();
-        let _ = self.send(Event::Tags(self.regs.tags.clone()));
+        // A guest was told those before it came into the world (configuration).
+        if self.installed_seat().is_none() {
+            let _ = self.send(Event::EnabledFeatures(self.features.clone()));
+            self.send_registries_to_host_client();
+            let _ = self.send(Event::Tags(self.regs.tags.clone()));
+        }
         let flat = self.spawn_info_flat();
         let height = self.current_height();
         let login = Login {
@@ -1009,10 +1039,8 @@ impl Server {
             spawn: SpawnInfo {
                 dimension_type: self.dimension_type_index(),
                 dimension: self.dim.name.clone(),
-                hashed_seed: sha256_seed(self.seed()),
                 game_mode: self.game_mode,
                 previous_game_mode: self.pdata.previous_game_mode,
-                debug: self.debug_world,
                 flat,
                 last_death: self.last_death_pos(),
                 portal_cooldown: self.dims.player.cooldown, // S6
@@ -1034,9 +1062,11 @@ impl Server {
         let _ = self.send(Event::Difficulty { id: self.level.difficulty_id(), locked: self.level.difficulty_locked });
         let _ = self.send(Event::Abilities(self.abilities()));
         let _ = self.send(Event::HeldSlot(self.held));
+        self.send_recipe_sets(); // S2: furnace items
         // Current player's level: host (4 if the world allows commands), guest (`guest_level`).
         let _ = self.send(Event::Entity(EntityEvent::Event { id: self.player_id, event: crate::lan::op_event(self.cmd.op) }));
         self.send_commands(); // S5: command tree of the player's level
+        self.send_recipe_book(); // S2: recipe book
         self.send_scoreboard(); // S5: displayed teams and objectives
         // The players already there read who arrives; the newcomer, not among them yet, does not:
         // nobody reads the host's arrival.
@@ -1045,50 +1075,38 @@ impl Server {
             self.send_others(seat, Event::Chat { component: Box::new(joined), tag: ChatTag::System });
         }
         self.teleport_to(self.pos);
-        use rc_proto_v777::players::{InfoEntry, InfoUpdate, action};
-        let _ = self.send(Event::PlayerInfo(InfoUpdate {
-            actions: action::ADD_PLAYER
-                | action::UPDATE_GAME_MODE
-                | action::UPDATE_LISTED
-                | action::UPDATE_LATENCY
-                | action::UPDATE_HAT,
-            entries: vec![InfoEntry {
-                uuid: self.uuid,
-                profile: Some((self.name.clone(), self.profile_properties(self.uuid))),
-                game_mode: Some(self.game_mode),
-                listed: Some(true),
-                latency: Some(0),
-                show_hat: Some(self.model.0 & crate::play::HAT != 0),
-                ..Default::default()
-            }],
-        }));
-        // Skin parts and main arm other than default values (none, right).
-        self.send_model_data();
-        self.send_border();
-        self.send_time(true);
-        let _ = self
-            .send(Event::SpawnPosition { dimension: self.level.spawn_dimension.clone(), pos: self.level.effective_spawn_pos() });
-        let _ = self.send(Event::GameEvent { kind: 13, param: 0.0 });
-        self.send_ticking_state(); // current tick rate (`tick`)
-        self.send_ticking_step();
+        self.lan_server_data();
+        // The list of the players: those already there, then the newcomer, whom they all read too.
+        self.lan_list_others();
+        let entry = self.player_list_entry(self.uuid, &self.name, self.game_mode, self.model.0);
+        let newcomer = crate::lan::new_in_player_list(vec![entry]);
+        if let Some(seat) = self.installed_seat() {
+            self.send_others(seat, Event::PlayerInfo(newcomer.clone()));
+        }
+        let _ = self.send(Event::PlayerInfo(newcomer));
+        self.send_level_info();
         self.update_tracking();
-        self.send_recipe_sets(); // S2: furnace items
-        self.send_recipe_book(); // S2: recipe book
-        self.send_weather_state(); // S2: rain in progress
-        self.send_inventory();
-        self.send_health(); // S2: health, hunger, experience
-        self.send_attributes();
+        if self.installed_seat().is_some() {
+            self.waypoints_sync();
+        }
+        self.send_bossbars();
         self.send_all_effects(); // S7
+        self.post_effects_tick();
+        self.send_inventory();
+        // Health, skin parts and main arm other than those of a new entity.
+        self.send_model_data();
+        // The attributes and the first advancements: with its first tick, like the game.
         self.progress_join(); // S9: advancements (first packet), statistics to resend
-        self.load_root_vehicle(); // F04: remounts the saved vehicle
+        if self.installed_seat().is_none() {
+            self.send_health(); // S2: health, hunger, experience
+            self.load_root_vehicle(); // F04: remounts the saved vehicle (a guest: `lan_join`)
+        } else {
+            // Its own client is told with its first tick, after the advancements; the others see it
+            // at the height of its health from the start.
+            self.note_own_entity_value(9, rc_packets::entity::Meta::Float(self.life.vit.health));
+        }
         self.joined_tick = self.tick;
         self.entity_born_tick = self.tick;
-    }
-
-    /// Player attributes changed since the last send (W8a, `attrs.rs`): file bases,
-    /// `/attribute`, creative mode, worn equipment, effects; only the transmissible attributes.
-    pub(crate) fn send_attributes(&mut self) {
-        self.sync_attributes();
     }
 
     /// The whole border of the active dimension, as it stands now (a change not saved yet
@@ -1103,23 +1121,38 @@ impl Server {
 
     /// Absolute teleport (§ 4.1): next number, expected position.
     pub(crate) fn teleport_to(&mut self, pos: [f64; 3]) {
-        self.begin_teleport(pos);
+        self.begin_teleport(pos, 0);
         self.send_teleport();
     }
 
     /// Server teleport of the player (every send): next id, position set and expected; like the
     /// game, the tick's movements are forgotten and the old position is reset (the crossed-block
-    /// pass does not sweep the path).
-    pub(crate) fn begin_teleport(&mut self, pos: [f64; 3]) {
+    /// pass does not sweep the path). Its velocity restarts from the movement its client last made,
+    /// on the axes `relative` keeps, from zero on the others.
+    pub(crate) fn begin_teleport(&mut self, pos: [f64; 3], relative: i32) {
+        let (known, x) = (self.proj_player.known_move, rc_packets::play::relative::DELTA_X);
+        self.mobs.player_vel = std::array::from_fn(|k| if relative & (x << k) != 0 { known[k] } else { 0.0 });
         self.teleport_id = if self.teleport_id == i32::MAX { 0 } else { self.teleport_id + 1 };
         self.pos = pos;
         self.teleport = Some((self.teleport_id, pos, self.tick));
+        self.life.attrs.motion.forget_swing();
         self.inside_forget_player();
+    }
+
+    /// A movement packet came: is a teleport still to be accepted, which makes it count for its look
+    /// only? The first of these packets more than 20 ticks after the teleport says it again, under
+    /// the next number.
+    pub(crate) fn still_awaits_teleport(&mut self) -> bool {
+        let Some((_, pos, at)) = self.teleport else { return false };
+        if self.tick > at + 20 {
+            self.teleport_to(pos);
+        }
+        true
     }
 
     pub(crate) fn send_teleport(&self) {
         let Some((id, pos, _)) = self.teleport else { return };
-        let _ = self.send(Event::Teleport(rc_proto_v777::play::PlayerPosition {
+        let _ = self.send(Event::Teleport(rc_packets::play::PlayerPosition {
             id,
             pos,
             delta: [0.0; 3],
@@ -1225,7 +1258,7 @@ impl Server {
         // forgets the pairings, and in the same world the client keeps what it was not told is gone.
         let (held, bars) = self.untrack_installed_player();
         for id in bars {
-            self.send_personal(Event::Boss(rc_proto_v777::play::BossEvent { id, op: rc_proto_v777::play::BossOp::Remove }));
+            self.send_personal(Event::Boss(rc_packets::play::BossEvent { id, op: rc_packets::play::BossOp::Remove }));
         }
         if !held.is_empty() {
             let _ = self.send_to_current(Event::Entity(EntityEvent::Remove(held)));
@@ -1547,7 +1580,8 @@ impl Server {
 
     /// Chunk packet as the client decodes it (no encoding).
     pub(crate) fn chunk_packet(&self, c: &Chunk) -> ChunkPacket {
-        let heightmaps = c.heightmaps.iter().filter(|(k, _)| matches!(k, 1 | 4 | 5)).cloned().collect();
+        let of = |kind: i32| c.heightmaps.iter().find(|(k, _)| *k == kind).cloned();
+        let heightmaps = [1, 4, 5].into_iter().filter_map(of).collect();
         let be_types = self.data.registry("minecraft:block_entity_type");
         let block_entities = c
             .block_entities
@@ -1582,24 +1616,42 @@ impl Server {
                     self.pos = pos;
                     self.last_good = pos;
                     self.teleport = None;
+                    // Counted as a movement to there which does not say it stands on the ground.
+                    if !self.player_riding_any() && self.life.vit.sleeping.is_none() {
+                        // What held its body lets it go, and it is known to stand still.
+                        let _ = self.player_told_movement([0.0; 3]);
+                        self.on_ground = false;
+                        self.proj_player.horizontal_collision = false;
+                        self.after_move(pos, false);
+                        self.note_known_movement([0.0; 3]);
+                    }
                 }
             }
             Input::Move { pos, rot, on_ground, horizontal_collision } => {
                 if self.kicked_for_movement(pos, rot) {
                     return;
                 }
+                // Neither its place nor its look counts while its client loads the world or shows
+                // the death screen.
+                if !self.player_ready() {
+                    return;
+                }
                 // The game updates the player's waypoint connections on each accepted movement
                 // packet (loaded client, no teleport awaited), even one that changes nothing.
-                if self.loaded && self.teleport.is_none() {
-                    self.waypoints.note_movement_packet(self.player_id);
+                if !self.still_awaits_teleport() {
+                    self.note_movement();
                 }
+                // On the ground before it: as the player's last tick found, not only as its client last said. A
+                // rise off a block it bounced on is then a jump, whatever the client said of its landing.
                 let (before, was) = (self.pos, self.on_ground);
                 self.on_move(pos, rot, on_ground, horizontal_collision);
+                self.life.attrs.motion.replay(std::array::from_fn(|i| self.pos[i] - before[i]));
                 self.inside_record_player(before); // G5-F02a: read back by the crossed-block pass
                 self.after_move(before, was); // S2: fall, exhaustion
                 self.progress_after_move(before, was); // S9: statistics, blocks crossed
                 self.rec_player_moved(before); // F14: step vibrations, shrieker
-                if pos.is_some() {
+                // Refused, or not listened to until a teleport is accepted: what was known stays.
+                if pos.is_some() && self.teleport.is_none() {
                     self.proj_known_move(before); // S8: known movement (shots)
                 }
             }
@@ -1612,7 +1664,9 @@ impl Server {
             }
             Input::Loaded => self.loaded = true,
             Input::Keys(k) => {
-                self.sneaking = k & 32 != 0;
+                if self.player_ready() {
+                    self.sneaking = k & 32 != 0;
+                }
                 self.prog.keys = k; // S9: `input` predicate
             }
             Input::PickBlock { pos, with_data } => self.pick_block(pos, with_data),
@@ -1650,9 +1704,11 @@ impl Server {
         self.ack = Some(self.ack.map_or(seq, |a| a.max(seq)));
     }
 
-    /// "Loaded" player (§ 2.6): `player_loaded` received or 60 ticks elapsed.
+    /// "Loaded" player (§ 2.6): `player_loaded` received or 60 ticks elapsed. Dead, it no longer is
+    /// until it respawns: what its client goes on sending (its fall, its look, an item dropped)
+    /// is ignored, and the player stays where it died.
     pub(crate) fn player_ready(&self) -> bool {
-        self.loaded || self.tick >= self.joined_tick + 60
+        !self.life.vit.dead && (self.loaded || self.tick >= self.joined_tick + 60)
     }
 
     /// One tick: clocks, world (broadcast of the changed blocks before the block events, deferred
@@ -1679,14 +1735,15 @@ impl Server {
         // Game order: server functions, clocks, then world (weather, sleep, game
         // time and scheduled functions, blocks, entities).
         self.functions_tick(); // S5: `#minecraft:load` after (re)load, `#minecraft:tick` (if the game is running)
+        // The game time told is the one before this tick.
+        if self.tick.is_multiple_of(20) {
+            self.send_time(false);
+        }
         if runs {
             self.time += 1;
             if self.rule("minecraft:advance_time", true) {
                 self.advance_clocks(); // S5: pause and speed of the clocks (`time`)
             }
-        }
-        if self.tick.is_multiple_of(20) {
-            self.send_time(false);
         }
         // Like the game, before the worlds tick: the spawn as the border now adjusts it.
         self.update_effective_spawn();
@@ -1718,28 +1775,26 @@ impl Server {
         }
         self.stage_log.lap(TickStage::Blocks);
         self.bs.handling_tick = false;
-        if let Some((_, _, at)) = self.teleport
-            && self.tick > at + 20
-        {
-            self.teleport = self.teleport.map(|(n, p, _)| (n, p, self.tick));
-            self.send_teleport();
-        }
-        // The players' velocities their hurts asked for, with the entity tracking: before anything
-        // moves this tick, after the players' own tick of the last one.
-        self.send_requested_velocities();
+        // The entity tracking of the players: who sees whom before anything moves this tick, in any
+        // world; what changed goes at the end of the tick of each world (`tell_players_changes`).
+        self.lan_show_players();
         // Entity walk (`walk.rs`): every entity of the world in the order it joined the
         // world's list, every kind together, the player's world part at its rank (mining, demo,
-        // menu broadcast, advancements sent); then the player's health, pushes and pickups.
-        self.tick_entities_with(!self.player_left_the_ticking_world());
+        // menu broadcast, advancements sent); then the block entities, the player's health, pushes and
+        // pickups.
+        self.tick_entities_with(!self.player_left_the_ticking_world(), |s| {
+            s.stage_log.lap(TickStage::Entities);
+            // Block entities after all the entities, like the game: a piston pushes an entity
+            // after its own movement of the tick (slime momentum consumed on the next tick); one
+            // list for every family (furnaces, brewing stands, bells and spawner blocks included).
+            if runs {
+                s.tick_block_entities();
+            }
+            s.stage_log.lap(TickStage::BlockEntities);
+            s.tell_players_changes();
+        });
         self.stage_log.lap(TickStage::Entities);
-        // Block entities after all the entities, like the game: a piston pushes an entity
-        // after its own movement of the tick (slime momentum consumed on the next tick); one
-        // list for every family (furnaces, brewing stands, bells and spawner blocks included).
-        if runs {
-            self.tick_block_entities();
-        }
         self.end_world_tick();
-        self.stage_log.lap(TickStage::BlockEntities);
         self.maps_tick(); // S8: held maps
         self.frame_maps_tick(); // maps held in frames, every 10 ticks of each frame
         self.lodestone_compass_tick(); // G5-F10: lodestone compasses
@@ -1782,7 +1837,7 @@ impl Server {
             let mut report = None;
             let sprint = !paused && self.cmd.ticking.sprinting() && self.cmd.ticking.sprint_this_tick(&mut report);
             if let Some(r) = report {
-                self.sprint_finished(&r);
+                self.sprint_finished(&r, None);
             }
             sprint
         };
@@ -1854,7 +1909,7 @@ impl Server {
             self.game_tick();
             self.light_async.in_turn = false;
             if self.lan.is_some() {
-                self.lan_tick(); // S9: guests
+                self.lan_guests_tick(); // S9: guests
             }
             // Every move of the tick done (host, guests, entities): locator bar waypoints.
             self.waypoints_tick();
@@ -1982,7 +2037,7 @@ impl Server {
 
     /// Properties of the profile of a player of the game: the account's for the host, none
     /// for the others (LAN guests, without session verification).
-    pub(crate) fn profile_properties(&self, uuid: u128) -> Vec<rc_proto_v777::players::Property> {
+    pub(crate) fn profile_properties(&self, uuid: u128) -> Vec<rc_packets::players::Property> {
         // LAN guests: properties of their verified profile (`lan/auth.rs`).
         if uuid == self.host_properties.0 { self.host_properties.1.clone() } else { self.lan_properties(uuid) }
     }
@@ -2040,14 +2095,14 @@ impl Server {
 
 /// Singleplayer profile, like the game: the account profile read by the services at startup, kept
 /// if the requested nickname is its own (case-insensitive); it carries the player's signed skin.
-fn host_properties(name: &str) -> Vec<rc_proto_v777::players::Property> {
+fn host_properties(name: &str) -> Vec<rc_packets::players::Property> {
     host_properties_of(rc_client::session::own_profile().as_ref(), name)
 }
 
 fn host_properties_of(
     profile: Option<&rc_client::session::ProfileResult>,
     name: &str,
-) -> Vec<rc_proto_v777::players::Property> {
+) -> Vec<rc_packets::players::Property> {
     profile.filter(|p| p.name.eq_ignore_ascii_case(name)).map(|p| p.properties.clone()).unwrap_or_default()
 }
 
@@ -2416,7 +2471,7 @@ mod profile_tests {
 
     #[test]
     fn solo_profile_carries_the_account_skin_only_for_its_name() {
-        let skin = rc_proto_v777::players::Property {
+        let skin = rc_packets::players::Property {
             name: "textures".into(),
             value: "e30=".into(),
             signature: Some("c2ln".into()),

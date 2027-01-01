@@ -13,8 +13,8 @@ use rc_proto::nbt::Nbt;
 
 use crate::Error;
 
-/// Synchronised registries of 26.3, in the sending order of a vanilla server (capture).
-pub const SYNCED: [&str; 32] = [
+/// Synchronised registries, in the sending order of the game's server.
+pub const SYNCED: [&str; 34] = [
     "minecraft:worldgen/biome",
     "minecraft:chat_type",
     "minecraft:trim_pattern",
@@ -26,10 +26,10 @@ pub const SYNCED: [&str; 32] = [
     "minecraft:frog_variant",
     "minecraft:cat_variant",
     "minecraft:cat_sound_variant",
-    "minecraft:cow_sound_variant",
     "minecraft:cow_variant",
-    "minecraft:chicken_sound_variant",
+    "minecraft:cow_sound_variant",
     "minecraft:chicken_variant",
+    "minecraft:chicken_sound_variant",
     "minecraft:zombie_nautilus_variant",
     "minecraft:painting_variant",
     "minecraft:sulfur_cube_archetype",
@@ -47,6 +47,8 @@ pub const SYNCED: [&str; 32] = [
     "minecraft:decorated_pot_pattern",
     "minecraft:block_transformer",
     "minecraft:worldgen/block_state_provider",
+    "minecraft:block_sound_set",
+    "minecraft:dispense_behavior",
 ];
 
 pub type Tags = Vec<(String, Vec<(String, Vec<i32>)>)>;
@@ -409,8 +411,8 @@ mod tag_bench {
     /// `cargo test --release -p rc-sim --lib synced_registries_on_the_jar -- --nocapture`.
     #[test]
     fn synced_registries_on_the_jar() {
-        let data = rc_testdata::version_data().expect("26.3 data cache missing");
-        let jar = Jar::read(&client_jar(&data).expect("26.3 client jar missing")).expect("jar");
+        let data = rc_testdata::version_data().expect("game data cache missing");
+        let jar = Jar::read(&client_jar(&data).expect("client jar missing")).expect("jar");
         let before = || -> Vec<(String, Vec<String>)> {
             SYNCED
                 .iter()

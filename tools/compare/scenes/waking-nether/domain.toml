@@ -1,0 +1,8 @@
+# The same as `waking`, in the Nether: mushrooms the generation left to the light, lava which starts to flow.
+world = "--seed 1234 --preset minecraft:normal --dimension minecraft:the_nether --chunks -4 -4 12 12"
+
+# Plants which grow meanwhile.
+[fault]
+scene = "north-west"
+replace = "random_tick_speed 0"
+by = "random_tick_speed 300"

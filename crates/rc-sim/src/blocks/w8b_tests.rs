@@ -47,7 +47,7 @@ fn sounds(p: &Probe, name: &str) -> usize {
     p.take_events()
         .iter()
         .filter(|e| {
-            matches!(e, rc_client::Event::Sound(s) if matches!(s.sound, rc_proto_v777::play::SoundRef::Id(i) if i == id))
+            matches!(e, rc_client::Event::Sound(s) if matches!(s.sound, rc_packets::play::SoundRef::Id(i) if i == id))
         })
         .count()
 }
@@ -644,7 +644,7 @@ fn deco_fluid_tick_reaches_live_world() {
     assert!(!p.s.bs.fluid_ticks.chunk_ticks(ch).iter().any(|t| t.pos == w), "closed water still pending");
     let (wd, dg) = p.s.place_data().expect("generation data");
     let mut dc = p.s.deco_chunk(ch.0, ch.1, &dg, &wd);
-    dc.fluid_ticks.push((w, 0));
+    dc.fluid_ticks.push((w, 0, false));
     p.s.deco_finish(std::slice::from_ref(&dc), &wd.blocks);
     let ticks = p.s.bs.fluid_ticks.chunk_ticks(ch);
     assert!(ticks.iter().any(|t| t.pos == w && t.kind == 1 && t.at == p.s.time), "water tick missing: {ticks:?}");

@@ -23,8 +23,8 @@ impl Drop for Cleanup {
 }
 
 pub(crate) fn open(tag: &str) -> World {
-    let data = Arc::new(rc_testdata::version_data().expect("26.3 version data missing"));
-    assert!(crate::registries::client_jar(&data).is_some(), "26.3 client jar missing");
+    let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
+    assert!(crate::registries::client_jar(&data).is_some(), "client jar missing");
     let dir = std::env::temp_dir().join(format!("rc-debug-report-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut w = NewWorld::new(tag);

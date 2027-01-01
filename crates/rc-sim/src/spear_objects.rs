@@ -321,7 +321,9 @@ impl Server {
         let seen = (o.kind == ObjectKind::Crystal).then(|| self.seen_percent(pos, &m.bbox()));
         let hurt = self.spear_object_hurt(o, ty, dmg, by);
         if hurt && seen.is_some() {
+            let outer = self.proj.hitting.replace(o.id);
             self.blast_hits_mob(m, pos, 12.0, Some(by), "minecraft:player_explosion", seen);
+            self.proj.hitting = outer;
         }
         self.ghost_pop();
         if o.kind == ObjectKind::FallingBlock

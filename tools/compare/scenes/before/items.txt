@@ -1,0 +1,13 @@
+# Played before each scene of the domains of items/: a player alone near the origin, one place to use.
+gamerule advance_time false
+gamerule advance_weather false
+gamerule spawn_mobs false
+gamerule random_tick_speed 0
+gamerule spawn_wandering_traders false
+time set noon
+distance 3
+gamemode survival @a
+tp @a 0.5 -60 0.5
+load -1 -1 0 0
+region 0 -60 2 0 -60 2
+seed 1

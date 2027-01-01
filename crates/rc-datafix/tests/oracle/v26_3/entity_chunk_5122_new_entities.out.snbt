@@ -1,0 +1,24 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 5122,
+    Entities: [
+        {
+            Item: {
+                count: 1,
+                components: {"minecraft:consumable": {sound: "minecraft:entity.generic.eat"}},
+                id: "minecraft:apple"
+            },
+            id: "minecraft:ice_ball"
+        },
+        {
+            equipment: {
+                mainhand: {
+                    count: 1,
+                    components: {"minecraft:consumable": {sound: "minecraft:entity.generic.eat"}},
+                    id: "minecraft:apple"
+                }
+            },
+            id: "minecraft:frostbite"
+        }
+    ]
+}

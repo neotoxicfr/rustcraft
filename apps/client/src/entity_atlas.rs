@@ -154,6 +154,7 @@ impl EntityAtlas {
                     | wgpu::TextureUsages::COPY_DST
                     | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             if let Some(old) = &self.tex {
                 let mut enc = device

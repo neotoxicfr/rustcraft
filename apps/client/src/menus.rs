@@ -79,7 +79,11 @@ pub enum Id {
     GameRules,
     Restrictions,
     Credits,
+    /// Other players of the server or of the world open to the LAN, then the options of one of them.
     Social,
+    PlayerOptions,
+    /// Friends list of the Microsoft account, read only.
+    Friends,
     Confirm(Confirm),
     /// Generic sub-screens: online, font.
     Online,
@@ -111,6 +115,8 @@ impl Id {
             "font" => vec![Id::Options, Id::Language, Id::Font],
             "credits" => vec![Id::Options, Id::Credits],
             "social" => vec![Id::Social],
+            "friends" => vec![Id::Friends],
+            "player_options" => vec![Id::Social, Id::PlayerOptions],
             "options" => vec![Id::Options],
             "video" => vec![Id::Options, Id::Video],
             "sounds" => vec![Id::Options, Id::Sounds],
@@ -152,7 +158,7 @@ pub(crate) fn pause_screen(debug_modifier: bool, solo: bool, published: bool) ->
     if debug_modifier && solo && !published { Id::Paused } else { Id::Pause }
 }
 
-/// Key of the social interactions: it opens the screen on a server or in a world open to the LAN;
+/// Key of the other players: it opens the screen on a server or in a world open to the LAN;
 /// otherwise the game only says that it is for multiplayer.
 pub(crate) fn social_opens(solo: bool, published: bool) -> bool {
     !solo || published
@@ -260,7 +266,7 @@ fn rows(id: Id, opts: &Options) -> Vec<Row> {
                     &[
                         ("default", "options.graphicsApi.default"),
                         ("opengl", "options.graphicsApi.opengl"),
-                        ("vulkan", "options.graphicsApi.vulkan"),
+                        ("vulkan", "options.graphicsApi.vulkanNonExperimental"),
                     ],
                 ),
             ]));
@@ -300,7 +306,7 @@ fn rows(id: Id, opts: &Options) -> Vec<Row> {
                 Slider("menuBackgroundBlurriness", "options.accessibility.menu_background_blurriness"),
                 Slider("cloudRange", "options.renderCloudsDistance"),
                 Bool("cutoutLeaves", "options.cutoutLeaves"),
-                Bool("improvedTransparency", "options.improvedTransparency"),
+                Slider("weatherRadius", "options.weatherRadius"),
                 Choice(
                     "textureFiltering",
                     "options.textureFiltering",
@@ -312,7 +318,8 @@ fn rows(id: Id, opts: &Options) -> Vec<Row> {
                 ),
                 // Inactive (value still shown) unless the filtering is anisotropic.
                 Slider(MAX_ANISOTROPY, "options.maxAnisotropy"),
-                Slider("weatherRadius", "options.weatherRadius"),
+                Bool("improvedFog", "options.improvedFog"),
+                Bool(IMPROVED_TRANSPARENCY, "options.improvedTransparency"),
             ]));
             r.push(Row::Header("options.video.preferences.header"));
             r.extend(pairs(&[
@@ -460,25 +467,24 @@ fn rows(id: Id, opts: &Options) -> Vec<Row> {
                 &[("left", "options.mainHand.left"), ("right", "options.mainHand.right")],
             ),
         ]),
-        // Friends list: Microsoft account service, unavailable (like the game offline).
+        // Friends: what the account says, never changed from here.
         Id::Online => {
-            let presence = match opts.s("sharePresence") {
-                "none" => "options.sharePresence.none",
-                "limited" => "options.sharePresence.limited",
-                _ => "options.sharePresence.all",
+            use rc_client::session::flag;
+            let account = |f| {
+                let on = rc_client::session::account_read() && rc_client::session::user_properties().flag(f);
+                if on { "options.on" } else { "options.off" }
             };
             let notif = if opts.b("inGameNotification") { "options.on" } else { "options.off" };
             vec![
                 Row::Header("options.online.friends.header"),
                 Row::Pair(
-                    OffValue("options.friendsList", "options.off"),
-                    Some(OffValue("options.allowFriendRequests", "options.off")),
+                    OffValue("options.friendsList", account(flag::FRIENDS_ENABLED)),
+                    Some(OffValue("options.allowFriendRequests", account(flag::ACCEPT_FRIEND_INVITES))),
                 ),
                 Row::Pair(
                     OffValue("options.inGameNotification", notif),
-                    Some(OffValue("options.sharePresence", presence)),
+                    Some(Link("options.online.xboxSettings", crate::world_options::PRIVACY_URL)),
                 ),
-                Row::Big(Link("options.online.xboxSettings", "https://aka.ms/MinecraftJavaXboxPrivacyAndSafety")),
                 Row::Header("options.online.servers.header"),
                 Row::Big(Bool("allowServerListing", "options.allowServerListing")),
                 Row::Header("options.online.realms.header"),
@@ -787,6 +793,8 @@ const ADVANCEMENTS: u32 = 2;
 const STATS: u32 = 3;
 const REPORT_BUGS: u32 = 4;
 const FEEDBACK: u32 = 5;
+/// Friends list (also the button of the title screen: `friends_button`).
+const FRIENDS: u32 = 6;
 const SOCIAL: u32 = 7;
 /// Links of the pause menu icons (stable version of the main series: both active).
 const BUGS_URL: &str = "https://aka.ms/snapshotbugs?ref=game";
@@ -951,6 +959,7 @@ impl Menus {
     /// The screen over the top one closed, the last input being the keyboard or not: laid out again as
     /// after a resize, without the focus it had when it was left.
     pub(crate) fn returned(&mut self, keyboard: bool) {
+        self.world.choose_again();
         if let Some(top) = self.stack.last_mut() {
             top.panel.clear_focus();
             top.panel.keyboard = keyboard;
@@ -980,6 +989,19 @@ impl Menus {
 
     pub fn is_open(&self) -> bool {
         !self.stack.is_empty()
+    }
+
+    /// Key of the friends list with a menu open: it opens the list over the pause menu and closes it,
+    /// unless it goes to its search field. `None`: the key is not for it.
+    pub(crate) fn friends_key(&mut self, o: &mut Options) -> Option<Vec<Action>> {
+        let top = self.stack.last()?;
+        let mut out = Vec::new();
+        match top.id {
+            Id::Friends if !top.panel.typing() => self.pop(o, &mut out),
+            Id::Pause => self.open(Id::Friends, false),
+            _ => return None,
+        }
+        Some(out)
     }
 
     /// True if the top screen is waiting for the key of a reassignment (physical code required).
@@ -1031,7 +1053,7 @@ impl Menus {
 
     /// Opens a screen over the others; `keyboard`: opened by keyboard (initial focus).
     pub fn open(&mut self, id: Id, keyboard: bool) {
-        if id == Id::Social {
+        if crate::world_options::is_overlay(id) {
             self.world.social_opened();
         }
         if let Some(left) = self.stack.last_mut() {
@@ -1054,12 +1076,22 @@ impl Menus {
         });
     }
 
-    /// Layout if the size or the resources changed; focus, scroll and chosen language kept.
+    /// Layout of the top screen, and of the one seen around it if it is a panel.
     fn layout(&mut self, gui: &Gui, o: &Options) {
+        let Some(top) = self.stack.len().checked_sub(1) else { return };
+        if top > 0 && crate::world_options::is_overlay(self.stack[top].id) {
+            self.layout_at(top - 1, gui, o);
+            self.stack[top - 1].panel.clear_focus();
+        }
+        self.layout_at(top, gui, o);
+    }
+
+    /// Layout if the size or the resources changed; focus, scroll and chosen language kept.
+    fn layout_at(&mut self, i: usize, gui: &Gui, o: &Options) {
         let size = (gui.width as i32, gui.height as i32);
         let langs = &self.languages;
         let world = &mut self.world;
-        let Some(s) = self.stack.last_mut() else { return };
+        let s = &mut self.stack[i];
         if s.size == size {
             return;
         }
@@ -1078,7 +1110,7 @@ impl Menus {
         }
         s.size = size;
         s.max_scale = crate::gui::auto_scale(gui.width as u32 * gui.scale, gui.height as u32 * gui.scale);
-        s.title = chars(&tr(&gui.lang, s.id.title(), &[]));
+        s.title = chars(&crate::world_options::own_title(s.id, gui, world).unwrap_or_else(|| tr(&gui.lang, s.id.title(), &[])));
         build(s, gui, o, langs, world, search.as_deref().unwrap_or(""));
         if !self.high_contrast_pack {
             disable_high_contrast(s, gui);
@@ -1098,7 +1130,7 @@ impl Menus {
         if first {
             s.panel.focus = None;
             s.panel.initial_focus(keyboard);
-            if matches!(s.id, Id::Language | Id::GameRules | Id::Social) {
+            if matches!(s.id, Id::Language | Id::GameRules) {
                 s.panel.focus = s.panel.widgets.iter().position(|w| w.id == SEARCH);
             }
         } else {
@@ -1152,6 +1184,7 @@ impl Menus {
                     next = Some(Next::Open(Id::WorldOptions, top.panel.keyboard));
                 }
                 (Id::Pause, Event::Press(SOCIAL)) => next = Some(Next::Open(Id::Social, top.panel.keyboard)),
+                (Id::Pause, Event::Press(FRIENDS)) => next = Some(Next::Open(Id::Friends, top.panel.keyboard)),
                 (Id::Pause, Event::Press(b @ (REPORT_BUGS | FEEDBACK))) => {
                     self.world.url = (if b == REPORT_BUGS { BUGS_URL } else { FEEDBACK_URL }).to_owned();
                     next = Some(Next::Open(Id::Confirm(Confirm::Link), top.panel.keyboard));
@@ -1345,7 +1378,10 @@ impl Menus {
         let mut ev = Vec::new();
         if let Some(s) = self.stack.last_mut() {
             self.world.searching = s.panel.typing();
-            s.panel.press(m, button, shift, &mut ev);
+            match crate::world_options::clicked(s.id, gui, &self.world, &mut s.panel, m, button) {
+                Some(events) => ev = events,
+                None => s.panel.press(m, button, shift, &mut ev),
+            }
         }
         self.handle(gui, o, ev)
     }
@@ -1399,16 +1435,21 @@ impl Menus {
         }
         self.layout(gui, o);
         if let Some(s) = self.stack.last_mut()
-            && let Some(i) = s.waiting.take()
+            && let Some(i) = s.waiting
         {
-            let name = if k == KeyCode::Escape { "key.keyboard.unknown" } else { options::key_name(k) };
+            let name = if k == KeyCode::Escape { options::UNBOUND } else { options::key_name(k) };
+            // A key without a name binds nothing: the screen keeps waiting.
+            if name == options::UNBOUND && k != KeyCode::Escape {
+                return Vec::new();
+            }
+            s.waiting = None;
             o.set(&format!("key_{}", KEYS[i].0), Val::S(name.to_owned()));
             s.size = (-2, -2);
             return vec![Action::Save];
         }
-        // Social interactions: their own key closes them, unless it goes to the search field.
+        // Other players: their own key closes them, unless it goes to the search field.
         if self.stack.last().is_some_and(|s| s.id == Id::Social && !s.panel.typing())
-            && options::key_name(k) == o.s("key_key.socialInteractions")
+            && options::key_name(k) == o.s("key_key.otherPlayers")
         {
             let mut out = Vec::new();
             self.pop(o, &mut out);
@@ -1418,7 +1459,14 @@ impl Menus {
         let used = match self.stack.last_mut() {
             Some(s) => {
                 self.world.searching = s.panel.typing();
-                s.panel.key(k, mods, &mut ev)
+                if let Some(e) = crate::world_options::ctrl_tab(s.id, &self.world, &mut s.panel, k, mods) {
+                    ev.push(e);
+                    true
+                } else if crate::world_options::is_overlay(s.id) {
+                    crate::world_options::key(s.id, &self.world, &mut s.panel, k, mods, &mut ev)
+                } else {
+                    s.panel.key(k, mods, &mut ev)
+                }
             }
             None => return Vec::new(),
         };
@@ -1483,14 +1531,32 @@ impl Menus {
         }
         let n = self.stack.len();
         let popup = n >= 2 && self.stack.last().is_some_and(|s| crate::world_options::is_popup(s.id));
+        let overlay = self.stack.last().is_some_and(|s| crate::world_options::is_overlay(s.id));
+        let blur = o.i("menuBackgroundBlurriness");
         gui.next_layer();
-        widgets::menu_background(gui, o.i("menuBackgroundBlurriness"), !self.outside);
+        if overlay && (n >= 2 || self.outside) {
+            // Panel over the screen that opened it, blurred: the title screen is already drawn.
+            if n >= 2 {
+                widgets::menu_background(gui, 0, !self.outside);
+                gui.next_layer();
+                let below = &mut self.stack[n - 2];
+                widgets::centered(gui, q, &below.title, gui.width as i32 / 2, title_y(below.id), 0xffff_ffff);
+                below.panel.draw(gui, q, None, time);
+                // The screen below asks for no cursor: only the one on top has the last input.
+                widgets::take_cursor();
+                gui.next_layer();
+            }
+            gui.blur(blur);
+        } else {
+            widgets::menu_background(gui, blur, !self.outside);
+        }
         gui.next_layer();
         if popup {
             // Pop-up window: screen below frozen, veil, then the window.
             let below = &mut self.stack[n - 2];
             widgets::centered(gui, q, &below.title, gui.width as i32 / 2, 12, 0xffff_ffff);
             below.panel.draw(gui, q, None, time);
+            widgets::take_cursor();
             gui.next_layer();
             widgets::ingame_background(gui);
             gui.next_layer();
@@ -1500,12 +1566,7 @@ impl Menus {
         // Video screen: red "restart required" banner under the title, the two lines
         // (9 + 2 + 9) centred in the 33 header.
         let restart = s.id == Id::Video && restart_required(o);
-        let title_y = match s.id {
-            Id::Pause => 40,
-            Id::Language | Id::GameRules => 4,
-            _ if restart => 6,
-            _ => 12,
-        };
+        let title_y = if restart { 6 } else { title_y(s.id) };
         widgets::centered(gui, q, &s.title, w / 2, title_y, 0xffff_ffff);
         let warning = if restart {
             Some(("options.restartRequired", title_y + 11, 0xffdf_5050))
@@ -1537,14 +1598,29 @@ impl Menus {
             gui.set_clip(None);
         }
         crate::world_options::draw(s.id, gui, q, &self.world, &s.panel, time);
-        if s.id == Id::Social {
-            let world = &self.world;
+        if crate::world_options::is_social(s.id) {
+            let (id, world) = (s.id, &self.world);
+            let look = (crate::world_options::Look::of(&s.panel, mouse), time);
+            crate::world_options::draw_social(id, gui, q, world, &s.panel, look, heads);
+            if id == Id::PlayerOptions && !self.outside {
+                crate::world_options::draw_portrait(gui, world, mouse, time);
+            }
             s.panel.draw_with(gui, q, mouse, time, &mut |g, q, l| {
-                crate::world_options::draw_social_rows(g, q, world, l, heads);
+                crate::world_options::draw_rows(id, g, q, world, l, look, heads);
             });
         } else {
             s.panel.draw(gui, q, mouse, time);
         }
+    }
+}
+
+/// Top of the title of a screen.
+fn title_y(id: Id) -> i32 {
+    match id {
+        Id::Pause => 40,
+        Id::Language | Id::GameRules => 4,
+        id if crate::world_options::is_social(id) => 6,
+        _ => 12,
     }
 }
 
@@ -1722,6 +1798,7 @@ fn opt_widget(gui: &Gui, o: &Options, opt: &Opt, id: u32, x: i32, y: i32, w: i32
     };
     // Tooltips specific to certain settings (`<key>.tooltip`).
     let tip = match *opt {
+        Opt::Bool(IMPROVED_TRANSPARENCY, _) => "options.improvedTransparency.oitWithCloudsInFog.tooltip".into(),
         // `….button` (new Realms): tooltip without this suffix.
         Opt::Bool(_, name) | Opt::Choice(_, name, _) | Opt::Slider(_, name) => {
             format!("{}.tooltip", name.strip_suffix(".button").unwrap_or(name))
@@ -1790,6 +1867,7 @@ fn wheel_scale(cur: i32, max: u32, dy: f64) -> Option<i32> {
 const GRAPHICS_API: &str = "preferredGraphicsBackend";
 const MAX_ANISOTROPY: &str = "maxAnisotropyBit";
 const DIRECTIONAL_AUDIO: &str = "directionalAudio";
+const IMPROVED_TRANSPARENCY: &str = "improvedTransparency";
 
 /// Tooltip of the directional audio switch: one per state.
 fn directional_audio_tooltip(o: &Options) -> &'static str {
@@ -1803,8 +1881,7 @@ fn restart_required(o: &Options) -> bool {
 }
 
 /// Graphics API tooltip: "restart required" if the value differs from that of the
-/// startup, the general text, then the Vulkan warning when it is chosen (empty
-/// lines between the blocks, like the game).
+/// startup, then the general text (an empty line between them, like the game).
 fn graphics_api_tooltip(gui: &Gui, o: &Options) -> String {
     let t = |k: &str| tr(&gui.lang, k, &[]);
     let mut lines = Vec::new();
@@ -1813,10 +1890,6 @@ fn graphics_api_tooltip(gui: &Gui, o: &Options) -> String {
         lines.push(String::new());
     }
     lines.push(t("options.graphicsApi.tooltip"));
-    if o.s(GRAPHICS_API) == "vulkan" {
-        lines.push(String::new());
-        lines.push(t("options.graphicsApi.tooltip.vulkan"));
-    }
     lines.join("\n")
 }
 
@@ -1834,10 +1907,11 @@ fn row_layout(row: &Row, top: i32, first: bool) -> (i32, i32) {
     }
 }
 
-/// The friends list of the Microsoft account cannot be opened: no screen of ours shows it, so its
-/// buttons are inactive, as the game's are in a demo or with `--offlineDeveloperMode`.
+/// The friends list of the Microsoft account can be shown: never in a demo or with
+/// `--offlineDeveloperMode`, like the game, nor while the account has it off (the game then offers to
+/// turn it on, which writes to the account).
 pub(crate) fn friends_available() -> bool {
-    false
+    !rc_sim::demo::launch_demo() && rc_client::friends::available()
 }
 
 /// Friends button of the pause and title screens: message of the game; when the friends list is
@@ -1849,7 +1923,7 @@ pub(crate) fn friends_button(
     (x, y): (i32, i32),
     available: bool,
 ) -> Widget {
-    let mut w = Widget::new(id, Kind::Icon("friends/friends"), x, y, 20, 20, chars(&t("gui.friends.open")));
+    let mut w = Widget::new(id, Kind::Icon("friends/friends", 16), x, y, 20, 20, chars(&t("gui.friends.open")));
     w.active = available;
     if available {
         w.set_tooltip(m, &t("gui.friends.open.tooltip"));
@@ -1880,27 +1954,27 @@ fn build(
             let gx = ((w - 212) as f32 * 0.5) as i32;
             let gy = ((h - 166 - extra) as f32 * 0.25) as i32;
             let b = |id, x, y, bw, k: &str| Widget::button(id, gx + x, gy + y, bw, &t(k));
-            let icon = |id, x, sprite: &'static str, k: &str| {
+            let icon = |id, x, sprite: &'static str, size: i32, k: &str| {
                 // Tooltip message, like the pause icons of the game.
-                Widget::new(id, Kind::Icon(sprite), gx + x, gy + 98, 20, 20, chars(&t(k))).with_tooltip(gui, &t(k))
+                Widget::new(id, Kind::Icon(sprite, size), gx + x, gy + 98, 20, 20, chars(&t(k))).with_tooltip(gui, &t(k))
             };
             widgets = vec![
                 b(RETURN, 4, 50, 204, "menu.returnToGame"),
                 // Advancements and statistics: screens of `progress_app.rs` (parent = pause).
                 b(ADVANCEMENTS, 4, 74, 98, "gui.advancements"),
                 b(STATS, 110, 74, 98, "gui.stats"),
-                // Icons: report a bug and give feedback (confirmed link), friends list of the
-                // Microsoft account (inactive: `friends_available`), social interactions.
-                icon(REPORT_BUGS, 60, "pause_menu/bug", "menu.reportBugs"),
-                icon(FEEDBACK, 84, "pause_menu/social_interactions", "menu.sendFeedback"),
             ];
-            widgets.push(friends_button(gui, &t, 6, (gx + 108, gy + 98), friends_available()));
-            let mut social = icon(SOCIAL, 132, "pause_menu/player_reporting", "menu.playerReporting");
-            if world.ctx.solo && world.players.iter().all(|p| p.uuid == world.local) {
+            // Icons: friends of the Microsoft account, other players (none in a world closed to the
+            // LAN), report a bug and give feedback (confirmed links).
+            widgets.push(friends_button(gui, &t, FRIENDS, (gx + 60, gy + 98), friends_available()));
+            let mut social = icon(SOCIAL, 84, "pause_menu/other_players", 16, "menu.other_players");
+            if !social_opens(world.ctx.solo, world.ctx.host.port.is_some()) {
                 social.active = false;
-                social.set_tooltip(gui, &t("menu.playerReporting.no_players"));
+                social.set_tooltip(gui, &t("menu.other_players.no_players"));
             }
             widgets.push(social);
+            widgets.push(icon(REPORT_BUGS, 108, "pause_menu/bug", 13, "menu.reportBugs"));
+            widgets.push(icon(FEEDBACK, 132, "pause_menu/feedback", 20, "menu.sendFeedback"));
             // Button added by the server (dialog of the pause or server links).
             if let Some(label) = &world.pause_extra {
                 widgets.push(
@@ -1997,7 +2071,7 @@ fn build(
                 let others: Vec<String> = (0..KEYS.len())
                     .filter(|&j| {
                         j != i
-                            && key != "key.keyboard.unknown"
+                            && key != options::UNBOUND
                             && bound(j) == key
                             && !(o.is_default(&format!("key_{}", KEYS[i].0))
                                 && o.is_default(&format!("key_{}", KEYS[j].0)))

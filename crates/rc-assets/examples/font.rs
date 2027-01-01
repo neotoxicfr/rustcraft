@@ -1,7 +1,7 @@
 //! Checks the fonts on the installed resources: advances of a few characters.
 
 fn main() {
-    let install = rc_data::locate("26.3").expect("installation");
+    let install = rc_data::locate(rc_data::game::VERSION).expect("installation");
     let index = install.asset_index();
     let assets = rc_assets::Assets::for_install(
         &install.client_jar,

@@ -1,7 +1,7 @@
 //! Style of a locator bar icon written without its namespace in the data of an entity.
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::waypoint::{WaypointId, WaypointOp};
+use rc_packets::waypoint::{WaypointId, WaypointOp};
 
 use super::tests_g3f05::open;
 use super::tests_waypoints::{host_waypoints, run};
@@ -53,7 +53,7 @@ fn summoned_icon_is_sent_and_saved_with_its_full_style() {
         assert!(run(&mut t, &ranged).0, "range of {kind}");
         t.s.game_tick();
         t.s.tick += 1;
-        t.s.waypoints.note_movement_packet(t.s.player_id);
+        t.s.note_movement();
         t.s.waypoints_sync();
         let styles: Vec<String> = host_waypoints(&t)
             .into_iter()

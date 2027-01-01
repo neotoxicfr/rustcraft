@@ -349,9 +349,9 @@ mod tests {
 
     /// Client jar of the target version; absent: test ignored, except with `RUSTCRAFT_OPT_REQUIRE=1`.
     fn jar() -> Option<PathBuf> {
-        let p = crate::locate("26.3").ok().map(|i| i.client_jar).filter(|p| p.is_file());
+        let p = crate::locate(crate::game::VERSION).ok().map(|i| i.client_jar).filter(|p| p.is_file());
         if p.is_none() && crate::env_str!("RUSTCRAFT_OPT_REQUIRE") == Some("1") {
-            panic!("26.3 client jar not found (RUSTCRAFT_OPT_REQUIRE=1)");
+            panic!("client jar not found (RUSTCRAFT_OPT_REQUIRE=1)");
         }
         p
     }
@@ -383,8 +383,9 @@ mod tests {
         h.finalize().iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    /// Expected fingerprint (sorted names + bytes) of the retained entries of the 26.3 jar, and their count.
-    const EXPECTED: (&str, usize) = ("f2fe5517d58d220e2cb97d161bd88768e8280336", 10450);
+    /// Expected fingerprint (sorted names + bytes) of the retained entries of the game's jar, and their
+    /// count (26.4.1; the 26.3 code gives the same on that jar, measured).
+    const EXPECTED: (&str, usize) = ("ffdf908efccded71ffd6ace4343ab14a49cb3cd1", 10853);
 
     #[test]
     fn all_modes_give_the_same_index() {

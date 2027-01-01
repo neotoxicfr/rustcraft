@@ -67,7 +67,7 @@ fn layers_hash(s: &Server) -> String {
 }
 
 /// Light received: layers present or declared empty; check of the empty mask.
-fn check_light(l: &rc_proto_v777::chunk::LightData, rule_empty: bool, fault: &mut Option<String>, what: &str) {
+fn check_light(l: &rc_packets::chunk::LightData, rule_empty: bool, fault: &mut Option<String>, what: &str) {
     for (layers, mask, empty, kind) in [(&l.sky, &l.sky_mask, &l.sky_empty, "sky"), (&l.block, &l.block_mask, &l.block_empty, "block")] {
         for (i, x) in layers.iter().enumerate() {
             let Some(x) = x else {
@@ -96,8 +96,8 @@ fn run(opts: LightOpts, sabotage: u8) -> Option<Outcome> {
 }
 
 fn run_here(opts: LightOpts, sabotage: u8) -> Option<Outcome> {
-    let data = Arc::new(need(rc_testdata::version_data(), "26.3 data cache")?);
-    need(crate::registries::client_jar(&data), "26.3 client jar")?;
+    let data = Arc::new(need(rc_testdata::version_data(), "game data cache")?);
+    need(crate::registries::client_jar(&data), "client jar")?;
     let dir = std::env::temp_dir().join(format!("rc-sim-m04-{}-{:?}", std::process::id(), std::thread::current().id()));
     let _ = std::fs::remove_dir_all(&dir);
     let _guard = Scratch(dir.clone());
@@ -335,7 +335,7 @@ fn sabotages_seen() {
 
 #[test]
 fn dimension_type_read() {
-    let Some(data) = need(rc_testdata::version_data(), "26.3 data cache") else { return };
+    let Some(data) = need(rc_testdata::version_data(), "game data cache") else { return };
     for t in &data.dimension_types {
         let k = crate::world::DimKind::of(&data, &t.name);
         let first = data.dimension_types.iter().find(|d| d.name == t.name).unwrap();

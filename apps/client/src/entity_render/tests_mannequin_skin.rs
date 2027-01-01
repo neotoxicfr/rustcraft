@@ -3,7 +3,7 @@
 //! (failure under `RUSTCRAFT_OPT_REQUIRE=1`).
 
 use super::tests_g2f03::{Kit, kit};
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 /// First draw: the lookup is asked once (`name:Notch`), the default skin is drawn; once the answer
 /// is in, the mannequin wears the downloaded skin and its cape.

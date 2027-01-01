@@ -5,7 +5,7 @@
 
 use std::time::Instant;
 
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 use rc_text::{Arg, CharStyle, ClickEvent, Component, HoverEvent, StyledChar};
 use winit::event::{ElementState, Ime, MouseButton, WindowEvent};
 
@@ -418,7 +418,7 @@ pub fn draw_hover(gui: &mut Gui, q: &wgpu::Queue, h: &HoverEvent, m: (f32, f32),
         && let Some(st) = tips.stack(id, *count, components.as_ref())
     {
         gui.next_layer();
-        crate::special::item_tooltip(gui, q, tips.items, tips.enchantments, &st, m);
+        crate::special::item_tooltip(gui, q, tips.items, tips.enchantments, &st, m, false);
         return;
     }
     let lines = hover_lines(gui, h, tips.items.data, crate::screens::advanced());
@@ -508,7 +508,7 @@ pub(crate) enum ChatClick {
     LeaveBed,
 }
 
-/// Click at `m` in the open chat, in the game's order: suggestion list (whatever the button), then
+/// Click at `m` in the open chat, in the game's order: suggestion list, then
 /// text of the messages (Shift: its insertion goes to the field, and the click goes on), then
 /// "Leave Bed" and the input field, which gets the focus back.
 pub(crate) fn click_in_chat(
@@ -522,11 +522,11 @@ pub(crate) fn click_in_chat(
 ) -> ChatClick {
     // Only a click something takes counts for the next double click, which wants the same button.
     let now = Instant::now();
-    if cmd.click(chat, m) {
-        chat.last_click.accept(now, u8::from(!left));
+    if !left {
         return ChatClick::Done;
     }
-    if !left {
+    if cmd.click(chat, m) {
+        chat.last_click.accept(now, 0);
         return ChatClick::Done;
     }
     match chat.style_at(gui, m) {

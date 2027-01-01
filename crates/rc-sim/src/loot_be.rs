@@ -295,9 +295,9 @@ pub fn collect(be: &Nbt) -> Vec<(String, Nbt)> {
             }
         }
         "minecraft:decorated_pot" => {
-            if let Some(s) = be.get("sherds") {
-                put("minecraft:pot_decorations", s.clone());
-            }
+            // Always there, even without a face (a command, a structure): the pot given back says so. One
+            // placed by hand has the four bricks of its item, and gives a stack which says nothing.
+            put("minecraft:pot_decorations", be.get("sherds").cloned().unwrap_or(Nbt::Compound(Vec::new())));
             if let Some(it) = be.get("item") {
                 let one =
                     Nbt::List(vec![Nbt::Compound(vec![("slot".into(), Nbt::Int(0)), ("item".into(), it.clone())])]);
@@ -321,14 +321,13 @@ pub fn collect(be: &Nbt) -> Vec<(String, Nbt)> {
 }
 
 /// The empty value of component `name` a block entity still carries when it has nothing in it
-/// (contents, patterns, bees, sherds): a predicate reads it, a copied stack does not need it.
+/// (contents, patterns, bees): a predicate reads it, a copied stack does not need it.
 pub(crate) fn empty_of(be: &Nbt, name: &str) -> Option<Nbt> {
     let id = be.get("id").and_then(Nbt::as_str).unwrap_or("");
     let carried = match name {
         "minecraft:container" => is_container(id) || holds_items(id) || id == "minecraft:decorated_pot",
         "minecraft:banner_patterns" => id == "minecraft:banner",
         "minecraft:bees" => id == "minecraft:beehive",
-        "minecraft:pot_decorations" => id == "minecraft:decorated_pot",
         _ => false,
     };
     carried.then(|| Nbt::List(Vec::new()))
@@ -369,7 +368,7 @@ pub fn apply(be: &mut Nbt, comps: &Nbt, op: bool) {
     }
     let mut kept = Vec::new();
     for (k, v) in fields {
-        if k.starts_with('!') || k == "minecraft:block_entity_data" {
+        if k.starts_with('!') || matches!(k.as_str(), "minecraft:block_entity_data" | "minecraft:block_state") {
             continue;
         }
         let used = match k.as_str() {
@@ -429,7 +428,10 @@ pub fn apply(be: &mut Nbt, comps: &Nbt, op: bool) {
                 true
             }
             "minecraft:pot_decorations" if id == "minecraft:decorated_pot" => {
-                set(be, "sherds", v.clone());
+                match v {
+                    Nbt::Compound(faces) if faces.is_empty() => crate::nbtio::remove(be, "sherds"),
+                    _ => set(be, "sherds", v.clone()),
+                }
                 true
             }
             "minecraft:profile" if id == "minecraft:skull" => {

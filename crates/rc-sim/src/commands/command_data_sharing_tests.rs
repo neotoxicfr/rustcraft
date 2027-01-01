@@ -104,7 +104,7 @@ fn shared_command_data_asks_for_a_fraction_of_the_heap() {
         }
         crate::tests_g3f13::finish(p, dir);
         // The first holder of a version data builds the block table (the client, at startup).
-        let fresh = std::sync::Arc::new(rc_testdata::version_data().expect("26.3 version data missing"));
+        let fresh = std::sync::Arc::new(rc_testdata::version_data().expect("version data missing"));
         let (first_holder, kept) = bytes_of(|| rc_commands::Data::from_shared_version(&fresh));
         drop(kept);
         force_shared_command_data(None);
@@ -123,7 +123,7 @@ fn shared_command_data_asks_for_a_fraction_of_the_heap() {
 /// a copy of each form asks for: counts, printed). The packed form must ask for less.
 #[test]
 fn kept_objective_criteria_ask_for_less_than_one_string_each() {
-    let data = std::sync::Arc::new(rc_testdata::version_data().expect("26.3 version data missing"));
+    let data = std::sync::Arc::new(rc_testdata::version_data().expect("version data missing"));
     let d = rc_commands::Data::from_shared_version(&data);
     let kept = d.objective_criteria();
     assert!(kept.len() > 9_000, "{} criteria: registries missing", kept.len());
@@ -143,7 +143,7 @@ fn kept_objective_criteria_ask_for_less_than_one_string_each() {
 #[test]
 fn packets_kept_as_bytes_are_the_decoded_ones() {
     let run = || {
-        let data = rc_testdata::version_data().expect("26.3 version data missing");
+        let data = rc_testdata::version_data().expect("version data missing");
         let path = rc_data::commands_path(&data.version);
         let file = std::fs::read(&path).expect("command tree missing: redo the data preparation");
         let bodies = crate::lan::split_levels(&file);

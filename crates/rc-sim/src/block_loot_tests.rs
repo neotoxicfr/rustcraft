@@ -40,7 +40,7 @@ fn enchanted(id: &str, enchantment: &str, level: i32) -> Stack {
 }
 
 fn open(name: &str) -> (Probe, std::path::PathBuf) {
-    let data = Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-blockloot-{name}-{}", std::process::id())));
     let mut w = crate::newworld::NewWorld::new("blockloot");
     w.preset = crate::newworld::Preset::Flat;

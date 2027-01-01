@@ -4,7 +4,7 @@
 //! world's random source.
 
 use rc_client::Event;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::play::SoundRef;
 
 use super::mob::{Ent, Mob};
 use super::recent::vibration::Src;
@@ -89,7 +89,7 @@ fn sounds(p: &Probe) -> Vec<(String, f32, f32)> {
             Event::Sound(s) => Some((
                 match &s.sound {
                     SoundRef::Id(i) => reg.entries.get(*i as usize).cloned().unwrap_or_default(),
-                    SoundRef::Named(n) => n.clone(),
+                    SoundRef::Named(n, _) => n.clone(),
                 },
                 s.volume,
                 s.pitch,
@@ -169,6 +169,7 @@ fn farmland_trampled() {
         m.fall_distance = 3.0;
         m.vel = [0.0, -0.3, 0.0];
         p.s.mob_move(&mut m, [0.0, -0.3, 0.0]);
+        p.s.inside_blocks(&mut crate::inside_blocks::Who::Mob(&mut m));
         assert!(m.on_ground, "{k:?} not landed");
         (state_string(&p.s, p.s.get([x, -60, 210])), m.pos()[1], m.id)
     };

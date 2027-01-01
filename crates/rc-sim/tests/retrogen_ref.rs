@@ -2,7 +2,7 @@
 #![allow(clippy::disallowed_methods)]
 //! Regeneration below y = 0 of old converted chunks, against the official server.
 //!
-//! `RUSTCRAFT_RETRO_IN`: input world (chunks with status `empty` and `below_zero_retrogen`);
+//! `RUSTCRAFT_RETRO_IN`: input world (chunks with status `empty` and `retrogen`);
 //! `RUSTCRAFT_RETRO_REF`: the same world after a pass of the official server 26.3 (forced chunks).
 //! Absent: test skipped. The converted chunks of the reference are compared block by block, above
 //! and below y = 0 separately: above, every old block the reference keeps must be intact; below, no
@@ -55,7 +55,7 @@ fn converted_chunks_match_official_retrogen() {
     for (rx, rz) in indim.regions() {
         let list: Vec<(i32, i32)> = (0..1024).map(|i| ((rx << 5) + (i & 31), (rz << 5) + (i >> 5))).collect();
         for (p, n) in indim.load_raw("region", &list) {
-            if n.is_some_and(|n| n.get("below_zero_retrogen").is_some()) {
+            if n.is_some_and(|n| n.get("retrogen").is_some()) {
                 converted.push(p);
             }
         }
@@ -83,7 +83,7 @@ fn converted_chunks_match_official_retrogen() {
         let c = full.iter().find(|c| (c.x, c.z) == *p).expect("converted chunk returned full");
         let (mine, _, _) = conv.from_nbt(&c.encode(&data, &states, height, 0).expect("encoding")).expect("reread");
         let raw = refdim.load_raw("region", &[*p]).pop().and_then(|(_, n)| n).expect("reference");
-        assert_eq!(raw.get("Status").and_then(rc_proto::nbt::Nbt::as_str), Some("minecraft:full"), "{p:?}");
+        assert_eq!(raw.get("status").and_then(rc_proto::nbt::Nbt::as_str), Some("minecraft:full"), "{p:?}");
         let (theirs, _, _) = conv.from_nbt(&raw).expect("readable reference");
         let raw_in = indim.load_raw("region", &[*p]).pop().and_then(|(_, n)| n).expect("input");
         let (old, _, _) = conv.from_nbt(&raw_in).expect("readable input");

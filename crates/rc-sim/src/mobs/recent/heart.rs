@@ -228,7 +228,7 @@ impl Server {
         let linked = self.mobs.rec.hearts.map.get(&p).is_some_and(|h| h.link.is_some());
         if !linked {
             if self.heart_state_value(p) == Some("awake")
-                && self.rule("minecraft:spawn_monsters", true)
+                && self.spawning_monsters()
                 && self.level.difficulty_id() != 0
                 && self.heart_player_near(p)
                 && let Some(id) = self.heart_spawn_protector(p)

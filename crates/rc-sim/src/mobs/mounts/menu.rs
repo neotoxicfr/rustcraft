@@ -28,6 +28,13 @@ impl Server {
         self.entity_tags_named(kind.info().name)
     }
 
+    /// The entity type `name` is in the tag `tag`.
+    pub(crate) fn entity_type_in_tag(&self, name: &str, tag: &str) -> bool {
+        let Some(idx) = self.entity_kind_index(name) else { return false };
+        let types = self.regs.tags.iter().find(|(r, _)| r == "minecraft:entity_type");
+        types.and_then(|(_, tags)| tags.iter().find(|(n, _)| n == tag)).is_some_and(|(_, ids)| ids.contains(&(idx as i32)))
+    }
+
     /// Entity type tags that contain this type (`minecraft:player` included).
     pub(crate) fn entity_tags_named(&self, name: &str) -> Vec<String> {
         let Some(idx) = self.entity_kind_index(name) else {

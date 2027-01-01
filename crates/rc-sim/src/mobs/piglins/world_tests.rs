@@ -6,7 +6,7 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::super::species::Kind;
 use super::super::tests::{chunks_around, drain_until, kind_id, prep, run_ticks, saved};
@@ -410,7 +410,7 @@ fn hoglin_attacks_and_throws() {
     drain_until(&s, 20, |e| {
         match e {
             Event::Entity(EntityEvent::Event { id: i, event: 4 }) if *i == id => ev4 = true,
-            Event::Entity(EntityEvent::Hurt { id: i, .. }) if *i != id => player = Some(*i),
+            Event::Entity(EntityEvent::Damage(rc_packets::entity::DamageEvent { id: i, .. })) if *i != id => player = Some(*i),
             Event::Health { .. } => hit |= hurt(e),
             Event::Entity(EntityEvent::Motion { id: i, velocity }) if player == Some(*i) => {
                 launched |= velocity[1] > 0.28;

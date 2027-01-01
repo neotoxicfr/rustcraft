@@ -5,7 +5,7 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::super::tests::{HANG_GUARD, drain_until, kind_id, prep, run_ticks, saved, server_time};
 use crate::tests::{copy_dir, start_test, test_world};
@@ -190,7 +190,7 @@ fn ghast_fireball_reflected() {
             Event::Entity(EntityEvent::Remove(l)) if l.contains(&ball) => {
                 seen.push(format!("ball removed at {ball_at:?}, ghast at {ghast_at:?}"))
             }
-            Event::Entity(EntityEvent::Hurt { id, .. }) => seen.push(format!("hit {id}")),
+            Event::Entity(EntityEvent::Damage(rc_packets::entity::DamageEvent { id, .. })) => seen.push(format!("hit {id}")),
             Event::Health { health, .. } => seen.push(format!("health {health}")),
             _ => {}
         }

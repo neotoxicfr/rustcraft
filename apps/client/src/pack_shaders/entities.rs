@@ -42,7 +42,7 @@ pub(crate) enum Material {
     Eyes,
     Wind,
     Swirl,
-    /// Inside of a boat: draws nothing, hides the water.
+    /// Inside of a boat: hides the water, by an image of its depths (`targets.rs`).
     WaterMask,
     /// Of a glowing entity, in the colour of its team.
     Shape,
@@ -78,25 +78,25 @@ impl Material {
         match self {
             Material::Solid => "entity_solid",
             Material::SolidGlint => "entity_solid_glint",
-            Material::SolidBehind => "entity_solid_offset_forward",
+            Material::SolidBehind => "entity_solid",
             Material::Cutout => "entity_cutout",
             Material::CutoutCulled => "entity_cutout_cull",
-            Material::CutoutNearer => "entity_cutout_z_offset",
+            Material::CutoutNearer => "entity_cutout",
             Material::Dissolving => "entity_cutout_dissolve",
-            Material::Worn => "armor_cutout_no_cull",
-            Material::WornGlint => "armor_cutout_no_cull_glint",
-            Material::WornDecal => "armor_decal_cutout_no_cull",
-            Material::Cracks => "armor_translucent",
-            Material::Pattern => "banner_pattern",
+            Material::Worn => "entity_armor_cutout_no_cull",
+            Material::WornGlint => "entity_armor_cutout_no_cull_glint",
+            Material::WornDecal => "entity_armor_decal_cutout_no_cull",
+            Material::Cracks => "entity_wolf_armor_cracks",
+            Material::Pattern => "entity_banner_pattern",
             Material::ShieldGlint | Material::TrimGlint => "glint",
-            Material::CrystalBeam => "end_crystal_beam",
+            Material::CrystalBeam => "entity_end_crystal_beam",
             Material::Shadow => "entity_shadow",
             Material::Translucent => "entity_translucent",
             Material::TranslucentCulled => "entity_translucent_cull",
             Material::Emissive => "entity_translucent_emissive",
-            Material::Eyes => "eyes",
-            Material::Wind => "breeze_wind",
-            Material::Swirl => "energy_swirl",
+            Material::Eyes => "entity_eyes",
+            Material::Wind => "entity_breeze_wind",
+            Material::Swirl => "entity_energy_swirl",
             Material::WaterMask => "water_mask",
             Material::Shape => "outline_no_cull",
             Material::ShapeCulled => "outline_cull",
@@ -106,9 +106,9 @@ impl Material {
             Material::ItemTranslucent => "item_translucent",
             Material::ItemTranslucentGlint => "item_translucent_glint",
             Material::ItemTranslucentGlintSpecial => "item_translucent_glint_special",
-            Material::Block => "solid_block",
-            Material::BlockCutout => "cutout_block",
-            Material::BlockTranslucent => "translucent_block",
+            Material::Block => "block_solid",
+            Material::BlockCutout => "block_cutout",
+            Material::BlockTranslucent => "block_translucent",
         }
     }
 
@@ -372,6 +372,7 @@ fn texture(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     })
 }
 
@@ -402,10 +403,8 @@ pub(crate) fn draw(
     vertices: &[Vertex],
 ) {
     let Look { material, image, mask, glint, texture } = look;
-    // In improved transparency, on the depth of the water only.
-    let hides_water = material == Material::WaterMask && packs.draws.in_stages();
-    let name = if hides_water { "oit_water_mask" } else { material.pipeline() };
-    let Some(pipeline) = packs.family(material.family()).and_then(|family| family.get(name)) else { return };
+    let of_family = packs.family(material.family());
+    let Some(pipeline) = of_family.and_then(|family| family.get(material.pipeline())) else { return };
     let pipeline = pipeline.clone();
     let distance = if view.flat { 1.0 } else { material.distance() };
     let model_view = view.rotation * Mat4::from_scale(Vec3::splat(distance));

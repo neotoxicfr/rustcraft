@@ -10,6 +10,7 @@ use serde_json::Value;
 use super::cmds_basic::Track;
 use super::cmds_data::{equipment_index, slot_ids};
 use super::ents::E;
+use super::slot_sources::{After, SlotArg, Supply};
 use super::src::{Fail, Src};
 use super::text;
 use super::{Parsed, R, Seg, args};
@@ -224,7 +225,7 @@ impl Server {
     }
 
     /// [`Server::command_slot_read`] of a slot of entity `e` (`None`: of a block).
-    fn command_slot_read_of(&mut self, e: Option<E>, s: Slot, view: &mut SlotView) -> Option<Stack> {
+    pub(super) fn command_slot_read_of(&mut self, e: Option<E>, s: Slot, view: &mut SlotView) -> Option<Stack> {
         match e {
             Some(E::OtherPlayer(_)) => self.slot_get_of(e, s),
             _ => self.command_slot_read(s, view),
@@ -233,10 +234,30 @@ impl Server {
 
     /// [`Server::command_slot_write`] of a slot of entity `e` (`None`: of a block): another
     /// player's is written with that player installed.
-    fn command_slot_write_of(&mut self, e: Option<E>, s: Slot, v: Option<Stack>, view: &mut SlotView) -> bool {
+    pub(super) fn command_slot_write_of(&mut self, e: Option<E>, s: Slot, v: Option<Stack>, view: &mut SlotView) -> bool {
         match e {
             Some(p @ E::OtherPlayer(_)) => self.on_player(p, |sv| sv.slot_set(s, v)).unwrap_or(false),
             _ => self.command_slot_write(s, v, view),
+        }
+    }
+
+    /// The stack of a slot of entity `e` (`None`: of a block) after a change of what it holds: it
+    /// never left the slot, so nothing is accepted, equipped or put in a frame.
+    pub(super) fn command_slot_rewrite(&mut self, e: Option<E>, s: Slot, v: Stack, view: &mut SlotView) {
+        match s {
+            Slot::PlayerEquipment(i) => {
+                self.command_slot_write_of(e, Slot::Player(i), Some(v), view);
+            }
+            Slot::Mob(id, i) => {
+                if let Some(m) = self.mobs.get_mut(id) {
+                    m.equipment[i] = Some(v);
+                    m.needs_sync = true;
+                }
+            }
+            Slot::Nbt(of, k, sub) => self.write_entity_compound_slot(of, k, sub, Some(&v)),
+            _ => {
+                self.command_slot_write_of(e, s, Some(v), view);
+            }
         }
     }
 
@@ -505,7 +526,7 @@ impl Server {
     /// Item modifier (registry identifier or inline content) → JSON functions.
     fn arg_item_modifier(&self, text: &str) -> Result<Value, Fail> {
         let t = text.trim();
-        if t.starts_with('{') || t.starts_with('[') {
+        if t.starts_with(['{', '[', '"', '\'']) {
             let n = super::snbt::parse(t).map_err(|_| Fail(tr!("argument.nbt.expected.compound")))?;
             return Ok(nbt_to_json(&n));
         }
@@ -532,7 +553,7 @@ impl Server {
 
     /// Applies loot functions to a stack ("command" context: source position, source entity),
     /// size bounded.
-    fn apply_modifier(&mut self, src: &Src, f: &Value, s: Stack) -> Stack {
+    pub(super) fn apply_modifier(&mut self, src: &Src, f: &Value, s: Stack) -> Stack {
         let mut rng = self.life.rng;
         let mut out = {
             let bt = |tag: &str, name: &str| self.block_name_tagged(tag, name);
@@ -578,20 +599,31 @@ impl Server {
         let action = w.get(1).copied().unwrap_or("replace");
         let tkind = w.get(2).copied().unwrap_or("entity");
         let target = self.item_target(s, p, seg, tkind, "target")?;
-        let range = p.arg(seg, "slots").unwrap_or_default();
+        let range = self.slot_arg(&p.arg(seg, "slots").unwrap_or_default())?;
+        // The entity or the container of one turn of the loops below.
+        let owner = |who: Option<E>| who.map_or_else(|| target.clone(), |e| Holder::Ents(vec![e]));
         if action == "modify" {
             let modifier = self.arg_item_modifier(&p.arg(seg, "modifier").unwrap_or_default())?;
             let mut selected = 0;
             let mut t_e: Track<E> = Track::default();
             let mut t_b: Track<[i32; 3]> = Track::default();
             let mut view = SlotView::default();
-            for (who, slots) in self.holder_slots(&target, &range) {
+            for (who, slots) in self.holder_slots(&target, range.range()) {
                 let mut n = 0;
+                if let SlotArg::Source(source, _) = &range {
+                    let (chosen, written) = self.slot_source_change(s, &owner(who), source, &modifier);
+                    (selected, n) = (selected + chosen, written);
+                }
                 for sl in slots {
-                    let Some(cur) = self.command_slot_read_of(who, sl, &mut view) else { continue };
+                    // Empty slots go through the modifier too.
+                    let cur = self.command_slot_read_of(who, sl, &mut view).unwrap_or_else(|| Stack {
+                        id: "minecraft:air".into(),
+                        count: 0,
+                        components: None,
+                    });
                     selected += 1;
                     let new = self.apply_modifier(s, &modifier, cur);
-                    // Like the game: every selected slot is written back, changed or not, and
+                    // Like the game: every slot is written back, changed or not, and
                     // counts only when the slot accepts the write (an armor slot refuses an
                     // item that is not worn there).
                     if self.command_slot_write_of(who, sl, Some(new), &mut view) {
@@ -605,7 +637,7 @@ impl Server {
                 }
             }
             if selected == 0 {
-                return Err(Fail(tr!("commands.item.target.no_such_slot", range)));
+                return Err(range.missing("target"));
             }
             self.broadcast_menus_of(&target);
             return match target {
@@ -640,7 +672,7 @@ impl Server {
             let from = w.iter().position(|x| *x == "from").unwrap_or(0);
             let skind = w.get(from + 1).copied().unwrap_or("entity");
             let source = self.item_target(s, p, seg, skind, "source")?;
-            let srange = p.arg(seg, "sourceSlots").unwrap_or_default();
+            let srange = self.slot_arg(&p.arg(seg, "sourceSlots").unwrap_or_default())?;
             let modifier = match p.arg(seg, "modifier") {
                 Some(m) => Some(self.arg_item_modifier(&m)?),
                 None => None,
@@ -648,14 +680,19 @@ impl Server {
             let mut out = Vec::new();
             let mut any = false;
             let mut view = SlotView::default();
-            for (who, slots) in self.holder_slots(&source, &srange) {
-                for sl in slots {
+            for (who, slots) in self.holder_slots(&source, srange.range()) {
+                let stacks: Vec<Option<Stack>> = match &srange {
+                    SlotArg::Source(named, _) => {
+                        let owner = who.map_or_else(|| source.clone(), |e| Holder::Ents(vec![e]));
+                        self.slot_source_copies(s, &owner, named)
+                    }
+                    SlotArg::Range(_) => {
+                        slots.into_iter().map(|sl| self.command_slot_read_of(who, sl, &mut view)).collect()
+                    }
+                };
+                for st in stacks {
                     any = true;
-                    let st = self.command_slot_read_of(who, sl, &mut view).unwrap_or_else(|| Stack {
-                        id: "minecraft:air".into(),
-                        count: 0,
-                        components: None,
-                    });
+                    let st = st.unwrap_or_else(|| Stack { id: "minecraft:air".into(), count: 0, components: None });
                     let st = match &modifier {
                         Some(m) if st.count > 0 => self.apply_modifier(s, m, st),
                         _ => st,
@@ -663,8 +700,9 @@ impl Server {
                     out.push(st);
                 }
             }
-            if !any {
-                return Err(Fail(tr!("commands.item.source.no_such_slot", srange)));
+            // `override` takes no slot for no stack: it empties its own.
+            if !any && action != "override" {
+                return Err(srange.missing("source"));
             }
             (out, None)
         };
@@ -674,8 +712,18 @@ impl Server {
         let mut t_e: Track<E> = Track::default();
         let mut t_b: Track<[i32; 3]> = Track::default();
         let mut view = SlotView::default();
-        for (who, slots) in self.holder_slots(&target, &range) {
+        for (who, slots) in self.holder_slots(&target, range.range()) {
             let mut n = 0;
+            if let SlotArg::Source(source, _) = &range {
+                let after = match action {
+                    "fill" => After::StartsAgain,
+                    "override" => After::GivesNothing,
+                    _ => After::Stops,
+                };
+                let supply = Supply { items: &items, after, at: 0 };
+                let (chosen, written) = self.slot_source_put(s, &owner(who), source, supply);
+                (selected, n) = (selected + chosen, written);
+            }
             for (next, sl) in slots.into_iter().enumerate() {
                 let item = match action {
                     "fill" if !items.is_empty() => Some(items[next % items.len()].clone()),
@@ -699,7 +747,7 @@ impl Server {
             }
         }
         if selected == 0 {
-            return Err(Fail(tr!("commands.item.target.no_such_slot", range)));
+            return Err(range.missing("target"));
         }
         self.broadcast_menus_of(&target);
         let disp = known.as_ref().map(|k| self.stack_display(k));
@@ -880,7 +928,7 @@ impl Server {
             "spawn" => {
                 let pos = args::vec3(self, s, &p.arg(seg, "targetPos").unwrap_or_default());
                 for d in &drops {
-                    self.spawn_item_at(pos, d.clone());
+                    self.spawn_item_random(pos, d.clone(), 10);
                     t.track(d.clone(), 1);
                 }
             }
@@ -1128,7 +1176,7 @@ impl Server {
 
     /// Every modifier an attribute holds (saved, equipment, effects, mode), as the lookups of
     /// `/attribute … modifier` see them.
-    fn attr_all_mods(&self, e: E, attr: &str) -> Vec<(String, f64, i32)> {
+    pub(super) fn attr_all_mods(&self, e: E, attr: &str) -> Vec<(String, f64, i32)> {
         match e {
             E::Player => self.player_mods(attr),
             E::Other(i) => {

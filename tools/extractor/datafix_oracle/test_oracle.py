@@ -31,7 +31,7 @@ def game_installed() -> bool:
     try:
         mc = oracle.game_dir()
         oracle.java(mc)
-        return all(Path(p).is_file() for p in oracle.classpath(mc, "26.3"))
+        return all(Path(p).is_file() for p in oracle.classpath(mc, oracle.game_version()))
     except (OSError, SystemExit):
         return False
 
@@ -221,7 +221,7 @@ class Worlds(unittest.TestCase):
         )
 
 
-@unittest.skipUnless(game_installed(), "official game 26.3 not installed")
+@unittest.skipUnless(game_installed(), "official game not installed")
 class Converter(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

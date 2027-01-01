@@ -19,7 +19,7 @@ fn sound_at(w: &W, evs: &[Event], name: &str) -> Vec<[f64; 3]> {
     let id = w.p.s.sound_id(name).expect("known sound");
     evs.iter()
         .filter_map(|e| match e {
-            Event::Sound(s) if matches!(s.sound, rc_proto_v777::play::SoundRef::Id(i) if i == id) => s.pos,
+            Event::Sound(s) if matches!(s.sound, rc_packets::play::SoundRef::Id(i) if i == id) => s.pos,
             _ => None,
         })
         .collect()

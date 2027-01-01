@@ -2,6 +2,8 @@
 //! the game code (S2, S4, S6, S7) to these functions, which count like the official game and
 //! trigger the corresponding criteria.
 
+use rc_proto::nbt::Nbt;
+
 use super::pred::{Dmg, Who};
 use crate::commands::ents::E;
 use crate::mobs::mob::{Ent, Mob};
@@ -78,11 +80,24 @@ impl Server {
     /// W8c: components of the stack applied to the placed block entity (contents of the
     /// Shulker box, name, banner patterns, bees, sherds, head profile…), before the reaction
     /// to the block placement.
-    pub(crate) fn placed_components(&mut self, pos: [i32; 3], s: &Stack) {
-        let op = self.can_use_game_master_blocks();
-        if let Some(comps) = &s.components
+    pub(crate) fn placed_components(&mut self, pos: [i32; 3], s: &Stack, op: bool) {
+        // The only default of an item which is not what the block starts with: the four bricks of a pot.
+        const FACES: &str = "minecraft:pot_decorations";
+        let faces = match crate::items::component(s, FACES) {
+            Some(_) => None,
+            None => self.life.items.default_component(s, FACES).map(|v| crate::recipes::json_to_nbt(&v)),
+        };
+        let with_faces = faces.map(|faces| {
+            let mut all = match &s.components {
+                Some(Nbt::Compound(own)) => own.clone(),
+                _ => Vec::new(),
+            };
+            all.push((FACES.to_owned(), faces));
+            Nbt::Compound(all)
+        });
+        if let Some(comps) = with_faces.as_ref().or(s.components.as_ref())
             && let Some(id) =
-                self.block_entity(pos).and_then(|b| b.get("id")).and_then(rc_proto::nbt::Nbt::as_str).map(str::to_owned)
+                self.block_entity(pos).and_then(|b| b.get("id")).and_then(Nbt::as_str).map(str::to_owned)
             && let Some(be) = self.block_entity_mut(pos, &id)
         {
             crate::loot::be::apply(be, comps, op);
@@ -281,9 +296,9 @@ impl Server {
     /// Damage received by the player: statistics in tenths (`taken`: the health lost), then
     /// `entity_hurt_player` with the damage received and the damage after the shield, before
     /// armor (`hit`), like the game.
-    pub(crate) fn s9_player_hurt(&mut self, ty: &str, hit: (f32, f32), taken: f32, absorbed: f32, parried: f32) {
+    pub(crate) fn s9_player_hurt(&mut self, ty: &str, hit: (f32, f32), taken: f32, absorbed: f32, parried: Option<f32>) {
         // W8c: `damage_blocked_by_shield` (tenths of a point).
-        if parried > 0.0 && parried < 3.402_823_5e37 {
+        if let Some(parried) = parried.filter(|p| *p < 3.402_823_5e37) {
             self.award_custom("damage_blocked_by_shield", (parried * 10.0).round() as i32);
         }
         if absorbed > 0.0 && absorbed < 3.402_823_5e37 {
@@ -295,7 +310,7 @@ impl Server {
         let attacker = self.prog.attacker.take();
         let src = attacker.as_deref().map(Who::Mob);
         let dmg = Dmg { ty: ty.to_owned(), source: src, direct: src, pos: attacker.as_ref().map(|m| m.pos()) };
-        self.trig_entity_hurt_player(&dmg, hit.0, hit.1, parried > 0.0);
+        self.trig_entity_hurt_player(&dmg, hit.0, hit.1, parried.is_some());
         self.prog.attacker = attacker;
     }
 

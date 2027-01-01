@@ -1,0 +1,13 @@
+# Magma: standing, sneaking, with frost walker.
+region 4 -61 4 12 -54 12
+fill 7 -61 7 9 -61 9 minecraft:magma_block
+tp AgentS6 8.5 -60 8.5
+tick 1
+client move 8.5 -60 8.5 ground
+tick 25
+client sneak on
+tick 25
+client sneak off
+tick 12
+item replace entity AgentS6 armor.feet with minecraft:iron_boots[enchantments={frost_walker:1}]
+tick 25

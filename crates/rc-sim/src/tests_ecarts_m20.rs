@@ -9,7 +9,7 @@
 use rc_client::Event;
 use rc_proto::nbt::Nbt;
 
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use crate::blocks::probe::Probe;
 use crate::commands::ents::E;
@@ -78,7 +78,7 @@ fn click(p: &mut Probe, slot: i16, mode: i32) {
 /// Data pack `x` of these files, loaded.
 fn load_pack(p: &mut Probe, world: &std::path::Path, files: &[(&str, &str)]) {
     let root = world.join("datapacks").join("x");
-    let meta = ("pack.mcmeta", r#"{"pack":{"description":"x","min_format":121,"max_format":121}}"#);
+    let meta = ("pack.mcmeta", r#"{"pack":{"description":"x","min_format":129,"max_format":129}}"#);
     for (path, text) in files.iter().chain([&meta]) {
         let file = root.join(path);
         std::fs::create_dir_all(file.parent().expect("folder")).expect("pack folder");
@@ -521,6 +521,8 @@ fn a_modifier_given_by_equipment_effect_or_mode_is_removed() {
 
     let range = |op: &str| format!("attribute @s minecraft:block_interaction_range {op}");
     p.s.game_mode = 1;
+    assert_eq!(result(&mut p, &range("get 10")), 45, "from the player's own tick on");
+    p.s.sync_attributes();
     assert_eq!(result(&mut p, &range("get 10")), 50);
     result(&mut p, &range("modifier remove minecraft:creative_mode_block_range"));
     assert_eq!(result(&mut p, &range("get 10")), 45);
@@ -817,8 +819,8 @@ fn the_client_is_told_the_end_of_its_sprint() {
     assert_eq!(flags, [Meta::Byte(8), Meta::Byte(0)]);
 }
 
-/// A freezing player is slowed down in proportion while there is a block under its feet, like the
-/// mobs. Before: the powder snow never slowed the player that had left it.
+/// A freezing player is slowed down in proportion, on the ground or not, like the mobs. Before: the
+/// powder snow never slowed the player that had left it.
 #[test]
 fn freezing_slows_the_player_down() {
     let (mut p, _dir) = new_world("m20-freezing");
@@ -836,7 +838,7 @@ fn freezing_slows_the_player_down() {
     p.s.pos[1] += 10.0;
     p.s.life.vit.ticks_frozen = 72;
     ticks(&mut p, 1);
-    assert_eq!(result(&mut p, speed), 10000, "above the air");
+    assert_eq!(result(&mut p, speed), 7500, "above the air too");
     p.s.pos[1] -= 10.0;
     p.s.life.vit.ticks_frozen = 1;
     ticks(&mut p, 1);
@@ -1122,7 +1124,7 @@ fn a_player_wears_body_armor_and_a_saddle() {
     result(&mut p, "item replace entity @s hotbar.0 from entity Guest armor.body");
     assert_eq!(p.s.slots[36], Some(stack("wolf_armor", 1)));
 
-    p.s.lan_broadcast_players();
+    p.s.lan_guests_tick();
     let guest = p.s.as_player(Some(0), |s| s.player_id);
     let shown = p.take_events().into_iter().find_map(|e| match e {
         Event::Entity(rc_client::EntityEvent::Equipment { id, slots }) if id == guest => Some(slots),

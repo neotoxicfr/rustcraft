@@ -397,7 +397,9 @@ fn push_tags(
             sink.push(t.id ^ 0x4000_0000, NameRef::Text(&key), line_chars, anchor, discrete, light);
             anchor.y += 9.0 * 1.15 * 0.025;
         }
-        sink.push(t.id, source, chars, anchor, discrete, light);
+        if t.dist2 < name_reach(e).powi(2) {
+            sink.push(t.id, source, chars, anchor, discrete, light);
+        }
     }
     if let Some(keys) = below_keys {
         keys.end();
@@ -414,7 +416,7 @@ fn tag_source<'a>(
     match e.meta.get(&2) {
         _ if let Some(n) = frame_name => NameRef::Nbt(n),
         _ if e.kind == "player" => NameRef::Text(profile.unwrap_or_default()),
-        Some(rc_proto_v777::entity::Meta::Text(Some(n))) => NameRef::Nbt(n),
+        Some(rc_packets::entity::Meta::Text(Some(n))) => NameRef::Nbt(n),
         _ => NameRef::Type(&e.kind),
     }
 }
@@ -554,8 +556,8 @@ impl BelowLineKeys {
 /// as long as the server has not sent one, nothing if hidden.
 fn mannequin_description(e: &entities::Entity) -> Option<rc_text::Component> {
     match e.meta.get(&19) {
-        Some(rc_proto_v777::entity::Meta::Text(Some(n))) => rc_text::from_nbt(n),
-        Some(rc_proto_v777::entity::Meta::Text(None)) => None,
+        Some(rc_packets::entity::Meta::Text(Some(n))) => rc_text::from_nbt(n),
+        Some(rc_packets::entity::Meta::Text(None)) => None,
         _ => Some(rc_text::Component::translate("entity.minecraft.mannequin.label", vec![])),
     }
 }
@@ -573,6 +575,17 @@ struct TagCtx {
     is_camera: bool,
 }
 
+/// Distance under which the name of `e` is drawn: attribute of the living, 64 for the others and the dragon.
+fn name_reach(e: &entities::Entity) -> f64 {
+    let fixed = e.class == entities::Kind::Other || e.kind == "ender_dragon";
+    if fixed { 64.0 } else { e.tag_dist }
+}
+
+/// Distance under which `e` has a tag, name or "below name" line: each then stops at its own.
+fn tag_reach(e: &entities::Entity) -> f64 {
+    e.tag_dist.max(e.below_dist)
+}
+
 /// Name tag retained at `d2` (square of the distance to the camera), rules of the kind:
 /// - armor stand: only "always visible name", at the distance of its attribute (the
 ///   invisible holograms stay displayed, even with the interface hidden);
@@ -588,17 +601,17 @@ fn tag_shown(
     frame_named: impl FnOnce() -> bool,
     team: impl FnOnce(bool) -> Option<bool>,
 ) -> bool {
-    let named = matches!(e.meta.get(&2), Some(rc_proto_v777::entity::Meta::Text(Some(_))));
+    let named = matches!(e.meta.get(&2), Some(rc_packets::entity::Meta::Text(Some(_))));
     let by_name = e.meta_bool(3) || (named && c.picked);
     match e.kind.as_str() {
-        "armor_stand" => d2 < e.tag_dist * e.tag_dist && e.meta_bool(3),
+        "armor_stand" => d2 < tag_reach(e).powi(2) && e.meta_bool(3),
         "item_frame" | "glow_item_frame" => d2 < 64.0 * 64.0 && !c.hud_hidden && c.picked && frame_named(),
         k if e.class == entities::Kind::Other || k == "ender_dragon" => d2 < 64.0 * 64.0 && by_name,
         _ => {
             let flags = e.flags();
             // The name first: the team rules can only hide a tag, and finding the team formats
             // the holder name.
-            if !(e.kind == "player" || by_name) || d2 >= e.tag_dist * e.tag_dist || (flags & 0x02 != 0 && d2 >= 1024.0)
+            if !(e.kind == "player" || by_name) || d2 >= tag_reach(e).powi(2) || (flags & 0x02 != 0 && d2 >= 1024.0)
             {
                 return false;
             }
@@ -617,7 +630,7 @@ fn frame_item_name(e: &entities::Entity, ids: &stack::ComponentIds) -> Option<rc
         return None;
     }
     match e.meta.get(&9) {
-        Some(rc_proto_v777::entity::Meta::Item(Some(s))) if s.count > 0 => ids.custom_name_nbt(s),
+        Some(rc_packets::entity::Meta::Item(Some(s))) if s.count > 0 => ids.custom_name_nbt(s),
         _ => None,
     }
 }
@@ -805,7 +818,7 @@ fn can_have_unseen_owner(kind: &str) -> bool {
 
 /// Owner of a pet (data 19), when it is in the world.
 fn pet_owner<'a>(e: &entities::Entity, ents: &'a entities::Entities) -> Option<&'a entities::Entity> {
-    let Some(&rc_proto_v777::entity::Meta::Entity(Some(owner))) = e.meta.get(&19).filter(|_| is_pet(&e.kind)) else {
+    let Some(&rc_packets::entity::Meta::Entity(Some(owner))) = e.meta.get(&19).filter(|_| is_pet(&e.kind)) else {
         return None;
     };
     ents.me.iter().chain(ents.map.values()).find(|o| o.uuid == owner)

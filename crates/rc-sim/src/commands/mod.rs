@@ -41,6 +41,7 @@ pub mod scores;
 pub mod select;
 pub mod select_candidates;
 pub mod team_members;
+pub(crate) mod slot_sources;
 pub mod snbt;
 pub mod src;
 pub mod suggest;
@@ -86,6 +87,8 @@ pub(crate) mod suggestion_equivalence_tests;
 mod command_data_sharing_tests;
 #[cfg(test)]
 mod command_parity_tests; // effect icon, recipe displays, stopwatches, comparators, damage, language, strict stacks, ride
+#[cfg(test)]
+mod rules_26_4_tests; // definitions held by commands, effects by tag, `^ ^`, names, suggestions
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -94,7 +97,7 @@ use rc_commands::tree::{NodeId, Tree};
 use rc_proto::nbt::Nbt;
 use rc_proto::varint::{read_varint, write_varint};
 use rc_proto::{Reader, read_str};
-use rc_proto_v777::commands::{Commands, Kind};
+use rc_packets::commands::{Commands, Kind};
 use rc_text::Component;
 
 use crate::lan::player_message::PlayerMessage;
@@ -139,7 +142,7 @@ impl Level {
     pub fn packet(&self) -> Option<Commands> {
         match &self.decoded {
             Some(p) => Some(p.clone()),
-            None => rc_proto_v777::commands::read_commands(&mut Reader::new(&self.packet_bytes)).ok(),
+            None => rc_packets::commands::read_commands(&mut Reader::new(&self.packet_bytes)).ok(),
         }
     }
 
@@ -333,8 +336,8 @@ impl Border {
     }
 
     /// The whole border as a player entering its dimension gets it.
-    pub(crate) fn init_packet(&self) -> rc_proto_v777::border::BorderPacket {
-        rc_proto_v777::border::BorderPacket::Init {
+    pub(crate) fn init_packet(&self) -> rc_packets::border::BorderPacket {
+        rc_packets::border::BorderPacket::Init {
             x: self.center[0],
             z: self.center[1],
             old_size: self.size,
@@ -442,7 +445,7 @@ pub(crate) fn load_levels_with(path: &std::path::Path, keep_bytes_only: bool, ca
         i += 4;
         let Some(body) = bytes.get(i..i + n) else { break };
         i += n;
-        match rc_proto_v777::commands::read_commands(&mut Reader::new(body)) {
+        match rc_packets::commands::read_commands(&mut Reader::new(body)) {
             Ok(mut c) => {
                 let cut = if cart_speed { None } else { without_cart_speed(&mut c, body) };
                 out.push(Level::new(c, cut.as_deref().unwrap_or(body), keep_bytes_only));
@@ -537,11 +540,19 @@ fn list_pack_ids(
     }
 }
 
+/// The check of what the loot definitions of the commands read, on the pack stack `jar`.
+fn situation_check(jar: &crate::registries::Jar) -> rc_commands::data::SituationCheck {
+    let definitions = crate::pack_check::Definitions::of(jar);
+    let check = move |registry: &str, text: &str, situation: &str| definitions.check(registry, text, situation);
+    rc_commands::data::SituationCheck(std::sync::Arc::new(check))
+}
+
 impl Cmds {
     /// After a data reload: the ids of the folders the game reads again, listed from the new
     /// pack stack `jar`. Before the functions are compiled: their lines are read with these lists.
     pub(crate) fn list_reloaded_pack_ids(&mut self, jar: &crate::registries::Jar) {
         list_pack_ids(jar, &IDS_LISTED_AGAIN_ON_RELOAD, &mut self.data, &mut self.server_regs);
+        self.data.situation_check = Some(situation_check(jar));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -569,6 +580,8 @@ impl Cmds {
         }
         d.particle_check = Some(cmds_basic::check_particle);
         d.feature_check = Some(cmds_s9d::feature_check(data, &jar.generation));
+        d.definition_check = Some(crate::pack_check::in_command);
+        d.situation_check = Some(situation_check(jar));
         d.error_text = Some(cmds_ents::error_text);
         d.dimensions = crate::server::DIMENSIONS.iter().map(|s| (*s).to_owned()).collect();
         d.summonable = data
@@ -724,6 +737,40 @@ fn parse_error(p: &rc_commands::Parse, len: usize) -> Option<rc_commands::CmdErr
     }
 }
 
+/// The first loot definition of the command that reads what the command does not give, if any.
+fn misplaced(lvl: &Level, data: &rc_commands::Data, p: &rc_commands::Parse, input: &[char]) -> Option<String> {
+    let check = &data.situation_check.as_ref()?.0;
+    let mut ctx = Some(&p.ctx);
+    while let Some(c) = ctx {
+        for &(id, (start, end)) in &c.nodes {
+            let Some(registry) = lvl.tree.node(id).arg.as_ref().and_then(rc_commands::args::loot_definition) else {
+                continue;
+            };
+            let text: String = input[start..end].iter().collect();
+            // The name of a slot is always right.
+            if registry == "minecraft:slot_source" && rc_commands::args::slot_count(&text).is_some() {
+                continue;
+            }
+            let has = |name: &str| c.nodes.iter().any(|&(id, _)| lvl.tree.node(id).name == name);
+            let situation = match registry {
+                "minecraft:loot_table" if has("fish") => "fishing",
+                "minecraft:loot_table" => "chest",
+                "minecraft:predicate" => "command_predicate",
+                "minecraft:item_modifier" => "command_modifier",
+                "minecraft:slot_source" => "command_slot_source",
+                _ if has("computePos") => "command_compute_position",
+                _ if has("computeTarget") => "command_compute_entity",
+                _ => "command_compute_default",
+            };
+            if let Err(why) = check(registry, &text, situation) {
+                return Some(why);
+            }
+        }
+        ctx = c.child.as_deref();
+    }
+    None
+}
+
 /// Parse of `text` with the tree of a level (the walk chosen by `no_alloc`); the input as
 /// characters, for the error texts.
 fn parse_text(lvl: &Level, data: &rc_commands::Data, text: &str, op: u8, no_alloc: bool) -> (Vec<char>, rc_commands::Parse) {
@@ -810,19 +857,35 @@ fn parsed_from(lvl: &Level, p: &rc_commands::Parse, text: &str) -> Parsed {
     Parsed { text: text.to_owned(), segs }
 }
 
-/// Parse error text as the game writes it in its logs and macro messages; `None` if the command
-/// is valid.
-pub fn syntax_message(lvl: &Level, data: &rc_commands::Data, text: &str, op: u8, no_alloc: bool) -> Option<String> {
+/// Why the line of a function is refused.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Wrong {
+    /// It cannot be read.
+    Unreadable(String),
+    /// A loot definition it holds reads what the command does not give: said once every line is read.
+    Misplaced(String),
+}
+
+fn wrong(lvl: &Level, data: &rc_commands::Data, p: &rc_commands::Parse, input: &[char]) -> Option<Wrong> {
+    match parse_error(p, input.len()) {
+        Some(e) => Some(Wrong::Unreadable(log_text(&e, input))),
+        None => misplaced(lvl, data, p, input).map(Wrong::Misplaced),
+    }
+}
+
+/// What is wrong with a line, as the game writes it in its logs and macro messages; `None` if the
+/// command is valid.
+pub fn line_error(lvl: &Level, data: &rc_commands::Data, text: &str, op: u8, no_alloc: bool) -> Option<Wrong> {
     let (input, p) = parse_text(lvl, data, text, op, no_alloc);
-    parse_error(&p, input.len()).map(|e| log_text(&e, &input))
+    wrong(lvl, data, &p, &input)
 }
 
 /// A function line (level 2, the game's function permission level) parsed once: the parsed
 /// command, or its error in the log's words (one parse gives both).
-pub fn parse_function_line(lvl: &Level, data: &rc_commands::Data, text: &str, no_alloc: bool) -> Result<Parsed, String> {
+pub fn parse_function_line(lvl: &Level, data: &rc_commands::Data, text: &str, no_alloc: bool) -> Result<Parsed, Wrong> {
     let (input, p) = parse_text(lvl, data, text, 2, no_alloc);
-    match parse_error(&p, input.len()) {
-        Some(e) => Err(log_text(&e, &input)),
+    match wrong(lvl, data, &p, &input) {
+        Some(e) => Err(e),
         None => Ok(parsed_from(lvl, &p, text)),
     }
 }
@@ -834,6 +897,11 @@ pub fn analyse(lvl: &Level, data: &rc_commands::Data, text: &str, op: u8) -> Res
 /// `analyse` with the parser walk chosen by the caller.
 pub fn analyse_with(lvl: &Level, data: &rc_commands::Data, text: &str, op: u8, no_alloc: bool) -> Result<Parsed, Vec<Component>> {
     let (input, p) = parse_text(lvl, data, text, op, no_alloc);
+    // Refused as the argument is read, before what follows it.
+    if let Some(why) = misplaced(lvl, data, &p, &input) {
+        eprintln!("singleplayer: command refused, {why}");
+        return Err(vec![tr("argument.resource.validation_failed", Vec::new())]);
+    }
     match parse_error(&p, input.len()) {
         Some(e) => Err(chat_lines(&e, &input)),
         None => Ok(parsed_from(lvl, &p, text)),

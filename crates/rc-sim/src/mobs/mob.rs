@@ -3,7 +3,7 @@
 
 use rc_physics::Aabb;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::goals::Selector;
 use super::jrand::JRand;
@@ -681,8 +681,12 @@ pub struct Mob {
     pub water_height: f64,
     pub lava_height: f64,
     pub in_water: bool,
+    /// Its movements went through water since its fluids were last read: its fall is forgotten.
+    pub crossed_water: bool,
     pub eyes_in_water: bool,
-    pub was_eyes_in_water: bool,
+    /// Turned by the `rotate` command since its last tick: the coming one neither turns it nor its
+    /// head.
+    pub look_forced: bool,
     pub support: Option<[i32; 3]>,
     /// Piston pushes accumulated during the tick (cap of 0.51 per axis).
     pub piston_deltas: rc_physics::piston::PistonDeltas,
@@ -1004,8 +1008,9 @@ impl Mob {
             water_height: 0.0,
             lava_height: 0.0,
             in_water: false,
+            crossed_water: false,
             eyes_in_water: false,
-            was_eyes_in_water: false,
+            look_forced: false,
             support: None,
             piston_deltas: Default::default(),
             stuck: [0.0; 3],
@@ -1054,7 +1059,13 @@ impl Mob {
             aggressive: false,
             target: None,
             bound_player_id: None,
-            move_ctl: MoveCtl { op: MoveOp::Wait, wanted: pos, speed_mod: 0.0, strafe_fwd: 0.0, strafe_right: 0.0 },
+            move_ctl: MoveCtl {
+                op: MoveOp::Wait,
+                wanted: [0.0; 3], // a rabbit goes by it before any goal gives a point
+                speed_mod: 0.0,
+                strafe_fwd: 0.0,
+                strafe_right: 0.0,
+            },
             look: LookCtl::default(),
             body: BodyCtl::default(),
             jump_ctl: false,
@@ -1126,6 +1137,9 @@ impl Mob {
             wither: super::wither::Wither::default(),
             leash: None,
         };
+        if kind.is_cube() {
+            m.cube.dir = super::cubes::first_direction(&mut m.rng);
+        }
         if super::recent::handles(kind) {
             super::recent::on_new(&mut m);
         }
@@ -1238,10 +1252,35 @@ impl Mob {
     }
 
     /// It enters another world, where the game makes it again from its compound: its first tick
-    /// there is one more first tick (`mob_refit`).
+    /// there is one more first tick (`mob_refit`), and a cube or a rabbit moves again like a new
+    /// one. Their goals go too: the direction those of a cube had chosen would come back at its
+    /// first tick on the ground, and a rabbit would follow a path of the world it left.
     pub(crate) fn made_again(&mut self) {
         (self.body_fx.dims, self.scale) = (None, 1.0);
         (self.head_yaw_o, self.pitch_o) = (0.0, self.pitch);
+        if self.kind.is_cube() {
+            self.cube.dir = super::cubes::first_direction(&mut self.rng);
+            (self.cube.jump_delay, self.cube.aggressive) = (0, false);
+            (self.move_ctl.op, self.target) = (MoveOp::Wait, None);
+            (self.goals, self.targets) = Default::default();
+            // A sulfur cube holding a block has none.
+            if !(self.kind == Kind::SulfurCube && self.has_body_item()) {
+                super::cubes::register_goals(self);
+            }
+        } else if self.kind == Kind::Rabbit {
+            // Already asked to go, at no speed, like the one `surface::on_new` makes.
+            (self.move_ctl.op, self.move_ctl.wanted, self.move_ctl.speed_mod) = (MoveOp::MoveTo, [0.0; 3], 0.0);
+            self.nav.speed_mod = 0.0;
+            (self.nav.path, self.nav.path_to, self.nav.target_pos) = (None, None, None);
+            self.nav.delayed_recompute = false;
+            // On the ground or not it has yet to land there, which holds its first jump back.
+            self.surf = super::surface::Surf { more_carrot: self.surf.more_carrot, ..Default::default() };
+            (self.jumping, self.jump_ctl, self.aggressive) = (false, false, false);
+            // The hit it was fleeing is not saved.
+            (self.target, self.last_hit) = (None, None);
+            (self.goals, self.targets) = Default::default();
+            super::surface::rabbit::register(self);
+        }
     }
 
     /// Scale of the dimensions (phantom: 1 + 0.15 × size; F09: puffing up, salmon size).
@@ -1600,20 +1639,22 @@ impl Mob {
             k if super::recent::handles(k) => super::recent::define_data(self),
             k if super::end::handles(k) => super::end::define_data(self),
             Kind::Wither => super::wither::define_data(self),
-            Kind::Zombie | Kind::Husk | Kind::ZombieVillager | Kind::Drowned => {
+            Kind::Zombie | Kind::Husk | Kind::ZombieVillager | Kind::Drowned | Kind::Frostbite => {
                 self.define(16, Meta::Bool(false));
                 self.define(17, Meta::Int(0));
                 self.define(18, Meta::Bool(false));
+                // Turning into another species in powder snow.
+                self.define(19, Meta::Bool(false));
                 if self.kind == Kind::ZombieVillager {
                     // Profession drawn by the entity's random source at construction (15 professions).
                     let prof = self.rng.next_int_bound(15);
                     if !self.x.vdata_final {
                         self.villager = [super::variants::PLAINS_ID, prof, 1];
                     }
-                    self.define(19, Meta::Bool(false));
+                    self.define(20, Meta::Bool(false));
                     // Initial value = drawn data (the client only receives it if it changes).
-                    self.define(20, Meta::Villager([super::variants::PLAINS_ID, prof, 1]));
-                    self.define(21, Meta::Bool(false));
+                    self.define(21, Meta::Villager([super::variants::PLAINS_ID, prof, 1]));
+                    self.define(22, Meta::Bool(false));
                 }
             }
             Kind::Skeleton | Kind::Bogged => self.define(16, Meta::Bool(false)),
@@ -1754,21 +1795,20 @@ impl Mob {
         }
         self.set(15, Meta::Byte(mf));
         match self.kind {
-            Kind::Zombie | Kind::Husk | Kind::ZombieVillager | Kind::Drowned => {
+            Kind::Zombie | Kind::Husk | Kind::ZombieVillager | Kind::Drowned | Kind::Frostbite => {
                 self.set(16, Meta::Bool(self.baby));
                 self.set(18, Meta::Bool(self.x.conv_time >= 0));
+                self.set(19, Meta::Bool(self.x.frost_conv >= 0));
                 if self.kind == Kind::ZombieVillager {
-                    self.set(19, Meta::Bool(self.x.cure_time >= 0));
-                    self.set(20, Meta::Villager(self.villager));
-                    self.set(21, Meta::Bool(self.x.vdata_final));
+                    self.set(20, Meta::Bool(self.x.cure_time >= 0));
+                    self.set(21, Meta::Villager(self.villager));
+                    self.set(22, Meta::Bool(self.x.vdata_final));
                 }
             }
             Kind::Skeleton => self.set(16, Meta::Bool(self.x.conv_time >= 0)),
             Kind::Bogged => self.set(16, Meta::Bool(self.sheared)),
             Kind::Phantom => self.set(16, Meta::Int(self.x.size)),
             Kind::Stray | Kind::Parched | Kind::Giant | Kind::Silverfish | Kind::Endermite => {}
-            // All theirs is in `aquatic::sync_data`, below.
-            Kind::Guardian | Kind::ElderGuardian => {}
             Kind::Creeper => {
                 self.set(16, Meta::Int(self.swell_dir));
                 self.set(17, Meta::Bool(self.powered));
@@ -1780,6 +1820,7 @@ impl Mob {
                 self.set(17, Meta::Bool(self.creepy));
                 self.set(18, Meta::Bool(self.stared_at));
             }
+            k if super::aquatic::is_guardian(k) => super::aquatic::sync_data(self),
             k if super::golems::handles(k) => super::golems::sync_data(self),
             k if super::surface::handles(k) => super::surface::sync_data(self),
             k if super::mounts::handles(k) => super::mounts::sync_data(self),
@@ -1827,7 +1868,6 @@ impl Mob {
             }
         }
         super::villager::sync_data(self); // F05: traders
-        super::aquatic::sync_data(self); // F08: swimming, trident, beam
     }
 
     /// Custom name (index 2), compared where it lies: a named mob used to copy its name on
@@ -1922,9 +1962,6 @@ impl Mob {
         self.visual_fire = int(e, "HasVisualFire").is_some_and(|v| v != 0);
         self.air = int(e, "Air").map_or(300, |v| v as i32);
         self.ticks_frozen = int(e, "TicksFrozen").unwrap_or(0) as i32;
-        if let Some(h) = nbtio::float(e, "Health") {
-            self.health = h;
-        }
         self.hurt_time = int(e, "HurtTime").unwrap_or(0) as i32;
         self.death_time = int(e, "DeathTime").unwrap_or(0) as i32;
         self.persistent = flag("PersistenceRequired");
@@ -1970,6 +2007,9 @@ impl Mob {
         if let Some(Nbt::List(list)) = e.get("attributes") {
             self.attrs.load(list);
         }
+        // Then the health, within the maximum just read; without any, that maximum.
+        let max = self.max_health();
+        self.health = nbtio::float(e, "Health").unwrap_or(max).min(max).max(0.0);
         match self.kind {
             Kind::Creeper => {
                 self.fuse = int(e, "Fuse").map_or(30, |v| v as i32);
@@ -2021,6 +2061,7 @@ impl Mob {
             k if super::end::handles(k) => super::end::load(self, e),
             Kind::Wither => super::wither::load(self, e),
             Kind::Slime | Kind::MagmaCube | Kind::SulfurCube => self.cube_load(e),
+            Kind::Pig => super::nether::strider::load_boost(self, e),
             _ => {}
         }
         super::variants::load_extra(self, e);
@@ -2121,13 +2162,16 @@ impl Mob {
             set(&mut e, "Age", Nbt::Int(self.age));
             set(&mut e, "ForcedAge", Nbt::Int(self.x.forced_age));
             set(&mut e, "AgeLocked", Nbt::Byte(i8::from(self.mount.age_locked)));
-            set(&mut e, "InLove", Nbt::Int(self.in_love));
+            // A villager or a trader ages like the animals, without their love.
+            if self.kind.is_animal() {
+                set(&mut e, "InLove", Nbt::Int(self.in_love));
+            }
             if let Some(player) = self.love_cause.as_deref() {
                 set(&mut e, "LoveCause", nbtio::uuid_nbt(*player));
             }
         }
         match self.kind {
-            Kind::Zombie | Kind::Husk | Kind::ZombieVillager | Kind::Drowned => {
+            Kind::Zombie | Kind::Husk | Kind::ZombieVillager | Kind::Drowned | Kind::Frostbite => {
                 set(&mut e, "IsBaby", Nbt::Byte(i8::from(self.baby)))
             }
             Kind::Creeper => {
@@ -2170,6 +2214,7 @@ impl Mob {
             k if super::end::handles(k) => super::end::save(self, &mut e),
             Kind::Wither => super::wither::save(self, &mut e),
             Kind::Slime | Kind::MagmaCube | Kind::SulfurCube => self.cube_save(&mut e),
+            Kind::Pig => super::nether::strider::save_boost(self, &mut e),
             _ => {}
         }
         super::variants::save_extra(self, &mut e);

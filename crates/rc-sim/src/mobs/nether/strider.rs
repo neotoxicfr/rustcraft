@@ -1,18 +1,20 @@
 //! Strider (`server-mobs.md` § 4.2): walks on lava (collision shape of half a
 //! cell on the lava sources under it), cold out of lava (speed −34%), saddled mount
-//! steered with a warped fungus on a stick (boost 140 to 980 ticks), breeding with
+//! steered with a warped fungus on a stick (boost 140 to 700 ticks), breeding with
 //! warped fungus, mounts at spawn (baby strider, zombified piglin rider).
 //! Steering by item (boost, wear of the stick) also serves the saddled pig and the carrot
 //! on a stick (`server-mobs.md`, pig).
 
 use rc_data::PropKey;
 use rc_physics::Aabb;
+use rc_proto::nbt::Nbt;
 
 use super::super::env::Fluid;
 use super::super::goals::{Goal, Who};
 use super::super::mob::{Mob, Passenger};
 use super::super::species::Kind;
 use super::NGoal;
+use crate::nbtio;
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -442,7 +444,7 @@ pub fn boost(m: &mut Mob) -> bool {
     }
     m.neth.boosting = true;
     m.neth.boost_time = 0;
-    m.neth.boost_total = m.rng.next_int_bound(841) + 140;
+    m.neth.boost_total = m.rng.next_int_bound(561) + 140;
     true
 }
 
@@ -453,8 +455,27 @@ pub fn tick_boost(m: &mut Mob) {
         m.neth.boost_time += 1;
         if t > m.neth.boost_total {
             m.neth.boosting = false;
+            m.neth.boost_total = 0;
         }
     }
+}
+
+/// The boost under way, saved with the mount.
+pub fn save_boost(m: &Mob, e: &mut Nbt) {
+    let boost = [
+        ("boosting", Nbt::Byte(i8::from(m.neth.boosting))),
+        ("boost_time", Nbt::Int(m.neth.boost_time)),
+        ("boost_time_total", Nbt::Int(m.neth.boost_total)),
+    ];
+    nbtio::set(e, "item_based_steering", Nbt::Compound(boost.map(|(k, v)| (k.into(), v)).into()));
+}
+
+/// The boost saved with the mount, taken up again.
+pub fn load_boost(m: &mut Mob, e: &Nbt) {
+    let read = |key| e.get("item_based_steering").and_then(|b| nbtio::int(b, key)).unwrap_or(0) as i32;
+    m.neth.boosting = read("boosting") as i8 != 0;
+    m.neth.boost_time = read("boost_time");
+    m.neth.boost_total = if m.neth.boosting { read("boost_time_total") } else { 0 };
 }
 
 /// Boost factor: 1 + 1.15 · sin(π · t / duration). The mounted speed is
@@ -475,8 +496,7 @@ pub fn finalize(s: &mut Server, m: &mut Mob, group: &mut super::super::spawn::Gr
     if m.is_baby() {
         return;
     }
-    let monsters = s.level.difficulty_id() != 0 && s.rule("minecraft:spawn_monsters", true);
-    let jockey = s.mobs.rng.next_int_bound(30) == 0 && monsters;
+    let jockey = s.mobs.rng.next_int_bound(30) == 0 && s.spawning_monsters();
     if jockey {
         // Zombie group data: baby drawn (5%) before the rider's finalization.
         let baby = s.mobs.rng.next_float() < 0.05;

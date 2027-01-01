@@ -1,0 +1,87 @@
+{
+    block_entities: [
+        {
+            x: 0,
+            y: 64,
+            z: 0,
+            Items: [
+                {
+                    count: 1,
+                    Slot: 0b,
+                    components: {
+                        "minecraft:equippable": {
+                            shearing_sound: "minecraft:item.shears.snip",
+                            equip_sound: "minecraft:item.armor.equip_generic",
+                            slot: "head"
+                        }
+                    },
+                    id: "minecraft:iron_helmet"
+                },
+                {
+                    count: 1,
+                    Slot: 1b,
+                    components: {
+                        "minecraft:equippable": {
+                            equip_sound: "minecraft:block.stone.break",
+                            shearing_sound: {sound_id: "x:y"},
+                            slot: "head"
+                        }
+                    },
+                    id: "minecraft:iron_helmet"
+                },
+                {
+                    count: 1,
+                    Slot: 2b,
+                    components: {"minecraft:consumable": {sound: "minecraft:entity.generic.eat"}},
+                    id: "minecraft:apple"
+                },
+                {
+                    count: 1,
+                    Slot: 3b,
+                    components: {
+                        "minecraft:consumable": {sound: "minecraft:entity.generic.drink", consume_seconds: 1.0f}
+                    },
+                    id: "minecraft:apple"
+                },
+                {
+                    count: 1,
+                    Slot: 4b,
+                    components: {"minecraft:equippable": "x", "minecraft:consumable": 5},
+                    id: "minecraft:apple"
+                },
+                {
+                    count: 1,
+                    Slot: 5b,
+                    components: {consumable: {}, "!minecraft:consumable": {}, equippable: {slot: "head"}},
+                    id: "minecraft:apple"
+                },
+                {
+                    count: 1,
+                    Slot: 6b,
+                    components: {
+                        "minecraft:bundle_contents": [
+                            {
+                                count: 1,
+                                components: {
+                                    "minecraft:equippable": {
+                                        shearing_sound: "minecraft:item.shears.snip",
+                                        equip_sound: "minecraft:item.armor.equip_generic",
+                                        slot: "chest"
+                                    }
+                                },
+                                id: "minecraft:elytra"
+                            }
+                        ]
+                    },
+                    id: "minecraft:bundle"
+                },
+                {count: 1, Slot: 7b, id: "minecraft:apple"}
+            ],
+            id: "minecraft:chest"
+        }
+    ],
+    DataVersion: 5023,
+    blending_data: {max_section: 20, min_section: -4},
+    retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:full"},
+    status: "minecraft:noise_biomes"
+}

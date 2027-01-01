@@ -20,7 +20,7 @@ fn end(w: &WorldData, seed: i64) -> DimGen {
 /// The `structures` compound of a chunk that recorded `starts`.
 fn recorded(dg: &DimGen, starts: &[&Start]) -> Nbt {
     let sg = dg.structures.as_ref().expect("structures");
-    let named = starts.iter().map(|s| (sg.defs[s.structure].id.clone(), start_nbt(sg, s))).collect();
+    let named = starts.iter().map(|s| (sg.defs[s.structure].id.clone(), start_nbt(s))).collect();
     Nbt::Compound(vec![("starts".into(), Nbt::Compound(named))])
 }
 

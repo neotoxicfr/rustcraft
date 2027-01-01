@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 use rc_text::{Arg, CharStyle, ClickEvent, Component, HoverEvent, StyledChar};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{KeyCode, ModifiersState};
@@ -850,6 +850,7 @@ struct Multi {
     /// bar if it was pressed (`held_bar`: last ordinate of the mouse).
     dragging: bool,
     held_bar: Option<f32>,
+    text_color: u32,
 }
 
 /// Width of the scroll bar of a multi-line input, drawn outside its frame, on its right.
@@ -945,6 +946,20 @@ impl Multi {
     }
 }
 
+/// Somewhere in `text`: a word character on each side of an `@`, then a dot followed by something,
+/// without any blank.
+fn holds_an_address(text: &[char]) -> bool {
+    let word = |c: Option<&char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || *c == '_');
+    let blank = |c: &char| matches!(c, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r');
+    text.iter().enumerate().filter(|&(_, &c)| c == '@').any(|(i, _)| {
+        let host = text[i + 1..].split(blank).next().unwrap_or_default();
+        i > 0 && word(text.get(i - 1)) && word(host.first()) && {
+            let last = host.len().saturating_sub(1);
+            host[..last].iter().skip(1).any(|&c| c == '.')
+        }
+    })
+}
+
 /// Built screen: components, separately drawn elements, last screen size.
 struct Ui {
     size: (i32, i32),
@@ -971,6 +986,25 @@ impl Ui {
     fn multi_focus(&self) -> Option<usize> {
         let id = self.panel.widgets.get(self.panel.focus?)?.id;
         id.checked_sub(MULTI).map(|k| k as usize).filter(|&k| k < self.multis.len())
+    }
+
+    /// The text of input `id` (`INPUT` + n or `MULTI` + n) was edited: what looks like an e-mail
+    /// address makes it red for good, with a tooltip against giving one's account.
+    fn warn_of_an_address(&mut self, gui: &Gui, id: u32) {
+        let multi = id.checked_sub(MULTI).and_then(|k| self.multis.get_mut(k as usize));
+        let Some(w) = self.panel.get_mut(id) else { return };
+        let (text, color) = match (&mut w.kind, multi) {
+            (Kind::Field(t), _) => (&t.text, &mut t.text_color),
+            (_, Some(m)) => (&m.area.text, &mut m.text_color),
+            _ => return,
+        };
+        if !holds_an_address(text) {
+            return;
+        }
+        *color = 0xffff_0000;
+        let mut warning = Component::translate("menu.custom_screen_info.input.tooltip", vec![]);
+        warning.style.color = Some(0xff_5555);
+        w.set_tooltip_chars(gui, &chars(gui, &warning));
     }
 
     /// Screen place of a place of the content.
@@ -1353,6 +1387,7 @@ impl Screen {
                                 focus_at: Instant::now(),
                                 dragging: false,
                                 held_bar: None,
+                                text_color: 0xffe0_e0e0,
                             });
                             let k = multis.len() - 1;
                             (Part::Multi(k, component(&mut widgets, MULTI + k as u32, (*width, h))), h)
@@ -1543,6 +1578,8 @@ impl Screen {
         let Ui { panel, texts, items: item_els, multis, origin, .. } = ui;
         let origin = *origin;
         let mut hovered_item = None;
+        panel.hover_at(mouse);
+        let lit: Vec<bool> = (0..multis.len()).map(|k| panel.highlighted_id(MULTI + k as u32)).collect();
         panel.draw_with(gui, q, mouse, time, &mut |gui, q, l| {
             let top = |y: i32| l.y - l.scroll.floor() as i32 + y;
             for t in texts.iter() {
@@ -1566,7 +1603,7 @@ impl Screen {
                 }
             }
             for (k, m) in multis.iter().enumerate() {
-                draw_multi(gui, q, m, origin + m.x, top(m.y), focus == Some(k));
+                draw_multi(gui, q, m, (origin + m.x, top(m.y)), focus == Some(k), lit[k]);
                 m.request_cursor((origin + m.x, top(m.y)), mouse.filter(|_| inside_list(l, mouse)));
             }
         });
@@ -1580,7 +1617,7 @@ impl Screen {
         if let Some(k) = hovered_item {
             let it = &item_els[k];
             match &it.stack {
-                Some(Some(st)) => crate::special::item_tooltip(gui, q, tips.items, tips.enchantments, st, m),
+                Some(Some(st)) => crate::special::item_tooltip(gui, q, tips.items, tips.enchantments, st, m, true),
                 _ => {
                     let h = HoverEvent::Item { id: it.id.clone(), count: it.count, components: it.components.clone() };
                     crate::links::draw_hover(gui, q, &h, m, tips);
@@ -1620,9 +1657,14 @@ impl Screen {
                     Some(f) => {
                         if let Some(t) = crate::widgets::chat_typed(t) {
                             ui.multis[f].typed(gui, &t);
+                            ui.warn_of_an_address(gui, MULTI + f as u32);
                         }
                     }
-                    None => ui.panel.typed(t, &mut Vec::new()),
+                    None => {
+                        let mut ev = Vec::new();
+                        ui.panel.typed(t, &mut ev);
+                        return self.run(ev, gui, None, solo);
+                    }
                 }
                 Outcome::Done
             }
@@ -1664,8 +1706,11 @@ impl Screen {
         match before {
             // Everything is for the input but Tab, arrows included.
             Some(f) if k != KeyCode::Tab => {
-                ui.panel.note_key(k);
+                let old = ui.multis[f].area.text.clone();
                 ui.multis[f].key(gui, k, text, mods);
+                if ui.multis[f].area.text != old {
+                    ui.warn_of_an_address(gui, MULTI + f as u32);
+                }
             }
             _ => {
                 ui.panel.key(k, mods, &mut ev);
@@ -1729,6 +1774,11 @@ impl Screen {
                     };
                     if let Some(c) = click {
                         out = Outcome::Run(Some((**c).clone()), self.dialog.after);
+                    }
+                }
+                Event::Edit(id) => {
+                    if let Some(ui) = &mut self.ui {
+                        ui.warn_of_an_address(gui, id);
                     }
                 }
                 Event::Cycle(id, d) => {
@@ -1887,8 +1937,8 @@ fn draw_warning(
 
 /// Multi-line input at (x, y): field background, scrolled lines, cursor, selection, scroll
 /// bar on the right, character counter below.
-fn draw_multi(gui: &mut Gui, q: &wgpu::Queue, m: &Multi, x: i32, y: i32, focused: bool) {
-    let sprite = if focused { "widget/text_field_highlighted" } else { "widget/text_field" };
+fn draw_multi(gui: &mut Gui, q: &wgpu::Queue, m: &Multi, (x, y): (i32, i32), focused: bool, lit: bool) {
+    let sprite = if lit { "widget/text_field_highlighted" } else { "widget/text_field" };
     gui.sprite(sprite, x as f32, y as f32, m.w as f32, m.h as f32, 0xffff_ffff);
     let old = gui.clip();
     let r = [(x + 1) as f32, (y + 1) as f32, (x + m.w - 1) as f32, (y + m.h - 1) as f32];
@@ -1900,7 +1950,7 @@ fn draw_multi(gui: &mut Gui, q: &wgpu::Queue, m: &Multi, x: i32, y: i32, focused
     let scroll = m.scroll.floor() as i32;
     let (left, top0) = (x + 4, y + 4 - scroll);
     let visible = |t: i32| t + 9 >= y && t <= y + m.h;
-    let (color, cursor_color) = (0xffe0_e0e0, 0xffd0_d0d0);
+    let (color, cursor_color) = (m.text_color, 0xffd0_d0d0);
     let blink = focused && (m.focus_at.elapsed().as_millis() / 300).is_multiple_of(2);
     let s = |r: &[char]| crate::gui::plain(&r.iter().collect::<String>());
     let insert = a.cursor < a.text.len();

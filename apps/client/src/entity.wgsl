@@ -95,7 +95,7 @@ fn glint_scale(flags: u32) -> f32 {
 }
 
 fn light_color(l: u32) -> vec3<f32> {
-    let uv = clamp(vec2<f32>(f32(l & 0xffu), f32((l >> 8u) & 0xffu)) / 256.0 + 1.0 / 32.0, vec2<f32>(1.0 / 32.0), vec2<f32>(31.0 / 32.0));
+    let uv = clamp(vec2<f32>(f32(l & 0xffu), f32((l >> 8u) & 0xffu)) / 255.0 + 1.0 / 32.0, vec2<f32>(1.0 / 32.0), vec2<f32>(31.0 / 32.0));
     return textureSampleLevel(lightmap, lightmap_sampler, uv, 0.0).rgb;
 }
 

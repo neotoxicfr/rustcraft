@@ -9,9 +9,9 @@ factors.
 Launch (Git Bash; the launcher's Java contains the compiler, no prior compilation):
 
 ```bash
-D="${RUSTCRAFT_CACHE:-$LOCALAPPDATA/rustcraft/cache}/26.3"  # the version's folder in rc-data's cache
+D="${RUSTCRAFT_CACHE:-$LOCALAPPDATA/rustcraft/cache}/26.4.1"  # the version's folder in rc-data's cache
 S="$D/server"                                               # where the server jar was run (see below)
-CP="$(cygpath -w "$S/versions/26.3/server-26.3.jar")"
+CP="$(cygpath -w "$S/versions/26.4.1/server-26.4.1.jar")"
 while IFS= read -r j; do CP="$CP;$(cygpath -w "$j")"; done < <(find "$S/libraries" -name "*.jar")
 "$JAVA" -cp "$CP" tools/extractor/Extractor.java "$D/facts.json"
 ```
@@ -19,7 +19,7 @@ while IFS= read -r j; do CP="$CP;$(cygpath -w "$j")"; done < <(find "$S/librarie
 `$JAVA` is the launcher's Java. The server jar must have been run once (it then unpacks `versions/`
 and `libraries/`): the preparation does it in `$D/server` only when the installed game is
 incomplete; otherwise run the jar in a folder of your own and set `S` to it.
-Output: 2.4 MB for 26.3; duration: see "Preparation at 1st launch" in `docs/perf.md`. Check: id
+Output: 2.4 MB for 26.4.1; duration: see "Preparation at 1st launch" in `docs/perf.md`. Check: id
 ranges and default state of each block identical to the `blocks.json` report (0 differences over
 1,286 blocks).
 
@@ -46,4 +46,6 @@ of its atlases, with or without packs, or pieces of any size, and prints the pla
 tests of the two-dimensional atlases compare with (`docs/specs/resource-packs.md`, § 6.2).
 
 `reference/` (development tool, run through `tools/compare/reference.py`) starts the game's own
-server code to play scenes and record what happens at each tick: see `tools/compare/README.md`.
+server code to play scenes and record what happens at each tick: see `tools/compare/README.md`. Its
+`probe.py` runs `TerrainProbe` and `DecorationProbe`, which write the values the bit-exact tests of the
+terrain read (`docs/specs/generation-noise.md`, § 6.1).

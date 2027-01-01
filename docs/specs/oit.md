@@ -12,10 +12,10 @@ them. Code: `apps/client/src/oit.rs`, `oit.wgsl`, `oit_passes.wgsl`, and one
 |---|---|---|---|
 | bounds | RG32F, MAX blend | (0, −FLT_MAX) | (depth, −depth) |
 | opaque bounds | R32F, MAX blend | 0 | depth if opaque |
-| pruned bounds | RG32F | copy of the bounds | bounds after pruning, then bounds of the clouds |
-| coefficients 0-3, 4-7 | RGBA16F, additive | 0 | absorbance in wavelets |
+| pruned bounds | RG32F | copy of the bounds | bounds after pruning |
+| bins 0-3, 4-7 | RGBA16F, additive | 0 | absorbance by slice of depth |
 | accumulation | RGBA16F, additive | 0 | attenuated premultiplied color |
-| cloud depth | D32F | copy of the main depth | nearest cloud face |
+| cloud image and its depth | color of the frame, D32F | transparent, 0 | nearest cloud face at each pixel |
 | terrain depth | D32F | copy + boat water mask | translucent terrain test |
 
 With `RUSTCRAFT_OPT_OIT_COMPACT_BOUNDS=0`, bounds and pruned bounds are one RGBA32F target each,
@@ -37,14 +37,15 @@ with the frame's projection (shake and bob included).
 2. **Transmittance**: depth brought into [0, 1] between the near bound and the far bound
    of the pixel; if 3/4 of the range exceed 10 blocks, the first 6 of the 8 bins cover the
    first 10 blocks, the last 2 the rest. Absorbance `clamp(−ln(max(1 − α, 1e-4)), 0, 4)`
-   written as 8 Haar coefficients (mean + rank-2 tree) into the two targets.
+   added into the two targets, as what is in front of 8 depths: the bins behind the fragment take all
+   of it, its own bin what is left of that bin behind it, those in front nothing.
    Additive surfaces (lightning, dragon beams, energy swirls, border): nothing.
 3. **Accumulation**: transmittance in front of the fragment (own contribution removed, interpolated
    between its bin and the previous one) × (rgb·α, α); additive surfaces: own transmittance 1,
-   accumulated alpha 0. Fog afterwards, towards the fog color × accumulated alpha.
+   accumulated alpha 0. The fog comes **first** (since 26.4), on the color of the fragment before its alpha
+   and the transmittance are applied.
 
-All the steps test depth ("≥") without writing or shifting it, except the step of the
-bounds of the detailed clouds, which writes into the cloud depth. Face culling: that
+All the steps test depth ("≥") without writing or shifting it. Face culling: that
 of the game's pipeline for each type (terrain, items and moving blocks, particles, eyes, lightning,
 beams, shadows, detailed clouds, halos, cracks, displays: back faces; translucent
 models, swirls, weather, border, outlines, debug, flat clouds: both faces).
@@ -61,10 +62,11 @@ models, swirls, weather, border, outlines, debug, flat clouds: both faces).
    depth); elements (shadows, translucent models, eyes, lightning, swirls, beams, translucent name tags and
    displays, normal outline, halos, cracks of translucent blocks only (textures `destroy_oit_stage_<n>`; those of opaque
    blocks stay in the solids pass, classic blending), translucent particles, translucent
-   lines, border, weather) in the main depth; after the bounds: pruning
+   lines, border, weather, clouds) in the main depth; after the bounds: pruning
    (copy of the bounds, then nearly opaque fragments written into the main depth, far
-   bound brought in front of them); clouds (bounds: main depth copied into the cloud depth,
-   then writing); after the bounds: water mask redone.
+   bound brought in front of them), then the water mask redone. The clouds (since 26.4) are drawn before the
+   solids pass into an image of their own, with their fog and their own depth; one full-screen triangle takes them
+   through the steps, at the depth read from that image.
 4. Composition (premultiplied alpha): coverage = 1 − total transmittance (1 below 0.02), accumulated
    color × coverage / accumulated alpha (1 if the alpha is zero: additive light); pixel with no
    coverage or light left as is; depth of the nearest translucent surface

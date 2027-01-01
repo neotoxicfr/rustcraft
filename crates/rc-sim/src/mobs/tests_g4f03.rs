@@ -3,7 +3,7 @@
 
 use rc_client::Event;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::effects::Effect;
 use super::goals::surface_goals::SGoal;
@@ -307,7 +307,7 @@ fn trampled_egg_with_particles() {
     p.take_events();
     p.s.egg_eat(&mut zm, [216, -59, 216], true, 1);
     let ev = p.take_events();
-    let of_egg = |p: &rc_proto_v777::entity::Particle| {
+    let of_egg = |p: &rc_packets::entity::Particle| {
         p.kind == item_kind && p.item.as_ref().is_some_and(|s| s.item == egg)
     };
     let crumbs: Vec<_> = ev
@@ -497,15 +497,15 @@ fn talked_to_a_villager() {
     let key = "minecraft:talked_to_villager";
     let v = spawn(&mut p, Kind::Villager, [216.5, -59.0, 205.5]);
     let (i, mut vm) = take(&mut p, v);
-    assert_eq!(p.s.npc_interact(&mut vm, ""), Some(true));
+    assert_eq!(p.s.npc_interact(&mut vm), Some(true));
     assert_eq!(p.s.stat_value("minecraft:custom", key), 1);
     vm.age = -24000;
-    assert_eq!(p.s.npc_interact(&mut vm, ""), Some(true));
+    assert_eq!(p.s.npc_interact(&mut vm), Some(true));
     assert_eq!(p.s.stat_value("minecraft:custom", key), 1, "baby counted");
     p.s.mobs.list.put(i, vm);
     let t = spawn(&mut p, Kind::WanderingTrader, [218.5, -59.0, 205.5]);
     let (i, mut tm) = take(&mut p, t);
-    p.s.npc_interact(&mut tm, "");
+    p.s.npc_interact(&mut tm);
     assert_eq!(p.s.stat_value("minecraft:custom", key), 2, "trader not counted");
     p.s.mobs.list.put(i, tm);
 }

@@ -1,6 +1,6 @@
 //! Tree walk (§ 2.2), suggestion context (§ 3.1), signable arguments (§ 2.6).
 
-use rc_proto_v777::commands::{ArgType, Kind};
+use rc_packets::commands::{ArgType, Kind};
 
 use crate::reader::Reader;
 use crate::suggest::{Builder, Suggestions};
@@ -379,7 +379,7 @@ pub fn completions(tree: &Tree, parse: &Parse, input: &[char], cursor: usize, da
             }
             _ => {
                 let Some(ty) = &n.arg else { continue };
-                let asked = match n.suggestions.as_deref() {
+                let asked = match &n.suggestions {
                     Some(id) => crate::args::custom_suggestions(id, &mut b, data),
                     None => crate::args::suggest(ty, &mut b, data, src),
                 };

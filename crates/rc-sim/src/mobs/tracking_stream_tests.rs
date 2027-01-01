@@ -19,7 +19,7 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::body_movement_tests::{COURSE, CROWD, cmd, game_ticks};
 use super::mob::{Attr, Mob, Passenger, cross_checks};
@@ -307,9 +307,40 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// And a mob appears with its head and its body to the south whatever its yaw, which is no longer
 /// brought back between -180 and 180; with both put back b5064fcb…daae, 337,243 comes back
 /// (measured).
+/// Then ECART-CP-02R: the cubes start with a direction of their own (alone d2ff7fbe…4715, 339,873)
+/// and the rabbits towards the origin of the world (alone 12bfc5c7…1c48, 336,102); without either
+/// cd792151…c26c, 337,204 comes back (measured).
+/// Then ECART-CP-09: the player's simulated body says whether it stands on the ground, so a hit lifts
+/// the player who does; with the body keeping that flag to itself 99bf28ee…521e, 346,407 comes back
+/// (measured).
+/// Then ECART-CP-06: a player who never had any absorption is told of none; a mob's step says how many
+/// ticks it lasts; a damage event in the place of each shake, the shakes of the player hurt, its voice
+/// which draws nothing; the bounces, a step of their own for the living, told at once for the things.
+/// Without these rules 75927afd…b46a, 346,407 comes back (measured; with the two draws alone put back
+/// 346,436).
 /// Every path of this module gives it alike.
+/// Then by 26.4.1: the undead no longer freeze and a block without a fall sound sends none. With those
+/// two rules put in the 26.3 code, its trace is this one line by line, the numbers written as names, the
+/// ice of the course naming its own sounds, the new fields of the packets left out and the push of the
+/// player by a blast in a packet of its own (measured); "a20b68f4…a939", 350,059 before.
+/// And what a tick changes of the items, projectiles and player goes out at the end of that tick, no
+/// longer before the next one; with that order alone put back d5e1f3b7…9511, 330,279 comes back
+/// (measured).
+/// Then by the creatures of 26.4.1: the rules named at the course, the pen of cubes and the pen of
+/// animals (falls, fluids, freezing, paths, first yaw, aim), the bobbers, the synced value of a zombie,
+/// the falls of the stands and mannequins, a burning creature that does not freeze, and the parrots that
+/// leave silent mobs out before drawing one. With all of them put back "38348f57…5421", 330,303 comes
+/// back, packet by packet (checked).
+/// Then by the sine of 26.4.1, read at the nearest entry of its table, and the current of the water that
+/// pushes once, sources and running part together; with both put back "21a27f08…265d", 332,328 comes
+/// back, with the sine alone "7ca1eb7c…19f9", 332,446 (checked). With the sine
+/// of 26.4.1 the former current changes nothing here (checked).
+/// Then by the stare, the spat item and the gift of a cat, aimed with that same table; without it there
+/// "ae9553f9…4ce6", 344,043 comes back (checked).
+/// Then the player pushes from where its own tick took its body; from the place its client gives
+/// "a5469c77…801d", 344,043 comes back (checked).
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("cd7921515088001a8b4b36f6694538422feae434dadc5987df524157ff2dc26c", 337_204);
+    ("7f242d49fef109937ddd3ae92cb05a728749c031212bdd1fda95b00a27b3983d", 341_362);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).
@@ -504,23 +535,28 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         // ECART-M12: +16, the identity of the player the death is credited to. ECART-M20: +8, the boxed
         // equipment modifiers of the attributes. ECART-M15: +24, the size multiplier: a boxed slot in
         // the attributes (+8), one more fingerprint in the tracker (+8), the multiplier in force (+8).
-        // Both together leave no padding.
-        ("Mob", size_of::<Mob>(), 6688),
+        // Both together leave no padding. ECART-CP-06: +16, the boxed bounces still to be told and the bounce
+        // of the tick, in the tracker.
+        // 26.4.1: +32, the freezing and the conversion by it in the variants (+16), the water its movements
+        // went through, the yaw held for a tick.
+        // Then -16: the chest of a copper golem keeps no list of its halves.
+        ("Mob", size_of::<Mob>(), 6720),
         ("one synced value (Synced)", size_of::<super::mob::Synced>(), 208),
         ("a synced value's content (Meta)", size_of::<Meta>(), 96),
         // +8 each: the boxed equipment modifiers of the attributes kept without being simulated, the
         // boxed size multiplier.
         ("Attrs", size_of::<super::mob::Attrs>(), 1656),
         ("Attr", size_of::<Attr>(), 80),
-        ("Tracker", size_of::<super::track::Tracker>(), 200),
+        ("Tracker", size_of::<super::track::Tracker>(), 216),
         ("Nav", size_of::<super::nav::Nav>(), 224),
         ("goal Selector", size_of::<super::goals::Selector>(), 96),
-        ("variants::Extra", size_of::<super::variants::Extra>(), 208),
+        ("variants::Extra", size_of::<super::variants::Extra>(), 224),
         ("cubes::CubeState", size_of::<super::cubes::CubeState>(), 248),
         ("surface::Surf", size_of::<super::surface::Surf>(), 176),
         ("mounts::Mount", size_of::<super::mounts::Mount>(), 272),
-        // L18-P2-10: -32, the anger reference (UUID and relink flag) moved to the mob.
-        ("golems::Golem", size_of::<super::golems::Golem>(), 592),
+        // L18-P2-10: -32, the anger reference (UUID and relink flag) moved to the mob. -16: the chest it goes to
+        // keeps no list of its halves.
+        ("golems::Golem", size_of::<super::golems::Golem>(), 576),
         ("illagers::Ill", size_of::<super::illagers::Ill>(), 176),
         ("aquatic::Aqua", size_of::<super::aquatic::Aqua>(), 36),
         ("sealife::Aqua", size_of::<super::sealife::Aqua>(), 176),

@@ -1,4 +1,4 @@
-//! Social interactions (rows that stay in place, their layout) and world options in demo mode. Each
+//! Other players (rows that stay in place) and world options in demo mode. Each
 //! test fails on the code before it.
 
 use super::*;
@@ -9,24 +9,10 @@ fn player(uuid: u128, name: &str) -> Player {
 
 /// Interface of the installed game; `None` (test skipped) without a game or a GPU.
 fn interface() -> Option<Gui> {
-    interface_with_queue().map(|(gui, _)| gui)
-}
-
-fn interface_with_queue() -> Option<(Gui, wgpu::Queue)> {
     let e = crate::gui::tests_opt::env()?;
     let mut gui = crate::gui::tests_opt::gui(&e, crate::gui::tests_opt::ALL);
     gui.begin(1280, 720);
-    Some((gui, e.queue))
-}
-
-/// A row: background 2 pixels inside, head of 24, name centred, or above the status.
-#[test]
-fn social_row_layout() {
-    let plain = social_row(100, 50, false);
-    assert_eq!(plain.back, [102, 52, 318, 84]);
-    assert_eq!((plain.head, plain.text_x, plain.name_y, plain.status_y), ((106, 56), 134, 63, None));
-    let status = social_row(100, 50, true);
-    assert_eq!((status.name_y, status.status_y), (59, Some(71)));
+    Some(gui)
 }
 
 /// While the screen is open its rows stay in place: whoever leaves is greyed where it was, whoever
@@ -40,70 +26,37 @@ fn social_rows_stay_in_place() {
     let mut w = World { local: 1, ..Default::default() };
     w.set_players(vec![player(amy, "Amy"), player(bob, "Bob"), player(zoe, "Zoe")]);
     w.social_opened();
-    build_social(&gui, &mut w, "", 640, 360);
+    social::build_players(&gui, &mut w, "", 640, 360);
     assert_eq!(w.shown, [amy, bob, zoe]);
     // Bob leaves, Cat arrives.
     w.set_players(vec![player(amy, "Amy"), player(zoe, "Zoe"), player(cat, "Cat")]);
-    build_social(&gui, &mut w, "", 640, 360);
+    social::build_players(&gui, &mut w, "", 640, 360);
     assert_eq!(w.shown, [amy, bob, zoe, cat]);
     // Bob is back: same row.
     w.set_players(vec![player(amy, "Amy"), player(bob, "Bob"), player(zoe, "Zoe"), player(cat, "Cat")]);
-    build_social(&gui, &mut w, "", 640, 360);
+    social::build_players(&gui, &mut w, "", 640, 360);
     assert_eq!(w.shown, [amy, bob, zoe, cat]);
     // A search sorts again; someone it refuses does not appear.
-    build_social(&gui, &mut w, "A", 640, 360);
+    social::build_players(&gui, &mut w, "A", 640, 360);
     assert_eq!(w.shown, [amy, cat]);
     w.set_players(vec![player(amy, "Amy"), player(ID + 5, "Dan"), player(ID + 6, "Eve")]);
-    build_social(&gui, &mut w, "a", 640, 360);
+    social::build_players(&gui, &mut w, "a", 640, 360);
     assert_eq!(w.shown, [amy, cat, ID + 5], "Eve refused; same search whatever the case");
     // Tab of the hidden players: only an arrival who is hidden is added, and one shown again stays.
     rc_client::chat::set_hidden(amy, true);
     w.social_page = 1;
-    build_social(&gui, &mut w, "", 640, 360);
+    social::build_players(&gui, &mut w, "", 640, 360);
     assert_eq!(w.shown, [amy]);
     rc_client::chat::set_hidden(zoe, true);
     w.set_players(vec![player(amy, "Amy"), player(zoe, "Zoe"), player(ID + 7, "Fay")]);
     rc_client::chat::set_hidden(amy, false);
-    build_social(&gui, &mut w, "", 640, 360);
+    social::build_players(&gui, &mut w, "", 640, 360);
     assert_eq!(w.shown, [amy, zoe]);
     rc_client::chat::set_hidden(zoe, false);
     // Opened again: first tab, chosen anew.
     w.social_opened();
-    build_social(&gui, &mut w, "", 640, 360);
+    social::build_players(&gui, &mut w, "", 640, 360);
     assert_eq!((w.social_page, w.shown.first()), (0, Some(&amy)));
-}
-
-/// Buttons of a row: 4 pixels from the background's edge and from each other, tooltip after half a
-/// second.
-#[test]
-fn social_row_buttons() {
-    let Some(gui) = interface() else { return };
-    let mut w = World { local: 1, ..Default::default() };
-    w.set_players(vec![player(7, "Amy")]);
-    w.social_opened();
-    let (widgets, list) = build_social(&gui, &mut w, "", 640, 360);
-    let list = list.expect("list");
-    let right = list.row_left() + 220;
-    let of = |id| widgets.iter().find(|w| w.id == id).expect("button");
-    for (id, x) in [(S_HIDE, right - 50), (S_REPORT, right - 26)] {
-        let b = of(id);
-        assert_eq!((b.x, b.y, b.w, b.h, b.tooltip_delay), (x, 10, 20, 20, 0.5));
-    }
-    assert_eq!(list.clip_top, 4);
-}
-
-/// Every row in view asks for the head of its player, at its place.
-#[test]
-fn social_rows_show_the_heads() {
-    let Some((mut gui, queue)) = interface_with_queue() else { return };
-    let mut w = World { local: 1, ..Default::default() };
-    w.set_players(vec![player(7, "Amy"), player(8, "Bob")]);
-    w.social_opened();
-    let list = build_social(&gui, &mut w, "", 640, 360).1.expect("list");
-    let mut drawn = Vec::new();
-    draw_social_rows(&mut gui, &queue, &w, &list, &mut |_, _, row, at| drawn.push((row, at)));
-    let (x, y) = (list.row_left() + 6, list.y + 2 + 6);
-    assert_eq!(drawn, [((0, 7), (x, y)), ((1, 8), (x, y + 36))]);
 }
 
 /// Commands of the world options: refused in demo mode first, then in hardcore to a host who does not
@@ -131,4 +84,27 @@ fn commands_button_in_demo_and_hardcore() {
         let shown: String = b.tooltip.concat().iter().map(|s| s.c).collect();
         assert_eq!((b.active, shown), (active, tip(key)), "demo {demo}, hardcore {hardcore}, level {op_level}");
     }
+}
+
+/// Restrictions: an account that only reads its friends is told so in yellow, unless something else
+/// already refuses the messages of the players; the privacy settings stand beside "Done".
+#[test]
+fn restrictions_of_a_friends_only_account() {
+    let Some(gui) = interface() else { return };
+    let mut o = Options::default();
+    let messages = |o: &Options, friends_only| {
+        let (widgets, _) = build_restrictions(&gui, o, (true, friends_only), 640, 360);
+        let line = widgets.iter().rev().find(|w| matches!(w.kind, Kind::Label { .. })).expect("last line");
+        let color = line.msg.first().and_then(|c| c.style.color);
+        let button = |id| widgets.iter().find(|w| w.id == id).map(|w| (w.x, w.y, w.w)).expect("button");
+        assert_eq!([button(R_PRIVACY), button(DONE)], [(166, 334, 150), (324, 334, 150)]);
+        (crate::widgets::text_of(&line.msg), color)
+    };
+    let expected = |state: &str, color| {
+        (t(&gui, &format!("restrictions_screen.permission.receive_player_messages.{state}")), Some(color))
+    };
+    assert_eq!(messages(&o, false), expected("allowed", 0x55_ff55));
+    assert_eq!(messages(&o, true), expected("friends_only", 0xff_ff55));
+    o.set("chatVisibility", Val::I(1));
+    assert_eq!(messages(&o, true), expected("denied", 0xff_5555));
 }

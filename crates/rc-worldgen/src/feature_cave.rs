@@ -1,11 +1,11 @@
-//! Dripstone: pointed dripstone, clusters, large dripstone (`generation-decoration.md` § 6.8).
+//! Speleothems: pointed dripstone, clusters, large columns (`generation-decoration.md` § 6.8).
 
 use crate::decor::Ctx;
 use crate::decor_blocks::{BlockId, Blocks, Dir, State};
 use crate::decor_pred::{Blockset, clamped_map_d, clamped_map_f, jclamp_f};
 use crate::decor_region::{Hm, Region, add};
 use crate::decor_rng::DecoRng;
-use crate::feature::{LargeDripstone, Speleothem, SpeleothemCluster};
+use crate::feature::{ClusterSides, LargeSpeleothem, Speleothem, SpeleothemCluster};
 use crate::feature_basic::column_scan;
 
 fn empty_or_water(b: &Blocks, s: State) -> bool {
@@ -47,6 +47,7 @@ fn grow(
     base: BlockId,
     pointed_block: BlockId,
     repl: &Blockset,
+    attached: bool,
 ) {
     let b = r.b;
     if !is_base(b, r.get_p(add(start, d.opposite())), base, repl) {
@@ -56,6 +57,10 @@ fn grow(
     let mut put = |r: &mut Region, thick: &str| {
         let mut s = pointed(b, pointed_block, d, thick);
         s = b.with_bool(s, b.p.waterlogged, b.fluid(r.get_p(p)) == 1);
+        // The first cell is the one that holds the others.
+        if attached && p == start {
+            s = b.with_bool(s, b.p.attached, true);
+        }
         r.set_p(p, s, 2);
         p = add(p, d);
     };
@@ -105,7 +110,7 @@ pub fn speleothem(cx: &mut Ctx, s: &Speleothem, rng: &mut DecoRng, p: [i32; 3]) 
         }
     }
     let height = if rng.next_float() < s.taller && empty_or_water(b, r.get_p(add(p, tip))) { 2 } else { 1 };
-    grow(r, p, tip, height, false, base, s.pointed, &s.replaceable);
+    grow(r, p, tip, height, false, base, s.pointed, &s.replaceable, false);
     true
 }
 
@@ -145,10 +150,18 @@ fn cluster_column(
     let r = &mut *cx.r;
     let b = r.b;
     let base = b.block(s.base);
-    let Some((ceiling, base_floor)) =
-        column_scan(r, p, s.search_range, |st| empty_or_water(b, st), |st| !b.is_air(st) && !b.is(st, b.k.water))
+    let free = |st: State| b.is_air(st) || s.in_water && b.is(st, b.k.water);
+    let Some((top, bottom)) =
+        column_scan(r, p, s.search_range, free, |st| !b.is_air(st) && !b.is(st, b.k.water))
     else {
         return;
+    };
+    let ceiling = top.filter(|_| s.sides != ClusterSides::Floor);
+    let base_floor = bottom.filter(|_| s.sides != ClusterSides::Ceiling);
+    // On a single side, a column stays shorter than the height between floor and ceiling.
+    let alone_h = match (top, bottom) {
+        (Some(c), Some(f)) if s.sides != ClusterSides::Both => cluster_h.min(c - f - 1),
+        _ => cluster_h,
     };
     if ceiling.is_none() && base_floor.is_none() {
         return;
@@ -170,7 +183,7 @@ fn cluster_column(
             replace_with_base(r, [p[0], c, p[2]], t, Dir::Up, s);
             let max_h = match floor {
                 Some(f) => cluster_h.min(c - f),
-                None => cluster_h,
+                None => alone_h,
             };
             spel_height(s, rng, dx, dz, density, max_h)
         }
@@ -184,7 +197,7 @@ fn cluster_column(
             if ceiling.is_some() {
                 0.max(stalactite_h + rng.between(-s.max_diff, s.max_diff))
             } else {
-                spel_height(s, rng, dx, dz, density, cluster_h)
+                spel_height(s, rng, dx, dz, density, alone_h)
             }
         }
         _ => 0,
@@ -199,16 +212,26 @@ fn cluster_column(
         act_c = c - bottom;
         act_f = bottom - 1 - f;
     }
+    // Neither grows past the first cell it cannot take.
+    let room = |r: &Region, y: i32, dy: i32, wanted: i32| {
+        (0..wanted).take_while(|i| free(r.get(p[0], y + dy * i, p[2]))).count() as i32
+    };
+    if let Some(c) = ceiling {
+        act_c = room(r, c - 1, -1, act_c);
+    }
+    if let Some(f) = floor {
+        act_f = room(r, f + 1, 1, act_f);
+    }
     let col_h = match (ceiling, floor) {
         (Some(c), Some(f)) => Some(c - f - 1),
         _ => None,
     };
     let merge = rng.next_bool() && act_c > 0 && act_f > 0 && col_h.is_some_and(|h| act_c + act_f == h);
     if let Some(c) = ceiling {
-        grow(r, [p[0], c - 1, p[2]], Dir::Down, act_c, merge, base, s.pointed, &s.replaceable);
+        grow(r, [p[0], c - 1, p[2]], Dir::Down, act_c, merge, base, s.pointed, &s.replaceable, s.attached);
     }
     if let Some(f) = floor {
-        grow(r, [p[0], f + 1, p[2]], Dir::Up, act_f, merge, base, s.pointed, &s.replaceable);
+        grow(r, [p[0], f + 1, p[2]], Dir::Up, act_f, merge, base, s.pointed, &s.replaceable, s.attached);
     }
 }
 
@@ -248,7 +271,7 @@ fn replace_with_base(r: &mut Region, first: [i32; 3], n: i32, d: Dir, s: &Speleo
     }
 }
 
-// ---------------------------------------------------------------- Large dripstone
+// ---------------------------------------------------------------- Large speleothem
 
 fn spel_shape(d: f64, radius: f64, scale: f64, blunt: f64) -> f64 {
     let d = if d < blunt { blunt } else { d };
@@ -310,9 +333,9 @@ impl Drip {
         false
     }
 
-    fn place(&self, cx: &mut Ctx, rng: &mut DecoRng, wind: &Wind) {
+    fn place(&self, cx: &mut Ctx, base: BlockId, rng: &mut DecoRng, wind: &Wind) {
         let b = cx.r.b;
-        let dripstone = b.default_state(b.k.dripstone_block);
+        let base = b.default_state(base);
         for dx in -self.radius..=self.radius {
             for dz in -self.radius..=self.radius {
                 let cr = ((dx * dx + dz * dz) as f32).sqrt();
@@ -336,7 +359,7 @@ impl Drip {
                     let s = cx.r.get_p(w);
                     if empty_water_lava(b, s) {
                         out = true;
-                        cx.r.set_p(w, dripstone, 2);
+                        cx.r.set_p(w, base, 2);
                     } else if out && b.in_tag(s, b.rules.base_stone_overworld) {
                         break;
                     }
@@ -368,18 +391,17 @@ fn circle_embedded(cx: &Ctx, c: [i32; 3], radius: i32) -> bool {
     true
 }
 
-pub fn large_dripstone(cx: &mut Ctx, s: &LargeDripstone, rng: &mut DecoRng, o: [i32; 3]) -> bool {
+pub fn large_speleothem(cx: &mut Ctx, s: &LargeSpeleothem, rng: &mut DecoRng, o: [i32; 3]) -> bool {
     let b = cx.r.b;
     if !empty_or_water(b, cx.r.get_p(o)) {
         return false;
     }
-    let drip = b.k.dripstone_block;
     let Some((Some(ceiling), Some(floor))) = column_scan(
         cx.r,
         o,
         s.search_range,
         |st| empty_or_water(b, st),
-        |st| is_base(b, st, drip, &s.replaceable) || b.is(st, b.k.lava),
+        |st| is_base(b, st, s.base, &s.replaceable) || b.is(st, b.k.lava),
     ) else {
         return false;
     };
@@ -409,10 +431,10 @@ pub fn large_dripstone(cx: &mut Ctx, s: &LargeDripstone, rng: &mut DecoRng, o: [
     let top_ok = top.anchor(cx, &wind);
     let bottom_ok = bottom.anchor(cx, &wind);
     if top_ok {
-        top.place(cx, rng, &wind);
+        top.place(cx, s.base, rng, &wind);
     }
     if bottom_ok {
-        bottom.place(cx, rng, &wind);
+        bottom.place(cx, s.base, rng, &wind);
     }
     true
 }

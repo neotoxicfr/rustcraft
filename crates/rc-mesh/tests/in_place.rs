@@ -351,10 +351,10 @@ fn reference_meshes() -> Option<Vec<BlockMesh>> {
     use hashbrown::HashMap;
     use std::sync::Arc;
     let (cap, d) = (rc_testdata::reference_capture()?, rc_testdata::version_data()?);
-    let ctx = rc_proto_v777::chunk::ChunkContext::new(24, d.states.len() as u32, 67);
+    let ctx = rc_packets::chunk::ChunkContext::new(24, d.states.len() as u32, 67);
     let mut cols: HashMap<(i32, i32), Arc<rc_world::Column>> = HashMap::new();
     for p in rc_testdata::play_packets(&cap, &d, "minecraft:level_chunk_with_light") {
-        let c = rc_proto_v777::chunk::read_chunk(&mut rc_proto::Reader::new(&p), &ctx).ok()?;
+        let c = rc_packets::chunk::read_chunk(&mut rc_proto::Reader::new(&p), &ctx).ok()?;
         let col = rc_world::Column {
             x: c.x,
             z: c.z,
@@ -365,7 +365,7 @@ fn reference_meshes() -> Option<Vec<BlockMesh>> {
         };
         cols.insert((c.x, c.z), Arc::new(col));
     }
-    let install = rc_data::locate("26.3").ok()?;
+    let install = rc_data::locate(rc_data::game::VERSION).ok()?;
     let assets = rc_assets::Assets::for_install(&install.client_jar, &[], None).ok()?;
     let models = Arc::new(rc_assets::build(&assets, &d));
     let maps = rc_assets::texture::Colormaps::load(&assets);
@@ -377,9 +377,7 @@ fn reference_meshes() -> Option<Vec<BlockMesh>> {
     Some(
         keys.iter()
             .map(|&(x, z)| {
-                let mut j = rc_mesh::wire::MeshJob::gather(cols[&(x, z)].clone(), 0, |x, z| cols.get(&(x, z)).cloned());
-                j.biome_zoom_seed = 293_737_985_876_514_017;
-                j.min_y = -64;
+                let j = rc_mesh::wire::MeshJob::gather(cols[&(x, z)].clone(), 0, |x, z| cols.get(&(x, z)).cloned());
                 rc_mesh::blocks::mesh(&j, &t, &palette, -64)
             })
             .collect(),

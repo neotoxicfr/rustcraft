@@ -4,6 +4,7 @@ use rc_client::recipes::RecipeEvent;
 use winit::event::{ElementState, WindowEvent};
 
 use crate::App;
+use crate::keys::{CHAT, Input, REPEAT_RECIPE};
 use crate::recipe_book::{Ctx, book_type};
 
 impl App {
@@ -99,11 +100,32 @@ impl App {
         if *state == ElementState::Released && self.recipe_book.release() {
             return true;
         }
-        let (Some(r), Some(m)) = (&self.renderer, self.gui_mouse()) else { return false };
-        self.screens.over_chosen_tab = self.recipe_book.over_chosen_tab(m);
+        let Some(m) = self.gui_mouse() else { return false };
+        self.screens.over_book_tabs = self.recipe_book.over_tabs(m);
         if *state == ElementState::Released {
             return false;
         }
+        // The key that takes the last recipe again may be a button of the mouse.
+        let repeats = self.binds.is(REPEAT_RECIPE, Input::Mouse(b)) && self.env.game_mode != 3;
+        if repeats && self.book_repeat() {
+            return true;
+        }
+        self.book_press(m, b)
+    }
+
+    /// The last recipe placed is placed again.
+    fn book_repeat(&mut self) -> bool {
+        let narrow = self.renderer.as_ref().is_some_and(|r| (r.gui.width as i32) < 379);
+        let window = crate::screens::current(&self.inventory).2;
+        let used = self.recipe_book.repeat(window, self.mods.shift_key(), narrow, &self.session.link);
+        self.screens.book.0 = self.recipe_book.visible;
+        self.play_book_clicks();
+        used
+    }
+
+    /// Press at `m` of button `b`, of the mouse or by the keyboard on the focused element.
+    pub(crate) fn book_press(&mut self, m: (f32, f32), b: u8) -> bool {
+        let Some(r) = &self.renderer else { return false };
         let env = self.hud_env();
 
         let it = crate::hud::HotbarItems {
@@ -133,7 +155,18 @@ impl App {
         let narrow = (r.gui.width as i32) < 379;
         self.screens.book = (self.recipe_book.visible, narrow);
         self.play_book_clicks();
+        if let Some(focus) = self.recipe_book.focus_to.take() {
+            self.screens.focus = Some(focus);
+        }
         used
+    }
+
+    /// The button of the book is activated by the keyboard.
+    pub(crate) fn book_toggle(&mut self) {
+        let kind = crate::screens::current(&self.inventory).0;
+        self.recipe_book.press_button(kind, &self.session.link);
+        self.screens.book.0 = self.recipe_book.visible;
+        self.play_book_clicks();
     }
 
     /// Mouse moved over a container screen: true if the search field of the book took it.
@@ -157,10 +190,10 @@ impl App {
                 return false;
             }
             let narrow = self.renderer.as_ref().is_some_and(|r| (r.gui.width as i32) < 379);
-            let (kind, _, window, _) = crate::screens::current(&self.inventory);
+            let window = crate::screens::current(&self.inventory).2;
             let k = crate::ime::TEXT_ONLY;
             let used = self.recipe_book.focused
-                && self.recipe_book.key(k, self.mods, Some(t), false, narrow, (kind, window), false, &self.session.link);
+                && self.recipe_book.key(k, self.mods, Some(t), (false, false), narrow, window, false, &self.session.link);
             self.pirate_speech();
             return used;
         }
@@ -173,16 +206,20 @@ impl App {
         if book_type(kind).is_none() {
             return false;
         }
-        let chat_key = crate::widgets::physical_key(event)
-            .is_some_and(|p| crate::options::key_name(p) == self.options.s("key_key.chat"));
+        let key = crate::widgets::physical_key(event).map(Input::Key);
+        let bound = |action| key.is_some_and(|k| self.binds.is(action, k));
+        let action = (bound(CHAT), bound(REPEAT_RECIPE));
         let narrow = self.renderer.as_ref().is_some_and(|r| (r.gui.width as i32) < 379);
         let window = crate::screens::current(&self.inventory).2;
         let text = crate::widgets::typed_text(event, self.mods);
         let spectator = self.env.game_mode == 3;
-        let used = self.recipe_book.key(k, self.mods, text, chat_key, narrow, (kind, window), spectator, &self.session.link);
+        let used = self.recipe_book.key(k, self.mods, text, action, narrow, window, spectator, &self.session.link);
         self.play_book_clicks();
         self.pirate_speech();
         self.screens.book = (self.recipe_book.visible, narrow);
+        if let Some(focus) = self.recipe_book.focus_to.take() {
+            self.screens.focus = Some(focus);
+        }
         used
     }
 

@@ -63,6 +63,7 @@ pub(crate) mod persistent_anger; // anger kept by UUID: iron golem, wolf, polar 
 pub(crate) mod piglins; // F13: piglins and hoglins
 pub(crate) mod player_velocity; // the player's velocity on the server's side and its sending
 mod phantom;
+mod frostbite;
 pub(crate) mod sealife;
 mod shearing; // what can be sheared, by hand or by a dispenser
 pub(crate) mod recent; // F14: warden, breeze, creaking, happy ghast
@@ -124,6 +125,10 @@ mod tests_visible_part;
 #[cfg(test)]
 mod tests_ai_rules;
 #[cfg(test)]
+mod tests_frostbite;
+#[cfg(test)]
+mod tests_ecarts_2641;
+#[cfg(test)]
 mod tests_g4f03;
 #[cfg(test)]
 mod tests_g5f03;
@@ -179,6 +184,8 @@ pub struct Mobs {
     pub index: index::MobIndex,
     /// World random for mobs (spawns, finalisations, sounds).
     pub rng: jrand::JRand,
+    /// Where the last mob placed by a structure left the generator of its region.
+    pub(crate) region_rng: Option<rc_worldgen::rng::Rng>,
     /// Functions enchantments asked for, run once the entities are back in their lists.
     pub(crate) enchantment_calls: Vec<crate::ench_fx::FunctionCall>,
     /// Player: last attacker (mob, timestamp), last mob hit.
@@ -208,6 +215,9 @@ pub struct Mobs {
     pub player_vel: [f64; 3],
     /// Entity chunks whose mobs have already been read.
     pub adopted: hashbrown::HashSet<(i32, i32)>,
+    /// Block a falling mob comes to stand on, as it was before the mob acted on it: (mob, position,
+    /// cell, state). Its landing, right after, looks at that one.
+    pub landing: Option<(i32, [f64; 3], [i32; 3], u32)>,
     /// Charged creeper exploding (identifier, head already dropped): only one victim
     /// drops its head (table `charged_creeper/root`).
     pub charged_skull: Option<(i32, bool)>,
@@ -286,6 +296,7 @@ impl Default for Mobs {
             list: list::MobList::default(),
             index: index::MobIndex::default(),
             rng: jrand::JRand::from_time(0x5345_4153),
+            region_rng: None,
             enchantment_calls: Vec::new(),
             player_hurt_by: None,
             player_hurt_by_player: None,
@@ -299,6 +310,7 @@ impl Default for Mobs {
             last_main_hand: None,
             player_vel: [0.0; 3],
             adopted: hashbrown::HashSet::new(),
+            landing: None,
             charged_skull: None,
             killer: None,
             phantom_next: 0,
@@ -444,6 +456,7 @@ impl Server {
         }
         self.end_adopt(loaded); // F15: crystals, clouds, dragon balls, bullets
         self.fangs_adopt(loaded);
+        self.ominous_items_adopt(loaded);
     }
 
     /// Mobs to write into the entity chunks (with the dropped items of S2).
@@ -463,6 +476,7 @@ impl Server {
         }
         self.end_into_chunks(by_chunk); // F15
         self.fangs_into_chunks(by_chunk);
+        self.ominous_items_into_chunks(by_chunk);
     }
 
     /// Mob read (and the mobs it carries, recursively); its other passengers are made real by the
@@ -494,13 +508,20 @@ impl Server {
         // Illager placed by structure generation: finalised only once (the marker is never
         // rewritten).
         if let Some(mark) = e.get("rc_finalize_structure") {
-            // Values drawn with the terrain (`None`: mob of a puzzle piece, or an older save).
+            // Values drawn with the terrain, by an older save.
             let structure_draws = match (mark.get("bonus"), mark.get("left")) {
                 (Some(&Nbt::Double(bonus)), Some(&Nbt::Byte(left))) => Some((bonus, left != 0)),
                 _ => None,
             };
             let mut g = spawn::Group { structure_draws, ..Default::default() };
+            // Finalised in its region by the game: with the draws of the region's generator.
+            let region = match mark.get("random") {
+                Some(Nbt::LongArray(state)) => rc_worldgen::rng::Rng::from_state(state),
+                _ => mark.get("next").and_then(|_| self.mobs.region_rng.take()),
+            };
+            let own = region.map(|region| self.mobs.rng.enter_region(region));
             self.finalize_spawn(&mut m, spawn::Reason::Structure, &mut g);
+            self.mobs.region_rng = own.map(|own| self.mobs.rng.leave_region(own));
             // Marker removed from the kept compound (never rewritten on save).
             if let Some(n) = &mut m.nbt {
                 crate::nbtio::remove(n, "rc_finalize_structure");
@@ -570,7 +591,7 @@ impl Server {
             // F12: hit on a fireball (deflecting the ghast's big fireball).
             // F15: dragon part, crystal, shulker bullet.
             // G5-F06: minecart. Paintings, frames, armor stands, cushions.
-            // A piercing weapon stabs instead (`player_action` 8), and an item short of its
+            // A piercing weapon stabs instead (`player_action` 9), and an item short of its
             // minimum attack charge does not attack: the packet is then ignored.
             if self.player_ready()
                 && self.hit_in_reach(e)
@@ -587,7 +608,7 @@ impl Server {
         } else if id == ids.interact {
             let (Ok(e), Ok(hand)) = (read_varint(r), read_varint(r)) else { return true };
             // Point touched (relative to the entity) and sneaking.
-            let at = rc_proto_v777::entity::read_lp_vec3(r).unwrap_or_default();
+            let at = rc_packets::entity::read_lp_vec3(r).unwrap_or_default();
             let secondary = { use rc_proto::Decode; bool::decode(r).unwrap_or(false) };
             if !self.player_ready() || !self.click_in_reach(e) {
                 return true;
@@ -595,6 +616,10 @@ impl Server {
             // G5-F06: minecart; decorations. G5-F05: interaction entity. They swing only where a
             // click that worked says so.
             let in_hand = self.slots[self.hand_slot(hand)].clone();
+            // Nothing happens with a cooling item in hand.
+            if self.game_mode != 3 && in_hand.as_ref().is_some_and(|s| self.on_cooldown(s)) {
+                return true;
+            }
             self.mobs.interaction_swing = brains::InteractSwing::None;
             if self.cart_interact(e, hand)
                 || self.deco_interact(e, hand, at, secondary)

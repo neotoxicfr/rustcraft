@@ -1,0 +1,20 @@
+# Half a second when only what exceeds the last damage counts.
+region 4 -61 4 12 -54 12
+damage AgentS6 3
+tick 3
+damage AgentS6 2
+tick 3
+damage AgentS6 5
+tick 4
+damage AgentS6 5
+tick 1
+damage AgentS6 1
+tick 12
+damage AgentS6 1
+tick 9
+damage AgentS6 1
+tick 1
+damage AgentS6 2 minecraft:out_of_world
+tick 1
+damage AgentS6 2 minecraft:out_of_world
+tick 25

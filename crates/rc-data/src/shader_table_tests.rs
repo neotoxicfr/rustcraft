@@ -3,9 +3,8 @@
 use std::cell::Cell;
 
 use super::*;
+use crate::game::VERSION;
 use crate::symlinks::tests::Gone;
-
-const VERSION: &str = "26.3";
 
 /// The extractor's side of the format (`PipelineExtractor.java`), for tables made here.
 struct Writer(Vec<u8>);
@@ -42,7 +41,7 @@ fn encode(table: &ShaderTable, version: &str) -> Vec<u8> {
     w.u32(table.pipelines.len() as u32);
     for p in &table.pipelines {
         w.text(&p.name);
-        w.flag(p.required);
+        w.u32(p.required);
         w.text(&p.vertex);
         w.text(&p.fragment);
         w.u32(p.defines.len() as u32);
@@ -63,8 +62,11 @@ fn encode(table: &ShaderTable, version: &str) -> Vec<u8> {
                     w.text("TEXEL_BUFFER");
                     w.format(f);
                 }
+                ResourceKind::InputAttachment => w.text("INPUT_ATTACHMENT"),
             }
         }
+        w.u32(p.inputs.len() as u32);
+        p.inputs.iter().for_each(|used| w.flag(*used));
         w.u32(p.vertex_buffers.len() as u32);
         for b in &p.vertex_buffers {
             for v in [b.slot, b.stride, b.step_rate, b.attributes.len() as u32] {
@@ -109,15 +111,17 @@ fn sample() -> ShaderTable {
     let equation = |source, destination, op| BlendEquation { source, destination, op };
     let full = Pipeline {
         name: "test:pipeline/full".into(),
-        required: true,
+        required: 0x00a0_0f01,
         vertex: "test:core/a".into(),
         fragment: "test:core/b".into(),
         defines: vec![("CUTOUT".into(), Some("0.5".into())), ("EMISSIVE".into(), None)],
         resources: vec![
+            Resource { name: "Bounds".into(), kind: ResourceKind::InputAttachment },
             Resource { name: "Faces".into(), kind: ResourceKind::TexelBuffer(format(Component::Sint8, 1)) },
             Resource { name: "Fog".into(), kind: ResourceKind::UniformBlock },
             Resource { name: "Sampler0".into(), kind: ResourceKind::Texture },
         ],
+        inputs: vec![true, false, true],
         vertex_buffers: vec![VertexBuffer {
             slot: 1,
             stride: 20,
@@ -148,7 +152,8 @@ fn sample() -> ShaderTable {
     };
     let empty = Pipeline {
         name: "test:pipeline/empty".into(),
-        required: false,
+        required: 0,
+        inputs: Vec::new(),
         defines: Vec::new(),
         resources: Vec::new(),
         vertex_buffers: Vec::new(),
@@ -178,8 +183,8 @@ fn reads_back_what_is_written() {
         assert!(decode(&bytes[..end], VERSION).is_err(), "cut at byte {end}");
     }
     assert!(decode(&[&bytes[..], &[0]].concat(), VERSION).is_err(), "data left over");
-    let other = decode(&bytes, "26.4").unwrap_err().to_string();
-    assert!(other.contains("26.3") && other.contains("26.4"), "{other}");
+    let other = decode(&bytes, "another").unwrap_err().to_string();
+    assert!(other.contains(VERSION) && other.contains("another"), "{other}");
 }
 
 /// A constant this version of the reader does not know (packed format, new blend…) is named in the
@@ -187,7 +192,7 @@ fn reads_back_what_is_written() {
 #[test]
 fn unknown_constants_are_refused_by_name() {
     let bytes = encode(&sample(), VERSION);
-    for known in ["SINT_8", "UNIFORM_BUFFER", "ONE_MINUS_SRC_ALPHA", "MAX", "GREATER_THAN_OR_EQUAL", "QUADS"] {
+    for known in ["SINT_8", "UNIFORM_BUFFER", "INPUT_ATTACHMENT", "ONE_MINUS_SRC_ALPHA", "MAX", "GREATER_THAN_OR_EQUAL", "QUADS"] {
         let at = bytes.windows(known.len()).position(|w| w == known.as_bytes()).expect(known);
         let mut changed = bytes.clone();
         changed[at] = b'?';
@@ -230,11 +235,11 @@ fn asks_the_game_only_when_the_cache_does_not_answer() {
     assert_eq!(files, ["shader_pipelines.bin"], "nothing left behind");
 }
 
-/// The real extraction. Skipped without the whole 26.3 installation and its Java.
+/// The real extraction. Skipped without the whole installation of the game and its Java.
 #[test]
 fn table_of_the_installed_game() {
     let Some(install) = locate(VERSION).ok().filter(|i| i.java.is_some() && client_classpath(i).is_some()) else {
-        eprintln!("26.3 installation or its Java not found: test skipped");
+        eprintln!("game installation or its Java not found: test skipped");
         return;
     };
     let (dir, _gone) = folder("game");
@@ -244,8 +249,7 @@ fn table_of_the_installed_game() {
     // The reader took every byte where the extractor meant it.
     assert_eq!(encode(&table, VERSION), body);
 
-    assert_eq!(table.pipelines.len(), 192);
-    assert_eq!(table.pipelines.iter().filter(|p| p.required).count(), 190);
+    assert_eq!(table.pipelines.len(), 286);
     assert!(table.pipelines.is_sorted_by(|a, b| a.name < b.name), "sorted by name, without duplicates");
     for p in &table.pipelines {
         assert!(p.resources.is_sorted_by(|a, b| a.name < b.name), "{}: resources", p.name);
@@ -258,10 +262,44 @@ fn table_of_the_installed_game() {
             assert_eq!(b.stride, end, "{}: size of buffer {}", p.name, b.slot);
         }
     }
-    // Only the wireframe terrain is optional; one terrain buffer in two pairs vertices with instances.
-    assert!(table.pipelines.iter().all(|p| p.required != p.wireframe));
-    let terrain: Vec<_> = table.pipelines.iter().filter(|p| p.vertex == "minecraft:core/terrain").collect();
-    let buffers = |p: &Pipeline| p.vertex_buffers.iter().map(|b| (b.slot, b.stride, b.step_rate)).collect::<Vec<_>>();
-    assert_eq!(terrain.iter().filter(|p| buffers(p) == [(0, 28, 0)]).count(), 7);
-    assert_eq!(terrain.iter().filter(|p| buffers(p) == [(0, 28, 0), (1, 16, 1)]).count(), 7);
+    // What a reload builds depends on the options of the player.
+    let required = |reload| table.pipelines.iter().filter(|p| p.required_by(reload)).count();
+    let plain = Reload { improved_transparency: false, improved_fog: false, multidraw: false, clouds: Clouds::Off };
+    assert_eq!(required(plain), 88);
+    assert_eq!(required(Reload { improved_fog: true, clouds: Clouds::Fancy, ..plain }), 89);
+    assert_eq!(required(Reload { improved_transparency: true, multidraw: true, clouds: Clouds::Fast, ..plain }), 171);
+    let one = |name: &str| table.pipelines.iter().find(|p| p.name == format!("minecraft:pipeline/{name}")).expect("named");
+    let gathered = Reload { improved_transparency: true, improved_fog: true, multidraw: true, clouds: Clouds::Off };
+    for (name, by_plain, by_gathered) in [
+        ("terrain_solid", true, false),
+        ("terrain_solid_wireframe", false, false),
+        ("terrain_solid_improved_fog_with_clouds_multi_draw", false, true),
+        ("oit_accumulate_terrain_translucent_improved_fog_with_clouds_multi_draw", false, true),
+        ("oit_accumulate_blit_clouds", false, true),
+        ("clouds", false, false),
+        ("stars", true, true),
+    ] {
+        assert_eq!((one(name).required_by(plain), one(name).required_by(gathered)), (by_plain, by_gathered), "{name}");
+    }
+    // The terrain fetches its faces itself, 4 numbers at a time: only the draws gathered in one command have a
+    // buffer, one element per section.
+    let faces = ResourceKind::TexelBuffer(Format { component: Component::Uint32, count: 4 });
+    for p in table.pipelines.iter().filter(|p| p.vertex == "minecraft:core/terrain") {
+        assert!(p.resources.contains(&Resource { name: "TerrainVertexBuffer".into(), kind: faces }), "{}", p.name);
+        let buffers: Vec<_> = p.vertex_buffers.iter().map(|b| (b.slot, b.stride, b.step_rate)).collect();
+        let gathered = p.defines.iter().any(|(name, _)| name == "MULTIDRAW_TERRAIN");
+        assert_eq!(buffers, if gathered { vec![(0, 24, 1)] } else { vec![] }, "{}", p.name);
+    }
+    // The outputs take the formats of the pass, and so do the images read at the place of the fragment.
+    let outputs = |name| one(name).targets.iter().map(|t| t.map(|t| (t.format.component, t.format.count))).collect::<Vec<_>>();
+    assert_eq!(outputs("oit_depth_bounds_entity_eyes"), [Some((Component::Float32, 4))]);
+    assert_eq!(outputs("oit_transmittance_entity_eyes"), [Some((Component::Float16, 4)); 2]);
+    assert_eq!(outputs("oit_accumulate_entity_eyes"), [Some((Component::Float16, 4))]);
+    assert_eq!(outputs("water_mask"), [Some((Component::Float32, 1))]);
+    assert_eq!(one("oit_depth_bounds_entity_eyes").inputs, [false; 0]);
+    assert_eq!(one("oit_accumulate_entity_eyes").inputs, [true, false, true, true]);
+    assert_eq!(one("oit_composite").inputs, [true; 4]);
+    let boats = one("terrain_translucent_check_water_mask");
+    assert_eq!(boats.game_name(), "minecraft:pipeline/terrain_translucent");
+    assert!(boats.resources.iter().any(|r| r.name == "WaterMaskSampler"));
 }

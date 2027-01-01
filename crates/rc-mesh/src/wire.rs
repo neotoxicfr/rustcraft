@@ -19,10 +19,6 @@ pub struct MeshJob {
     pub has_sky: bool,
     /// Video settings that change the meshing.
     pub opts: MeshOptions,
-    /// Hashed seed of the dimension (login and respawn packets): blurred zoom of the biomes.
-    pub biome_zoom_seed: i64,
-    /// Ordinate of the bottom of the world (the meshing's y are relative to it; the zoom wants absolute y).
-    pub min_y: i32,
     /// Biome of the absent columns (the game's empty level returns plains).
     pub plains_biome: u32,
     /// Partial remeshing: only the sections of the set are meshed, the others are
@@ -177,8 +173,6 @@ impl MeshJob {
             shade: SHADE_DEFAULT,
             has_sky: true,
             opts: MeshOptions::default(),
-            biome_zoom_seed: 0,
-            min_y: 0,
             plains_biome: 0,
             reuse: None,
             tint: crate::blocks::TintPaths::from_env(),

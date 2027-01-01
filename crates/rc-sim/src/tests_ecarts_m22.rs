@@ -206,10 +206,10 @@ fn a_tag_gives_its_members() {
     assert_eq!(count(&drawn(&mut p, None, &entry), "minecraft:bone"), 9, "four and five");
 }
 
-/// A group of a single entry fails when this entry does: the next choice is taken. Fails on the
-/// code before: the group succeeded with nothing.
+/// A group always succeeds, one of a single entry included (since 26.4.1): the next choice is not
+/// taken. Fails on the code before: the group of one failed with its entry.
 #[test]
-fn a_group_of_one_fails_with_its_entry() {
+fn a_group_of_one_always_succeeds() {
     let mut p = world("m22-group");
     let never = json!({"type": "minecraft:random_chance", "chance": 0.0});
     let bone = json!({"type": "minecraft:item", "name": "minecraft:bone", "condition": never});
@@ -218,7 +218,7 @@ fn a_group_of_one_fails_with_its_entry() {
         json!([{"type": "minecraft:alternatives", "children": [
         {"type": "minecraft:group", "children": group}, coal.clone()]}])
     };
-    assert_eq!(count(&drawn(&mut p, None, &choice(json!([bone]))), "minecraft:coal"), 1, "a group of one");
+    assert_eq!(count(&drawn(&mut p, None, &choice(json!([bone]))), "minecraft:coal"), 0, "a group of one");
     assert_eq!(count(&drawn(&mut p, None, &choice(json!([bone, bone]))), "minecraft:coal"), 0, "a group of two");
 }
 
@@ -443,10 +443,11 @@ fn block_components_and_fluid_state() {
     let fluid = |state: Value| json!({"fluid": {"state": state}});
     let at = |p: &Probe, y: f64, v: Value| p.s.p_location(&v, 9.5, y, 9.5);
     let wet = f64::from(G) - 0.5;
-    assert!(at(&p, wet, fluid(json!({"falling": "false"}))), "a source does not fall");
-    assert!(!at(&p, wet, fluid(json!({"falling": "true"}))));
-    assert!(!at(&p, wet, fluid(json!({"level": "8"}))), "a source has no level");
-    assert!(!at(&p, wet + 1.0, fluid(json!({"falling": "false"}))), "no fluid, no property");
+    assert!(at(&p, wet, fluid(json!({"source": "true"}))));
+    assert!(!at(&p, wet, fluid(json!({"source": "false"}))));
+    assert!(at(&p, wet, fluid(json!({"level": "8"}))), "a source is full");
+    assert!(!at(&p, wet, fluid(json!({"falling": "false"}))), "no such property");
+    assert!(!at(&p, wet + 1.0, fluid(json!({"source": "false"}))), "no fluid, no property");
 }
 
 /// A partial predicate asks for the component it reads: a stone holds no container, even an empty
@@ -544,7 +545,9 @@ fn a_creature_in_a_floating_boat_is_dry() {
         let mut m = p.s.mobs.list.take(i).expect("zombie");
         m.mount.vehicle = vehicle;
         m.fall_distance = 2.0;
+        m.on_ground = false;
         p.s.mob_fluids(&mut m);
+        p.s.mob_falls(&mut m, 0.0);
         let forgotten = m.fall_distance == 0.0;
         p.s.mobs.list.put(i, m);
         let wet = entity_is(p, E::Mob(zombie), json!({"minecraft:flags": {"is_in_water": true}}));
@@ -640,7 +643,7 @@ fn a_criterion_sees_how_the_struck_guest_moves() {
     let advancement = json!({"criteria": {"crouched": struck("is_sneaking"), "ran": struck("is_sprinting")}});
     let pack = dir.join("datapacks").join("t");
     std::fs::create_dir_all(pack.join("data/t/advancement")).expect("pack folder");
-    let meta = r#"{"pack":{"description":"t","pack_format":121,"min_format":121,"max_format":121}}"#;
+    let meta = r#"{"pack":{"description":"t","pack_format":129,"min_format":129,"max_format":129}}"#;
     std::fs::write(pack.join("pack.mcmeta"), meta).expect("pack file");
     std::fs::write(pack.join("data/t/advancement/struck.json"), advancement.to_string()).expect("pack file");
     let mut p = crate::tests_g3f13::reopen(&dir, data);

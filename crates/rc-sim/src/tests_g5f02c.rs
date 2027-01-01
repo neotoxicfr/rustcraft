@@ -8,7 +8,7 @@ use std::sync::Arc;
 use rc_client::Event;
 use rc_physics::FallRule;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::play::SoundRef;
 
 use crate::blocks::probe::Probe;
 use crate::mobs::species::Kind;
@@ -28,9 +28,9 @@ impl Drop for W {
 const Y: i32 = -60;
 
 fn world(tag: &str) -> W {
-    let data = rc_testdata::version_data().expect("G5-F02c: 26.3 data cache missing");
+    let data = rc_testdata::version_data().expect("G5-F02c: game data cache missing");
     let data = Arc::new(data);
-    assert!(crate::registries::client_jar(&data).is_some(), "G5-F02c: 26.3 client jar missing");
+    assert!(crate::registries::client_jar(&data).is_some(), "G5-F02c: client jar missing");
     let dir = std::env::temp_dir().join(format!("rc-g5f02c-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut w = crate::newworld::NewWorld::new(tag);
@@ -199,6 +199,8 @@ fn fall_rules_per_block() {
     assert_eq!(rule(&w, honey, false), FallRule::Damage(10.0, f64::from(0.2f32), "minecraft:fall"));
     let tip = st(&mut w, "minecraft:pointed_dripstone[vertical_direction=up,thickness=tip]");
     assert_eq!(rule(&w, tip, false), FallRule::Damage(12.5, 2.0, "minecraft:stalagmite"));
+    let icicle = st(&mut w, "minecraft:icicle[vertical_direction=up,thickness=tip]");
+    assert_eq!(rule(&w, icicle, false), FallRule::Damage(12.5, 2.0, "minecraft:stalagmite"));
     let down = st(&mut w, "minecraft:pointed_dripstone[vertical_direction=down,thickness=tip]");
     assert_eq!(rule(&w, down, false), FallRule::Damage(10.0, 1.0, "minecraft:fall"));
     let frustum = st(&mut w, "minecraft:pointed_dripstone[vertical_direction=up,thickness=frustum]");
@@ -273,8 +275,8 @@ fn player_fall_multiplier() {
 }
 
 /// Damaging landing on grass: block fall sound (½, ¾) after the player's sound; grass dust,
-/// 150 × (0.2 + 1/15) = 40 shards at speed 0.15 (fall from before the movement: 4 blocks); fall
-/// in a single movement: no dust.
+/// 150 × (0.2 + 2/15) = 50 shards at speed 0.15 (the fall of 5 blocks, its last movement counted,
+/// even in a single one).
 #[test]
 fn player_block_sound_and_dust() {
     let mut w = world("sound-dust");
@@ -285,10 +287,10 @@ fn player_block_sound_and_dust() {
     // The player's own client plays its fall sounds: the server tells only the others.
     assert_eq!(sounds(&w, &evs, "minecraft:block.grass.fall"), vec![], "block sound sent back to the player");
     let d = dust(&w, &evs);
-    assert_eq!(d, vec![(grass as i32, 40, [8.5, f64::from(Y), 8.5], [0.15; 3])], "dust missing or wrong");
+    assert_eq!(d, vec![(grass as i32, 50, [8.5, f64::from(Y), 8.5], [0.15; 3])], "dust missing or wrong");
     land(&mut w, 0.0, 5.0);
     let evs = w.p.take_events();
-    assert!(dust(&w, &evs).is_empty(), "dust on the fall of the last movement");
+    assert_eq!(dust(&w, &evs).first().map(|d| d.1), Some(50), "the fall of the last movement counts");
 }
 
 /// Dust brought back to the edge of the effect block when the entity is not above it: player at
@@ -297,13 +299,15 @@ fn player_block_sound_and_dust() {
 fn dust_at_block_edge() {
     let w = world("edge");
     let _ = w.p.take_events();
-    w.p.s.fall_dust([9.1, f64::from(Y), 8.5], [8, Y - 1, 8], 4.0, 3.0);
+    let on = w.p.s.st([8, Y - 1, 8]);
+    w.p.s.fall_dust([9.1, f64::from(Y), 8.5], [8, Y - 1, 8], on, 4.0, 3.0);
     let evs = w.p.take_events();
     let d = dust(&w, &evs);
     assert_eq!(d.len(), 1);
     assert!((d[0].2[0] - 9.0).abs() < 1e-12 && (d[0].2[2] - 8.5).abs() < 1e-12, "{:?}", d[0].2);
     // On air: nothing.
-    w.p.s.fall_dust([9.1, f64::from(Y), 8.5], [8, Y, 8], 4.0, 3.0);
+    let on = w.p.s.st([8, Y, 8]);
+    w.p.s.fall_dust([9.1, f64::from(Y), 8.5], [8, Y, 8], on, 4.0, 3.0);
     assert!(dust(&w, &w.p.take_events()).is_empty());
 }
 
@@ -316,6 +320,7 @@ fn mob_dust() {
     m.fall_distance = 5.0;
     let _ = w.p.take_events();
     w.p.s.mob_move(&mut m, [0.0, -1.0, 0.0]);
+    w.p.s.inside_blocks(&mut crate::inside_blocks::Who::Mob(&mut m));
     assert!(m.on_ground);
     let evs = w.p.take_events();
     let d = dust(&w, &evs);

@@ -3,7 +3,7 @@
 
 use super::tests::{assets, engine};
 use super::*;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 struct Game {
     data: rc_data::VersionData,
@@ -13,10 +13,10 @@ struct Game {
 
 fn game() -> Option<Game> {
     let data = rc_testdata::version_data()?;
-    let install = rc_testdata::need(rc_data::locate("26.3").ok(), "game 26.3 installed")?;
+    let install = rc_testdata::need(rc_data::locate(rc_data::game::VERSION).ok(), "game installed")?;
     let assets = rc_testdata::need(
         rc_assets::Assets::for_install(&install.client_jar, &[], None).ok(),
-        "resources of the 26.3 jar",
+        "resources of the game's jar",
     )?;
     let items = rc_assets::item::ItemModels::load(&assets, data.items.iter().map(|i| i.model.as_str()));
     let blocks = rc_assets::build(&assets, &data);
@@ -26,7 +26,7 @@ fn game() -> Option<Game> {
 
 /// A stack whose components change its model breaks into bits of that model, not of its item's
 /// default one; the blocks drawn by a block entity (chest, sign) give falling dust, those that
-/// draw nothing do not; the light block gives fragments, the barrier none.
+/// draw nothing do not; the light block gives fragments, the barrier and fire none.
 #[test]
 fn shards_and_dust_follow_the_model_of_the_game() {
     let Some(Game { data, items, particles: a }) = game() else { return };
@@ -45,6 +45,8 @@ fn shards_and_dust_follow_the_model_of_the_game() {
     let light = data.blocks.iter().find(|b| b.name == "minecraft:light").expect("light").default_state;
     assert!(data.shape(data.state(light).expect("light").outline).is_empty());
     assert!(part("minecraft:barrier").none && part("minecraft:structure_void").none);
+    // Since 26.4.1 fire breaks like any block, with its sound, and still shows no piece.
+    assert!(part("minecraft:fire").none && part("minecraft:soul_fire").none && !part("minecraft:campfire").none);
 
     let id = |registry: &str, name: &str| {
         let names = &data.registry(registry).expect("registry").entries;
@@ -86,6 +88,6 @@ fn falling_dust_first_sweeps_from_zero() {
 fn vibration_is_forced() {
     let mut p = engine(&rc_data::VersionData::default());
     p.level = 2;
-    let vib = Some((rc_proto_v777::entity::VibDest::Block([100, 0, 0]), 20));
+    let vib = Some((rc_packets::entity::VibDest::Block([100, 0, 0]), 20));
     assert!(p.spawn(K::Vibration, &Options { vib, ..Default::default() }, [100.0, 0.0, 0.0], [0.0; 3]));
 }

@@ -165,7 +165,7 @@
     "dimensions/minecraft/overworld/entities/r.0.0.mca": {
         "0 0": {
             Position: [I; 0, 0],
-            DataVersion: 5023,
+            DataVersion: 5141,
             Entities: [
                 {
                     FoodLevel: 0b,
@@ -305,12 +305,11 @@
                     ]
                 }
             },
-            DataVersion: 5023
+            DataVersion: 5141
         }
     },
     "dimensions/minecraft/overworld/region/r.0.0.mca": {
         "0 0": {
-            Status: "minecraft:full",
             zPos: 0,
             block_entities: [
                 {
@@ -401,12 +400,12 @@
             sections: [
                 {
                     Y: -4b,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:stone"}]}
                 },
                 {
-                    biomes: {palette: ["minecraft:plains"]},
                     Y: -3b,
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {
                         data: [L; 36028827189916161, 40532396646334464, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -6148914691236517206, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -6148914691236517206, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -6148914691236517206, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
                         palette: [
@@ -446,10 +445,12 @@
                     }
                 }
             ],
+            retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:full"},
             block_ticks: [],
             PostProcessing: [],
-            DataVersion: 5023,
-            fluid_ticks: []
+            DataVersion: 5141,
+            fluid_ticks: [],
+            status: "minecraft:noise_biomes"
         }
     },
     "dimensions/minecraft/the_end/data/minecraft/ender_dragon_fight.dat": {
@@ -479,7 +480,6 @@
     },
     "dimensions/minecraft/the_end/region/r.0.0.mca": {
         "0 0": {
-            Status: "minecraft:full",
             zPos: 0,
             block_entities: [],
             yPos: 0,
@@ -490,15 +490,17 @@
             Heightmaps: {},
             sections: [
                 {
-                    biomes: {palette: ["minecraft:the_end"]},
                     Y: 2b,
+                    noise_biomes: {palette: ["minecraft:the_end"]},
                     block_states: {palette: [{id: "minecraft:end_stone"}]}
                 }
             ],
+            retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:full"},
             block_ticks: [],
             PostProcessing: [],
-            DataVersion: 5023,
-            fluid_ticks: []
+            DataVersion: 5141,
+            fluid_ticks: [],
+            status: "minecraft:noise_biomes"
         }
     },
     "dimensions/minecraft/the_nether/data/minecraft/raids.dat": {DataVersion: 4325, data: {next_id: 1, tick: 900, raids: []}},
@@ -518,7 +520,6 @@
     },
     "dimensions/minecraft/the_nether/region/r.0.0.mca": {
         "0 0": {
-            Status: "minecraft:full",
             zPos: 0,
             block_entities: [],
             yPos: 0,
@@ -529,15 +530,17 @@
             Heightmaps: {},
             sections: [
                 {
-                    biomes: {palette: ["minecraft:nether_wastes"]},
                     Y: 0b,
+                    noise_biomes: {palette: ["minecraft:nether_wastes"]},
                     block_states: {palette: [{id: "minecraft:netherrack"}]}
                 }
             ],
+            retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:full"},
             block_ticks: [],
             PostProcessing: [],
-            DataVersion: 5023,
-            fluid_ticks: []
+            DataVersion: 5141,
+            fluid_ticks: [],
+            status: "minecraft:noise_biomes"
         }
     },
     "generated/a/structure/house.nbt": {
@@ -567,12 +570,12 @@
             version: 19133,
             LastPlayed: 0L,
             spawn: {pos: [I; 8, -48, 8], pitch: 0.0f, dimension: "minecraft:overworld", yaw: 45.0f},
-            Version: {Snapshot: 0b, Series: "main", Id: 5023, Name: "26.3"},
+            Version: {Snapshot: 0b, Series: "main", Id: 5141, Name: "26.4.1"},
             LevelName: "Old 1.21.5",
             initialized: 1b,
             WasModded: 0b,
             allowCommands: 1b,
-            DataVersion: 5023,
+            DataVersion: 5141,
             DataPacks: {
                 Enabled: ["vanilla"],
                 Disabled: ["minecart_improvements", "redstone_experiments", "trade_rebalance"]

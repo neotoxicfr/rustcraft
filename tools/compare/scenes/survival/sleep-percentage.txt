@@ -1,0 +1,16 @@
+# More sleepers asked for than there are players: no morning; then none asked for.
+region 4 -61 4 12 -54 14
+gamerule players_sleeping_percentage 101
+setblock 8 -60 10 minecraft:red_bed[part=foot,facing=south]
+setblock 8 -60 11 minecraft:red_bed[part=head,facing=south]
+tick 1
+gamerule advance_time true
+time set 14000
+tick 1
+client click 8 -60 11 up main
+tick 130
+client wake
+tick 5
+gamerule players_sleeping_percentage 0
+client click 8 -60 11 up main
+tick 130

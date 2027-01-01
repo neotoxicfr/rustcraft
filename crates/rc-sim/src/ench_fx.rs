@@ -24,6 +24,7 @@ use crate::projectiles::ench::level_value;
 use crate::projectiles::{PKind, Proj};
 use crate::randsrc::Rand;
 use crate::server::Server;
+use crate::sound_word::sound_word;
 
 /// One side of a hit: the current player, a mob or a minecart held outside its list by the caller,
 /// or another entity designated by its identifier and position: another local-network player
@@ -812,6 +813,7 @@ impl Server {
                     Some(Side::Other(e, from)) => self.player_hurt_by_gear_of(*e, *from, &ty, dmg),
                     _ => {
                         let kb = src_pos.map(|p| (p[0] - self.pos[0], p[2] - self.pos[2]));
+                        self.prog.dmg_src.cause = self.id_of(src_ent);
                         self.player_hurt_kb(&ty, dmg, kb);
                     }
                 }
@@ -838,6 +840,7 @@ impl Server {
                 let hurt = self.on_player_by_id(id, |sv| {
                     let dmg = sv.life.rng.next_float() * (hi - lo) + lo;
                     let Some(a) = &author else {
+                        sv.prog.dmg_src.cause = Some(id);
                         sv.player_hurt_kb(&ty, dmg, None);
                         return None;
                     };
@@ -871,7 +874,7 @@ impl Server {
             return;
         }
         let Some(dmg) = self.mob_damage_on_player(ty, dmg) else { return };
-        self.prog.dmg_src = Self::gear_damage_source(from);
+        self.prog.dmg_src = crate::item_use::DmgSrc { cause: Some(self.ent_id(e)), ..Self::gear_damage_source(from) };
         self.prog.attacker_player = Some((self.ent_display(e), None));
         self.player_hurt_kb(ty, dmg, Some((from[0] - self.pos[0], from[2] - self.pos[2])));
         self.prog.attacker_player = None;
@@ -942,10 +945,10 @@ impl Server {
         let center = [p[0] + off(0), p[1] + off(1), p[2] + off(2)];
         let radius = level_value(&e["radius"], lvl).max(0.0);
         let kb = e.get("knockback_multiplier").map_or(1.0, |v| f64::from(level_value(v, lvl)));
-        let sound = match &e["sound"] {
-            Value::String(s) => crate::commands::args::id(s),
-            o => crate::commands::args::id(o["sound_id"].as_str().unwrap_or("")),
-        };
+        // Sound and particles are optional since 26.4.1.
+        let sound = sound_word(&e["sound"]).unwrap_or_default();
+        let particle = &e[if radius >= 2.0 { "large_particle" } else { "small_particle" }]["type"];
+        self.proj.burst_particle_next = Some(particle.as_str().map(|name| crate::resource_id::full_id(name).into_owned()));
         let mut held: Vec<&mut Mob> = Vec::new();
         if let Side::Mob(m) = &mut hit.victim {
             held.push(m);
@@ -962,13 +965,9 @@ impl Server {
     /// `play_sound` at `at`, by the target (not silent): sound of the level, volume and pitch drawn on
     /// its random, its sound category.
     fn fx_sound(&mut self, hit: &mut Hit<'_>, e: &Value, lvl: i32, target: Role, at: [f64; 3]) {
-        let list: Vec<String> = match &e["sound"] {
-            Value::String(s) => vec![crate::commands::args::id(s)],
-            Value::Array(a) => a
-                .iter()
-                .filter_map(|x| x.as_str().or_else(|| x["sound_id"].as_str()).map(crate::commands::args::id))
-                .collect(),
-            o => o["sound_id"].as_str().map(crate::commands::args::id).into_iter().collect(),
+        let list: Vec<_> = match &e["sound"] {
+            Value::Array(a) => a.iter().filter_map(sound_word).collect(),
+            one => sound_word(one).into_iter().collect(),
         };
         if list.is_empty() {
             return;

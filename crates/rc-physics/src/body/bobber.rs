@@ -16,14 +16,36 @@ pub enum BobberState {
     Bobbing,
 }
 
-/// Own state of the bobber kept from one tick to the next: its state and the "synchronised" randomness (same
-/// seed on both sides: low bits of the UUID mixed with the tick's game time).
+/// The "synchronised" randomness of an entity: seeded anew just before use on both sides, by the low
+/// bits of its UUID mixed with the tick's game time.
+#[derive(Debug, Clone)]
+pub struct SyncedRandom(i64);
+
+impl Default for SyncedRandom {
+    fn default() -> Self {
+        SyncedRandom::new(0)
+    }
+}
+
+impl SyncedRandom {
+    pub fn new(seed: i64) -> Self {
+        SyncedRandom((seed ^ MULT) & MASK)
+    }
+
+    pub fn next_float(&mut self) -> f32 {
+        self.0 = (self.0.wrapping_mul(MULT).wrapping_add(0xB)) & MASK;
+        (self.0 >> (48 - 24)) as f32 / (1 << 24) as f32
+    }
+}
+
+/// Own state of the bobber kept from one tick to the next: its state and its synchronised
+/// randomness, seeded at each tick of a bite spent in water.
 #[derive(Debug, Clone, Default)]
 pub struct Bobber {
     pub state: BobberState,
     /// Bite seen at the previous tick (the dive starts when it turns true).
     pub biting: bool,
-    rng: i64,
+    rng: SyncedRandom,
 }
 
 /// Data of a tick: hooked entity (feet of the hook, already at 0.8 of its height) if
@@ -41,19 +63,10 @@ const MULT: i64 = 0x5_DEEC_E66D;
 const MASK: i64 = (1 << 48) - 1;
 
 impl Bobber {
-    pub(crate) fn reseed(&mut self, seed: i64) {
-        self.rng = (seed ^ MULT) & MASK;
-    }
-
-    fn next_float(&mut self) -> f32 {
-        self.rng = (self.rng.wrapping_mul(MULT).wrapping_add(0xB)) & MASK;
-        (self.rng >> (48 - 24)) as f32 / (1 << 24) as f32
-    }
-
     /// Bite received (data 9 set to true): diving vertical speed drawn from the synchronised
-    /// randomness, in the state the last tick left it.
+    /// randomness, in the state its last use left it.
     pub fn bite_velocity(&mut self) -> f64 {
-        let r = self.next_float();
+        let r = self.rng.next_float();
         f64::from(-0.4f32 * (0.6 + r * (1.0 - 0.6)))
     }
 }
@@ -62,7 +75,6 @@ impl Body {
     /// Client tick of the bobber (without the rotation, done by the caller).
     pub fn tick_bobber(&mut self, w: &dyn World, t: &Tables, b: &mut Bobber, inp: &BobberTick) {
         const G: f32 = 0.03;
-        b.reseed(inp.seed);
         self.old = self.pos;
         // Tick base: fluids touched and push of the currents.
         self.update_fluids(w, t);
@@ -116,7 +128,8 @@ impl Body {
                 }
                 self.vel = [v[0] * 0.9, v[1] - force * f(inp.rand) * 0.2, v[2] * 0.9];
                 if in_water && inp.biting {
-                    let (a, c) = (b.next_float(), b.next_float());
+                    b.rng = SyncedRandom::new(inp.seed);
+                    let (a, c) = (b.rng.next_float(), b.rng.next_float());
                     self.vel[1] += -0.1 * f(a) * f(c);
                 }
             }

@@ -4,7 +4,7 @@
 
 use super::tests_g2f03::{Kit, kit};
 use super::*;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 #[test]
 fn piglins_shake_where_the_world_zombifies_them() {

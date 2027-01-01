@@ -1,0 +1,2 @@
+{DataVersion: 5023, Inventory: [{Slot: 0b, id: "minecraft:iron_boots", count: 1, components: {"minecraft:equippable": {slot: "feet"}}}],
+    equipment: {feet: {id: "minecraft:iron_boots", count: 1, components: {"minecraft:equippable": {slot: "feet"}}}}, EnderItems: [{Slot: 0b, id: "minecraft:apple", count: 1, components: {"minecraft:consumable": {}}}]}

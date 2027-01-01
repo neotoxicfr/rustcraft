@@ -325,7 +325,7 @@ impl Server {
         facing: LoadedFacing,
         riders: &mut Vec<Mob>,
     ) -> Mob {
-        let mut m = self.new_mob(kind, pos, 0.0);
+        let mut m = self.new_mob_facing_south(kind, pos);
         let mut full = n.clone();
         let passengers = crate::mobs::mounts::riding::take_passengers(&mut full);
         crate::nbtio::set(&mut full, "id", Nbt::String(ty.to_owned()));
@@ -514,63 +514,81 @@ impl Server {
                     )
                 }
                 Some(ef) => {
-                    let id = args::id(&ef);
+                    let effects = self.effects_named(&ef)?;
                     for e in targets {
-                        if self.ent_is_living(e) {
-                            let r = self.take_effect(e, Some(&id));
-                            t.track(self.touched(e), i32::from(r));
-                        }
+                        let living = self.ent_is_living(e);
+                        let taken = effects.iter().filter(|id| living && self.take_effect(e, Some(id))).count();
+                        t.track(self.touched(e), taken as i32);
                     }
+                    if t.total == 0 {
+                        return Err(Fail(match t.pick(true) {
+                            (Some(only), _) => {
+                                tr!("commands.effect.clear.specific.failed.single", self.touched_name(only))
+                            }
+                            (None, n) => tr!("commands.effect.clear.specific.failed.multiple", n),
+                        }));
+                    }
+                    let taken = t.total;
                     self.track_feedback(
                         s,
                         &t,
                         false,
-                        Some(Fail(tr!("commands.effect.clear.specific.failed"))),
-                        |sv, n| {
-                            tr!("commands.effect.clear.specific.success.single", effect_name(&id), sv.touched_name(n))
-                        },
-                        |c| tr!("commands.effect.clear.specific.success.multiple", effect_name(&id), c),
+                        None,
+                        |sv, n| tr!("commands.effect.clear.specific.success.single", taken, sv.touched_name(n)),
+                        |c| tr!("commands.effect.clear.specific.success.multiple", taken, c),
                     )
                 }
             }
         } else {
-            let id = args::id(&p.arg(seg, "effect").unwrap_or_default());
+            let effects = self.effects_named(&p.arg(seg, "effect").unwrap_or_default())?;
             let infinite = w.contains(&"infinite");
             let secs: Option<i32> =
                 if infinite { Some(-1) } else { p.arg(seg, "seconds").and_then(|v| v.parse().ok()) };
-            let duration = match secs {
-                Some(v) if instant(&id) => v,
+            let duration = |id: &str| match secs {
+                Some(v) if instant(id) => v,
                 Some(-1) => -1,
                 Some(v) => v * 20,
-                None => {
-                    if instant(&id) {
-                        1
-                    } else {
-                        600
-                    }
-                }
+                None if instant(id) => 1,
+                None => 600,
             };
             let amplifier: i32 = p.arg(seg, "amplifier").and_then(|v| v.parse().ok()).unwrap_or(0);
             let hide = p.arg(seg, "hideParticles").as_deref() == Some("true");
             for e in targets {
-                if !self.ent_is_living(e) {
-                    continue;
+                let mut added = 0;
+                if self.ent_is_living(e) {
+                    for id in &effects {
+                        // The game ties the icon to the particles: hidden particles hide the icon too.
+                        let inst = Inst { visible: !hide, icon: !hide, ..Inst::new(id, duration(id), amplifier) };
+                        added += i32::from(self.give_effect(e, inst, s.entity));
+                    }
                 }
-                // The game ties the icon to the particles: hidden particles hide the icon too.
-                let inst = Inst { visible: !hide, icon: !hide, ..Inst::new(&id, duration, amplifier) };
-                let r = self.give_effect(e, inst, s.entity);
-                t.track(self.touched(e), i32::from(r));
+                t.track(self.touched(e), added);
             }
-            let d = duration / 20;
+            if t.total == 0 {
+                return Err(Fail(match t.pick(true) {
+                    (Some(only), _) => {
+                        tr!("commands.effect.give.failed.single", effects.len(), self.touched_name(only))
+                    }
+                    (None, n) => tr!("commands.effect.give.failed.multiple", effects.len(), n),
+                }));
+            }
+            let added = t.total;
             self.track_feedback(
                 s,
                 &t,
                 false,
-                Some(Fail(tr!("commands.effect.give.failed"))),
-                |sv, n| tr!("commands.effect.give.success.single", effect_name(&id), sv.touched_name(n), d),
-                |c| tr!("commands.effect.give.success.multiple", effect_name(&id), c, d),
+                None,
+                |sv, n| tr!("commands.effect.give.success.single", added, sv.touched_name(n)),
+                |c| tr!("commands.effect.give.success.multiple", added, c),
             )
         }
+    }
+
+    /// The effects an `effect` argument names: one, or those of a tag in its order.
+    fn effects_named(&self, text: &str) -> Result<Vec<String>, Fail> {
+        let Some(tag) = text.strip_prefix('#') else { return Ok(vec![args::id(text)]) };
+        let members = self.cmd.data.tag_members("minecraft:mob_effect", &args::id(tag)).to_vec();
+        if members.is_empty() { Err(Fail(tr!("commands.effect.no_effects"))) } else { Ok(members) }
     }
 
     fn cmd_enchant(&mut self, s: &Src, p: &Parsed, seg: &Seg) -> R {
@@ -675,7 +693,11 @@ impl Server {
             Some(t) => Some(self.arg_entity(s, &t, false)?),
             None => direct,
         };
+        // What the clients are told of the source is what the command names, whatever the type.
+        let id = |x: Option<E>| x.map(|x| self.ent_id(x));
+        self.proj.command_source = Some((id(causing), id(direct), at));
         let ok = self.damage_with_source(e, &ty, amount, direct, causing, at);
+        self.proj.command_source = None;
         if !ok {
             return Err(Fail(tr!("commands.damage.invulnerable")));
         }
@@ -706,11 +728,16 @@ impl Server {
         }
         // Position of the source: given, otherwise that of the direct entity.
         let src = at.or_else(|| direct.map(|d| self.e_pos(d)));
+        // A projectile pushes along its flight, wherever it is (but a potion and a rocket).
+        let flight = direct.and_then(|d| if let E::Other(i) = d { self.projectile_push(i) } else { None });
         let by = match causing {
             Some(E::Player) => Some(Ent::Player),
             Some(E::Mob(i)) => Some(Ent::Mob(i)),
             _ => None,
         };
+        // Neither a player nor a mob behind it: the thing named in the command, itself its author.
+        let thing = causing.or(direct).filter(|c| matches!(c, E::Item(_) | E::Orb(_) | E::Other(_)));
+        let thing = thing.filter(|_| matches!(e, E::Player | E::Mob(_))).map(|c| self.thing_of_command(c));
         let take = |s: &mut Self, i: i32| {
             let k = s.mobs.index_of(i)?;
             s.mobs.list.take(k).map(|m| (k, m))
@@ -721,7 +748,7 @@ impl Server {
                 self.on_player(e, |sv| sv.damage_with_source(E::Player, ty, amount, direct, causing, at)).unwrap_or(false)
             }
             E::Player => {
-                let dir = src.map_or((0.0, 0.0), |p| (p[0] - self.pos[0], p[2] - self.pos[2]));
+                let dir = crate::mobs::combat::hurt_knockback_dir(flight, src, self.pos);
                 // The attacking mob lives in the command's world: taken out of its list there.
                 if let Some(Ent::Mob(i)) = by
                     && let Some((k, m)) = take(self, i)
@@ -732,12 +759,14 @@ impl Server {
                 }
                 // A player author (this player itself or another one): named and remembered.
                 let author = causing.and_then(|c| self.player_author(c));
-                self.hurt_player_from_command(|sv| sv.command_hurt_by(ty, amount, author.as_ref(), dir))
+                self.with_thing_named(thing, |s| {
+                    s.hurt_player_from_command(|sv| sv.command_hurt_by(ty, amount, author.as_ref(), dir))
+                })
             }
             E::Mob(i) => {
                 let Some((k, mut m)) = take(self, i) else { return false };
                 self.mobs.rec.direct_source = by.map(|_| direct == causing);
-                let r = self.mob_hurt(&mut m, ty, amount, by, src);
+                let r = self.with_thing_named(thing, |s| s.mob_hurt_dir(&mut m, ty, amount, by, src, flight));
                 self.mobs.rec.direct_source = None;
                 self.mobs.list.put(k, m);
                 r
@@ -783,14 +812,7 @@ impl Server {
         if let Some(a) = author {
             return self.player_hurt_by_author(a, ty, amount, Some(dir));
         }
-        let full = self.life.vit.cooldown <= 10 || self.dmg_tag(ty, "minecraft:bypasses_cooldown");
-        let at = self.pos;
-        let hurt = self.hurt(ty, amount);
-        if hurt && full && !self.dmg_tag(ty, "minecraft:no_knockback") {
-            let (xd, zd) = self.knockback_once_up(Some(dir), at, false);
-            self.player_knockback(0.4, xd, zd);
-        }
-        hurt
+        self.player_hurt_kb(ty, amount, Some(dir))
     }
 
     /// `tick query|rate|freeze|unfreeze|step|sprint`.
@@ -833,7 +855,7 @@ impl Server {
                 let freeze = f == "freeze";
                 if freeze {
                     if let Some(rep) = self.cmd.ticking.stop_sprinting() {
-                        self.sprint_finished(&rep);
+                        self.sprint_finished(&rep, Some(s));
                     }
                     if self.cmd.ticking.stop_stepping() {
                         self.send_ticking_step();
@@ -867,7 +889,7 @@ impl Server {
                     let Some(rep) = self.cmd.ticking.stop_sprinting() else {
                         return Err(Fail(tr!("commands.tick.sprint.stop.fail")));
                     };
-                    self.sprint_finished(&rep);
+                    self.sprint_finished(&rep, Some(s));
                     self.ok_with(s, |_| tr!("commands.tick.sprint.stop.success"));
                     return Ok(1);
                 }
@@ -895,12 +917,17 @@ impl Server {
         let _ = self.send(Event::TickingStep(self.cmd.ticking.step()));
     }
 
-    /// End of a sprint: report to the operators (source "Server", grey italic), previous freeze
-    /// restored and announced.
-    pub(crate) fn sprint_finished(&mut self, rep: &crate::tickrate::SprintReport) {
+    /// End of a sprint: report to the one who stopped it (`by`; at its term, the source "Server") and
+    /// to the operators (grey italic), previous freeze restored and announced.
+    pub(crate) fn sprint_finished(&mut self, rep: &crate::tickrate::SprintReport, by: Option<&Src>) {
         let msg = tr!("commands.tick.sprint.report", rep.ticks_per_second, rep.ms_per_tick.clone());
-        let src = self.server_reply_source();
-        self.ok(&src, msg);
+        match by {
+            Some(by) => self.ok(by, msg),
+            None => {
+                let src = self.server_reply_source();
+                self.ok(&src, msg);
+            }
+        }
         self.on_tick_rate_changed();
         self.send_ticking_state();
     }
@@ -911,11 +938,6 @@ fn to_e(e: Ent) -> E {
         Ent::Player => E::Player,
         Ent::Mob(i) => E::Mob(i),
     }
-}
-
-/// Translated name of an effect.
-pub fn effect_name(id: &str) -> Component {
-    tr!(&format!("effect.{}", id.replace(':', ".")))
 }
 
 /// Full name of an enchantment: level in Roman numerals
@@ -1237,7 +1259,7 @@ mod debug_tests {
         std::fs::rename(&copy, &dir).unwrap();
         let pack = dir.join("datapacks").join("t");
         std::fs::create_dir_all(pack.join("data/t/function")).unwrap();
-        std::fs::write(pack.join("pack.mcmeta"), r#"{"pack":{"pack_format":121,"description":"t"}}"#).unwrap();
+        std::fs::write(pack.join("pack.mcmeta"), r#"{"pack":{"pack_format":129,"description":"t"}}"#).unwrap();
         std::fs::write(
             pack.join("data/t/function/f.mcfunction"),
             "# comment\nscoreboard objectives add dbg dummy\nscoreboard players set #a dbg 7\nkill @e[tag=nobody]\nexecute as @e[type=player] run kill @e[tag=nobody]\n",
@@ -1250,7 +1272,7 @@ mod debug_tests {
             world: dir.clone(),
             name: "S2V5".into(),
             uuid,
-            info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+            info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
             sim_distance: 12,
             packs: Default::default(),
         };
@@ -1364,13 +1386,13 @@ mod summon_and_trace_tests {
     use crate::blocks::probe::Probe;
     use crate::newworld::{NewWorld, Preset, create_world};
 
-    const PACK_META: &str = r#"{"pack":{"description":"trace","min_format":121,"max_format":121}}"#;
+    const PACK_META: &str = r#"{"pack":{"description":"trace","min_format":129,"max_format":129}}"#;
 
     /// Flat world opened from `<game>/saves/world` (the trace goes to `<game>/debug`), with the
     /// function `t:f` that sets `#ran` on the objective `t`. Returns the game folder too.
     fn open(tag: &str) -> (Probe, std::path::PathBuf) {
-        let data = Arc::new(rc_testdata::version_data().expect("summon and trace tests: 26.3 data cache missing"));
-        assert!(crate::registries::client_jar(&data).is_some(), "summon and trace tests: 26.3 client jar missing");
+        let data = Arc::new(rc_testdata::version_data().expect("summon and trace tests: game data cache missing"));
+        assert!(crate::registries::client_jar(&data).is_some(), "summon and trace tests: client jar missing");
         let game =
             rc_testdata::scratch(std::env::temp_dir().join(format!("rc-summon-trace-{tag}-{}", std::process::id())));
         let world = game.join("saves").join("world");

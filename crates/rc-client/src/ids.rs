@@ -23,10 +23,12 @@ ids! {
     intention = Handshake ToServer "intention";
     hello = Login ToServer "hello";
     login_acknowledged = Login ToServer "login_acknowledged";
-    login_compression = Login ToClient "login_compression";
+    login_setup_compression = Login ToClient "setup_compression";
+    login_apply_options = Login ToClient "apply_options";
+    login_options_applied = Login ToServer "options_applied";
     login_finished = Login ToClient "login_finished";
     login_disconnect = Login ToClient "login_disconnect";
-    login_encryption_request = Login ToClient "hello";
+    login_encryption_request = Login ToClient "key";
     login_key = Login ToServer "key";
 
     cfg_client_information = Configuration ToServer "client_information";
@@ -44,6 +46,7 @@ ids! {
     cfg_disconnect = Configuration ToClient "disconnect";
     cfg_update_tags = Configuration ToClient "update_tags";
     cfg_custom_payload = Configuration ToClient "custom_payload";
+    cfg_commands = Configuration ToClient "commands";
 
     login = Play ToClient "login";
     respawn = Play ToClient "respawn";
@@ -118,6 +121,7 @@ ids! {
     entity_position_sync = Play ToClient "entity_position_sync";
     rotate_head = Play ToClient "rotate_head";
     set_entity_motion = Play ToClient "set_entity_motion";
+    add_entity_motion = Play ToClient "add_entity_motion";
     set_entity_data = Play ToClient "set_entity_data";
     set_equipment = Play ToClient "set_equipment";
     entity_event = Play ToClient "entity_event";

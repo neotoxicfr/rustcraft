@@ -13,7 +13,7 @@ use crate::nbtio::{int, list};
 use crate::states::States;
 
 /// Data version of 26.3.
-pub const DATA_VERSION: i32 = 5023;
+pub use rc_data::game::DATA_VERSION;
 
 /// Height maps: disk name ↔ network identifier.
 pub const HEIGHTMAPS: [(&str, i32); 6] = [
@@ -136,6 +136,8 @@ pub enum Skip {
     NotFull(String),
     OldVersion(i64),
     Corrupt(String),
+    /// The disk did not give a chunk beside it, which its conversion needs: a later read may.
+    BesideUnread(crate::region::Unreadable),
 }
 
 impl std::fmt::Display for Skip {
@@ -144,6 +146,7 @@ impl std::fmt::Display for Skip {
             Skip::NotFull(s) => write!(f, "status '{s}'"),
             Skip::OldVersion(v) => write!(f, "data version {v}"),
             Skip::Corrupt(e) => write!(f, "corrupt: {e}"),
+            Skip::BesideUnread(e) => write!(f, "chunk beside it: {e}"),
         }
     }
 }
@@ -383,7 +386,7 @@ pub(crate) fn count_non_empty_with(blocks: &Container, states: &States, by_histo
 
 /// Memory container → disk `{ palette, data? }` (§ 4.3): palette recompacted in order
 /// of first appearance, width according to the disk rules.
-fn encode_container(c: &Container, entries: usize, blocks: bool, entry: impl Fn(u32) -> Nbt) -> Nbt {
+pub(crate) fn encode_container(c: &Container, entries: usize, blocks: bool, entry: impl Fn(u32) -> Nbt) -> Nbt {
     if disk_remap() {
         encode_container_remap(c, entries, blocks, entry)
     } else {
@@ -948,7 +951,7 @@ pub fn upgrade(root: &mut Nbt, dimension: &str, generator: Option<&str>) -> Resu
 
 /// First version whose chunks say themselves that their terrain is an older one (`blending_data`):
 /// the conversion marks every chunk made before.
-const OLD_TERRAIN_MARKED: i32 = 4997;
+const OLD_TERRAIN_MARKED: i32 = 5122;
 
 /// Can the chunk with these bytes (NBT) hold the terrain of an older version, or a part still to be
 /// made under it? Decided without parsing it.
@@ -956,7 +959,7 @@ pub(crate) fn may_be_old(bytes: &[u8]) -> bool {
     let version = find(bytes, b"\x03\x00\x0bDataVersion").and_then(|at| bytes.get(at + 14..at + 18)?.try_into().ok());
     version.is_none_or(|v| i32::from_be_bytes(v) < OLD_TERRAIN_MARKED)
         || find(bytes, b"blending_data").is_some()
-        || find(bytes, b"below_zero_retrogen").is_some()
+        || find(bytes, b"retrogen").is_some()
 }
 
 /// Do these bytes (NBT) of a chunk hold a structure start? Decided without parsing them.
@@ -1026,7 +1029,7 @@ fn settle_sections(root: &mut Nbt) -> Result<(), Skip> {
         let Nbt::Compound(fields) = s else { continue };
         let mut wrong_size = false;
         fields.retain(|(key, v)| match key.as_str() {
-            "block_states" | "biomes" => matches!(v, Nbt::Compound(_)),
+            "block_states" | "biomes" | "noise_biomes" => matches!(v, Nbt::Compound(_)),
             "BlockLight" | "SkyLight" => {
                 wrong_size |= matches!(v, Nbt::ByteArray(b) if b.len() != LIGHT_BYTES);
                 matches!(v, Nbt::ByteArray(_))
@@ -1075,50 +1078,6 @@ pub(crate) fn settle_at(root: &mut Nbt, (x, z): (i32, i32)) -> Option<(i32, i32)
     Some(stored)
 }
 
-/// Biome (registry index) of cell `cell` of section `section_y` in the compound of a chunk as
-/// saved, the same answer as a full [`parse`] read there, without converting the chunk: the
-/// status and version are checked like a full read, then only that section's biome
-/// container is resolved (the last section at that height, like the full read; a missing one
-/// holds the default biome). `None` where the full read would skip the chunk: every section is
-/// checked as the full read checks it, without resolving any palette.
-pub(crate) fn saved_biome_cell(
-    mut root: Nbt,
-    section_y: i32,
-    cell: usize,
-    states: &States,
-    h: Height,
-    dimension: &str,
-    generator: Option<&str>,
-) -> Option<u32> {
-    // Converted first when older, as the full read does.
-    upgrade(&mut root, dimension, generator).ok()?;
-    let status = root.get("Status").and_then(Nbt::as_str).unwrap_or("");
-    if status.strip_prefix("minecraft:").unwrap_or(status) != "full" {
-        return None;
-    }
-    let Some(Nbt::List(sections)) = crate::nbtio::get_mut(&mut root, "sections") else {
-        return Some(states.default_biome);
-    };
-    if !sections.iter_mut().all(|s| section_read_would_succeed(s, h)) {
-        return None;
-    }
-    // The full read takes `Y` cut to 32 bits, and the last section at a height wins.
-    let Some(section) = sections.iter_mut().rev().find(|s| int(s, "Y").map(|y| y as i32) == Some(section_y)) else {
-        return Some(states.default_biome);
-    };
-    let biomes = read_disk_container(
-        crate::nbtio::get_mut(section, "biomes"),
-        SECTION_BIOMES,
-        false,
-        states.default_biome,
-        |e| e.as_str().and_then(|n| states.biomes.get(n).copied()),
-        &mut false,
-        Words::Copied,
-    )
-    .ok()?;
-    Some(biomes.get(cell))
-}
-
 /// Whether the sections of the chunk `root`, at the current data version, can all be read. One that
 /// cannot costs the whole chunk, what it recorded of its structures included: the game goes on as if
 /// it had never been saved.
@@ -1147,6 +1106,7 @@ fn section_read_would_succeed(s: &mut Nbt, h: Height) -> bool {
     }
     container_read_would_succeed(crate::nbtio::get_mut(s, "block_states"), SECTION_BLOCKS, true)
         && container_read_would_succeed(crate::nbtio::get_mut(s, "biomes"), SECTION_BIOMES, false)
+        && container_read_would_succeed(crate::nbtio::get_mut(s, "noise_biomes"), 64, false)
 }
 
 /// Whether the full read accepts this container: its shape, and every packed index inside the
@@ -1315,7 +1275,7 @@ pub(crate) fn parse_with(
     if version < i64::from(DATA_VERSION) {
         return Err(Skip::OldVersion(version));
     }
-    let status = root.get("Status").and_then(Nbt::as_str).unwrap_or("");
+    let status = root.get("status").and_then(Nbt::as_str).unwrap_or("");
     if status.strip_prefix("minecraft:").unwrap_or(status) != "full" {
         return Err(Skip::NotFull(status.to_owned()));
     }
@@ -1398,115 +1358,6 @@ mod light_layer_tests {
 }
 
 #[cfg(test)]
-mod saved_biome_cell_tests {
-    use super::*;
-
-    const H: Height = Height { min_y: -64, sections: 24 };
-
-    fn text(s: &str) -> Nbt {
-        Nbt::String(s.into())
-    }
-
-    fn section(y: i8, biomes: Nbt) -> Nbt {
-        Nbt::Compound(vec![("Y".into(), Nbt::Byte(y)), ("biomes".into(), biomes)])
-    }
-
-    fn single(name: &str) -> Nbt {
-        Nbt::Compound(vec![("palette".into(), Nbt::List(vec![text(name)]))])
-    }
-
-    /// Two biomes, one bit per cell: the cells whose bit is set in `pattern` hold the second.
-    fn two_biomes(first: &str, second: &str, pattern: i64) -> Nbt {
-        Nbt::Compound(vec![
-            ("palette".into(), Nbt::List(vec![text(first), text(second)])),
-            ("data".into(), Nbt::LongArray(vec![pattern])),
-        ])
-    }
-
-    fn chunk_root(status: &str, sections: Vec<Nbt>) -> Nbt {
-        Nbt::Compound(vec![
-            ("Status".into(), text(status)),
-            ("DataVersion".into(), Nbt::Int(DATA_VERSION)),
-            ("xPos".into(), Nbt::Int(3)),
-            ("zPos".into(), Nbt::Int(-2)),
-            ("sections".into(), Nbt::List(sections)),
-        ])
-    }
-
-    /// The cell as the whole chunk read and converted gives it.
-    fn whole_read(root: &Nbt, data: &VersionData, states: &States, section_y: i32, cell: usize) -> Option<u32> {
-        let mut root = root.clone();
-        upgrade(&mut root, "minecraft:overworld", None).ok()?;
-        let chunk = parse(root, data, states, H).ok()?;
-        Some(chunk.sections[(section_y - H.min_section()) as usize].biomes.get(cell))
-    }
-
-    /// Every cell of every height reads the same alone as from the whole chunk: packed and single
-    /// containers, two sections at one height (the last wins), a missing section, an unknown biome,
-    /// an unfinished chunk, a broken container, another chunk's position.
-    #[test]
-    fn a_cell_read_alone_matches_the_whole_chunk() {
-        let Some(data) = rc_testdata::version_data() else { return };
-        let biomes = ["minecraft:plains", "minecraft:desert", "minecraft:forest"].map(String::from).to_vec();
-        let states = States::new(&data, biomes);
-        let broken = Nbt::Compound(vec![
-            ("palette".into(), Nbt::List(vec![text("minecraft:plains"), text("minecraft:desert")])),
-            ("data".into(), Nbt::LongArray(vec![0, 0])),
-        ]);
-        let sections = vec![
-            section(-4, single("minecraft:desert")),
-            section(0, two_biomes("minecraft:plains", "minecraft:desert", 0x5a5a_0f0f_3c3c_ff00)),
-            section(1, single("minecraft:desert")),
-            section(1, single("minecraft:forest")),
-            section(3, single("minecraft:unknown_biome")),
-        ];
-        // Faults elsewhere than the cell read: they make the full read skip the whole chunk.
-        let with = |fault: Nbt| {
-            let mut faulty = sections.clone();
-            faulty.push(fault);
-            chunk_root("minecraft:full", faulty)
-        };
-        let block = |name: &str| Nbt::Compound(vec![("Name".into(), text(name))]);
-        let mut words = vec![0i64; 256];
-        words[100] = 0xf; // index 15 of a palette of three
-        let index_outside = Nbt::Compound(vec![
-            (
-                "palette".into(),
-                Nbt::List(vec![block("minecraft:stone"), block("minecraft:dirt"), block("minecraft:air")]),
-            ),
-            ("data".into(), Nbt::LongArray(words)),
-        ]);
-        let cases = [
-            ("complete", chunk_root("minecraft:full", sections.clone())),
-            ("unfinished", chunk_root("minecraft:features", sections.clone())),
-            ("broken biome container", with(section(0, broken.clone()))),
-            ("section without Y", with(Nbt::Compound(vec![("biomes".into(), single("minecraft:desert"))]))),
-            (
-                "light of a wrong size",
-                with(Nbt::Compound(vec![("Y".into(), Nbt::Byte(5)), ("SkyLight".into(), Nbt::ByteArray(vec![0; 10]))])),
-            ),
-            (
-                "block index outside the palette",
-                with(Nbt::Compound(vec![("Y".into(), Nbt::Byte(6)), ("block_states".into(), index_outside)])),
-            ),
-        ];
-        let mut answers = std::collections::BTreeSet::new();
-        for (label, root) in cases {
-            for section_y in H.min_section()..H.min_section() + H.sections as i32 {
-                for cell in 0..SECTION_BIOMES {
-                    let alone = saved_biome_cell(root.clone(), section_y, cell, &states, H, "minecraft:overworld", None);
-                    let whole = whole_read(&root, &data, &states, section_y, cell);
-                    assert_eq!(alone, whole, "{label}, section {section_y}, cell {cell}");
-                    answers.insert(alone);
-                }
-            }
-        }
-        assert!(answers.len() >= 4, "several biomes and no answer: {answers:?}");
-        assert!(saved_biome_cell(with(section(0, broken.clone())), -4, 0, &states, H, "minecraft:overworld", None).is_none(), "skipped");
-    }
-}
-
-#[cfg(test)]
 mod heightmap_tests {
     use super::*;
     use crate::states::States;
@@ -1562,7 +1413,7 @@ mod heightmap_tests {
             heightmaps: Vec::new(),
             block_entities: Vec::new(),
             inhabited_time: 0,
-            root: Nbt::Compound(vec![("Status".into(), Nbt::String("minecraft:full".into()))]),
+            root: Nbt::Compound(vec![("status".into(), Nbt::String("minecraft:full".into()))]),
             disk_sections: Vec::new(),
             lossy: false,
             changed: vec![false; H.sections],

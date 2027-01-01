@@ -87,7 +87,7 @@ impl Furnace {
         let mut used = BTreeMap::new();
         if let Some(Nbt::Compound(f)) = be.get("RecipesUsed") {
             for (k, v) in f {
-                used.insert(k.clone(), v.as_i64().unwrap_or(0) as i32);
+                used.insert(crate::resource_id::full_id(k).into_owned(), v.as_i64().unwrap_or(0) as i32);
             }
         }
         Furnace {
@@ -310,7 +310,16 @@ impl Server {
                         (m, pair_title)
                     }
                     None => {
-                        (Menu::container(window, 2, self.container_items(pos, 27), false), title("container.chest"))
+                        // Above a jukebox: the same slots, and the place of the disc played last.
+                        let below = crate::blocks::below(pos);
+                        let on_jukebox = self.view().kind(self.get(below)) == crate::blocks::table::Kind::Jukebox
+                            && self.block_entity(below).is_some();
+                        let menu_type = if on_jukebox { crate::blocks::jukebox::MENU_TYPE } else { 2 };
+                        let mut m = Menu::container(window, menu_type, self.container_items(pos, 27), false);
+                        if on_jukebox {
+                            m.set_data(vec![self.jukebox_playlist_position(below)]);
+                        }
+                        (m, title("container.chest"))
                     }
                 }
             }
@@ -323,13 +332,13 @@ impl Server {
                 (m, title("container.enderchest"))
             }
             s if s.ends_with("shulker_box") => {
-                (Menu::container(window, 20, self.container_items(pos, 27), true), title("container.shulkerBox"))
+                (Menu::container(window, 21, self.container_items(pos, 27), true), title("container.shulkerBox"))
             }
             "dispenser" => {
                 (Menu::container(window, 6, self.container_items(pos, 9), false), title("container.dispenser"))
             }
             "dropper" => (Menu::container(window, 6, self.container_items(pos, 9), false), title("container.dropper")),
-            "hopper" => (Menu::container(window, 16, self.container_items(pos, 5), false), title("container.hopper")),
+            "hopper" => (Menu::container(window, 17, self.container_items(pos, 5), false), title("container.hopper")),
             "furnace" | "blast_furnace" | "smoker" => {
                 let kind = furnace_kind(&name).unwrap_or(0);
                 self.ensure_furnace(pos, kind);
@@ -790,6 +799,15 @@ impl Server {
                     m.data = b.data().to_vec();
                 }
             }
+            Kind::Container { menu_type: crate::blocks::jukebox::MENU_TYPE, .. } => {
+                let below = crate::blocks::below(p);
+                if self.view().kind(self.get(below)) == crate::blocks::table::Kind::Jukebox {
+                    let at = self.jukebox_playlist_position(below);
+                    if let Some(m) = &mut self.life.menu {
+                        m.data[0] = at;
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -970,28 +988,30 @@ impl Server {
         let Some(f) = self.life.furnaces.get_mut(&p) else { return };
         let used = std::mem::take(&mut f.used);
         f.dirty = true;
-        let mut total = 0;
-        let mut ids = Vec::new();
-        for (id, n) in used {
-            let Some(i) = self.life.recipes.index(&id) else { continue };
-            ids.push(id);
-            if let crate::recipes::Body::Cook(c) = &self.life.recipes.list[i].body {
-                let x = n as f32 * c.xp;
-                let mut reward = x.floor() as i32;
-                let frac = x - x.floor();
-                if frac != 0.0 && self.life.rng.next_float() < frac {
-                    reward += 1;
-                }
-                total += reward;
-            }
-        }
+        let ids = self.pop_cooking_xp(&used, self.pos);
         self.award_recipes(&ids);
         for id in &ids {
             self.trig_recipe_crafted("minecraft:recipe_crafted", id, &held);
         }
-        if total > 0 {
-            self.spawn_orbs(self.pos, total);
+    }
+
+    /// Experience of the recipes cooked in a furnace, thrown at `at`: each recipe on its own rounds its
+    /// total, the fraction being the chance of one more point, then makes its orbs. Gives those known.
+    fn pop_cooking_xp(&mut self, used: &BTreeMap<String, i32>, at: [f64; 3]) -> Vec<String> {
+        let mut ids = Vec::new();
+        for (id, n) in used {
+            let Some(i) = self.life.recipes.index(id) else { continue };
+            ids.push(id.clone());
+            let crate::recipes::Body::Cook(c) = &self.life.recipes.list[i].body else { continue };
+            let x = *n as f32 * c.xp;
+            let mut reward = x.floor() as i32;
+            let frac = x - x.floor();
+            if frac != 0.0 && self.life.rng.next_float() < frac {
+                reward += 1;
+            }
+            self.spawn_orbs(at, reward);
         }
+        ids
     }
 
     /// Furnaces rewritten into their block entity (before saving): the modified ones, and every
@@ -1036,47 +1056,37 @@ impl Server {
 
     /// Block entity removed with its side effects (`set_block` without `SKIP_BE_SIDE_EFFECTS`:
     /// player, explosion, `destroy` modes, mobs): furnace or brewing stand forgotten, container
-    /// contents thrown. The contents are consumed, so a second call does nothing: the player's
-    /// break calls it before its loot (the game throws the contents at the removal, before the
-    /// loot of the block), then the removal finds nothing left.
+    /// contents thrown, and consumed.
     pub(crate) fn container_broken(&mut self, p: [i32; 3]) {
         if self.brewer_broken(p) {
             return; // S7
         }
-        // S7: loot container never opened (not a suspicious block: its loot is not contents).
+        // S7: loot container never opened (not a suspicious block: its loot is not contents). A crafter
+        // does not draw its own there: it stays sealed.
         let lootable = self
             .block_entity(p)
             .and_then(|b| b.get("id"))
             .and_then(Nbt::as_str)
-            .is_some_and(|id| crate::lootchest::loot_size(id).is_some() || id == "minecraft:decorated_pot");
+            .is_some_and(|id| {
+                id != "minecraft:crafter" && crate::lootchest::loot_size(id).is_some() || id == "minecraft:decorated_pot"
+            });
         if lootable {
             self.unpack_loot(p, false);
         }
-        if let Some(f) = self.life.furnaces.remove(&p) {
-            // The stored contents are consumed too: the second call must not throw them again.
+        // A furnace its chunk has not woken yet (no live state) is read from its data.
+        let furnace = self.life.furnaces.remove(&p).or_else(|| {
+            let be = self.block_entity(p)?;
+            Some(Furnace::from_nbt(furnace_kind(be.get("id").and_then(Nbt::as_str)?)?, be))
+        });
+        if let Some(f) = furnace {
+            // The stored contents are consumed too: a second call must not throw them again.
             if let Some(be) = self.be_get_mut(p) {
                 crate::nbtio::remove(be, "Items");
+                crate::nbtio::remove(be, "RecipesUsed");
             }
             let at = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
-            for s in f.items.into_iter().flatten() {
-                self.drop_contents(at, s);
-            }
-            // Experience of the remaining cooked recipes.
-            let mut total = 0.0f32;
-            for (id, n) in &f.used {
-                if let Some(i) = self.life.recipes.index(id)
-                    && let crate::recipes::Body::Cook(c) = &self.life.recipes.list[i].body
-                {
-                    total += *n as f32 * c.xp;
-                }
-            }
-            let mut reward = total.floor() as i32;
-            if total.fract() != 0.0 && self.life.rng.next_float() < total.fract() {
-                reward += 1;
-            }
-            if reward > 0 {
-                self.spawn_orbs([at[0] + 0.5, at[1] + 0.5, at[2] + 0.5], reward);
-            }
+            self.drop_slots(at, f.items.into());
+            self.pop_cooking_xp(&f.used, at.map(|c| c + 0.5));
             return;
         }
         let Some(be) = self.block_entity(p) else { return };
@@ -1084,17 +1094,23 @@ impl Server {
         if id.ends_with("shulker_box") {
             return;
         }
-        let items: Vec<Stack> = list(be.get("Items")).iter().filter_map(Stack::from_nbt).collect();
-        if items.is_empty() {
-            return;
-        }
+        let size = match id {
+            "minecraft:chiseled_bookshelf" => 6,
+            // Not woken yet: `brewer_broken` had nothing to throw.
+            "minecraft:brewing_stand" => 5,
+            "minecraft:campfire" => 4,
+            "minecraft:shelf" => 3,
+            _ => match crate::lootchest::loot_size(id) {
+                Some(size) => size,
+                None => return,
+            },
+        };
+        let slots = read_items(be, size);
         if let Some(be) = self.be_get_mut(p) {
             crate::nbtio::remove(be, "Items");
         }
         let at = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
-        for s in items {
-            self.drop_contents(at, s);
-        }
+        self.drop_slots(at, slots);
     }
 
     /// Opener who arrives (`delta` = 1) or leaves (−1) on a container with a lid: chest

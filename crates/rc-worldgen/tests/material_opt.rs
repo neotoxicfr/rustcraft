@@ -8,11 +8,9 @@
 mod common;
 
 use rayon::prelude::*;
-use rc_worldgen::biome::{BiomeSource, ChunkBiomes, Searcher, zoom_cached};
+use rc_worldgen::biome::{ChunkBiomes, SectionBiomes};
 use rc_worldgen::data::DataPack;
-use rc_worldgen::material::{
-    BandKernel, BiomeView, Env, MatOpts, TEMPERATURE_NOISE_BOUND, possible_biomes, record_top_material_calls,
-};
+use rc_worldgen::material::{BandKernel, BiomeView, Env, MatOpts, TEMPERATURE_NOISE_BOUND, possible_biomes};
 use rc_worldgen::noise::Simplex;
 use rc_worldgen::proto::ProtoTerrain;
 use rc_worldgen::rng::Rng;
@@ -37,8 +35,10 @@ impl Mix {
 
 const SEED: i64 = 20_261_011;
 
-/// Fingerprint of the 64 chunks (old path, surface then caves), block names included.
-const EXPECTED: &str = "909b45abb4118b6311c6523afa8c9df22b7d0e05853e385d6744ae386c0c740e";
+/// Fingerprint of the 64 chunks (old path, surface and caves), block names included. Taken again for
+/// the terrain of 26.4.1 once `tests/terrain_ref.rs` had found no difference with the game over 64
+/// chunks of every dimension.
+const EXPECTED: &str = "c9dd0c667bc30eccadabcda27a75bb76364fa67802e40d529933d63baa0904d4";
 
 /// The new paths of the first material work, without the band kernels and what came with them.
 const EARLIER_PATHS: MatOpts = MatOpts {
@@ -46,7 +46,6 @@ const EARLIER_PATHS: MatOpts = MatOpts {
     row_kernel: false,
     direct_solid_write: false,
     vein_top_bound: false,
-    cave_top_column_memo: false,
     ..MatOpts::NEW
 };
 
@@ -68,7 +67,6 @@ fn variants() -> Vec<(&'static str, MatOpts)> {
         ("band_kernels+row_kernel", MatOpts { band_kernels: true, row_kernel: true, ..o }),
         ("direct_solid_write", MatOpts { direct_solid_write: true, ..o }),
         ("vein_yrange+top_bound", MatOpts { vein_yrange: true, vein_top_bound: true, ..o }),
-        ("cave_top_column_memo", MatOpts { cave_top_column_memo: true, ..o }),
         ("earlier", EARLIER_PATHS),
         ("earlier+band_kernels", MatOpts { band_kernels: true, ..EARLIER_PATHS }),
         ("all but row_kernel", MatOpts { row_kernel: false, ..n }),
@@ -91,6 +89,9 @@ fn kernel_variants() -> Vec<(&'static str, MatOpts)> {
         ("all", MatOpts::NEW),
     ]
 }
+
+/// For what never reads a biome (the veins).
+const NO_BIOME: BiomeView<'static> = BiomeView { sections: &[SectionBiomes::One(0)], min_y: 0 };
 
 fn generator(pack: &DataPack, preset: &str, dim: &str) -> TerrainGenerator {
     TerrainGenerator::from_preset(pack, preset, dim, SEED).expect("generator")
@@ -386,8 +387,7 @@ fn restricted_vein_buffers_match() {
     ];
     let bufs = |v: Volume, o: MatOpts| {
         let mut ctx = Ctx::cached();
-        let mut view = BiomeView::Source { src: &t.source, zoom_seed: t.zoom_seed, searcher: Searcher::default() };
-        let mut env = Env { g: &t.g, ctx: &mut ctx, biomes: &mut view };
+        let mut env = Env { g: &t.g, ctx: &mut ctx, biomes: NO_BIOME };
         t.material.prefill_with(&mut env, v, o, None)
     };
     let fails: Vec<String> = vols
@@ -439,71 +439,6 @@ fn volume_index_pow2_matches() {
         hits += usize::from(a.is_some());
     }
     assert!(hits > 5_000, "too few positions in the volumes ({hits})");
-}
-
-/// Top material of the caves (replayed per block): 40,000 successive calls on the same thread
-/// (state reused, veins read on demand), y covering the veins, old == each variant.
-#[test]
-fn top_material_matches() {
-    let Some(pack) = common::data_pack() else { return };
-    let mut t = generator(&pack, "minecraft:normal", "minecraft:overworld");
-    let mut rng = Mix(808);
-    let targets: Vec<(i32, i32)> = (0..24).map(|_| (rng.range(-3000, 3000), rng.range(-3000, 3000))).collect();
-    let mut cache = BiomeCache::default();
-    t.prepare_biomes(&mut cache, &targets);
-    t.material.opts = MatOpts::OLD;
-    let chunks: Vec<ProtoTerrain> =
-        targets.par_iter().map(|&(x, z)| t.generate_until(x, z, &cache, None, Stage::Surface)).collect();
-    // Vein blocks already placed by the surface: their neighbours cover density > 0 and draws.
-    let vein_ids: Vec<u16> = ["granite", "tuff", "copper_ore", "raw_copper_block", "iron_ore", "raw_iron_block"]
-        .iter()
-        .filter_map(|n| t.blocks.get(&format!("minecraft:{n}")))
-        .collect();
-    let mut calls: Vec<(usize, i32, i32, i32, bool)> = Vec::new();
-    for (c, ch) in chunks.iter().enumerate() {
-        for (i, b) in ch.blocks.iter().enumerate() {
-            if vein_ids.contains(b) && calls.len() < 30_000 && rng.next().is_multiple_of(4) {
-                let (x, z, y) = ((i & 15) as i32, ((i >> 4) & 15) as i32, (i >> 8) as i32 + ch.min_y);
-                calls.push((c, x, y + rng.range(-1, 2), z, rng.next().is_multiple_of(3)));
-            }
-        }
-    }
-    let n_veins = calls.len();
-    calls.extend((0..20_000).map(|_| {
-        (
-            rng.range(0, 24) as usize,
-            rng.range(0, 16),
-            rng.range(-64, 130),
-            rng.range(0, 16),
-            rng.next().is_multiple_of(3),
-        )
-    }));
-    // Shuffle (fixed order): neighbouring calls do not follow each other.
-    for i in (1..calls.len()).rev() {
-        calls.swap(i, (rng.next() % (i as u64 + 1)) as usize);
-    }
-    eprintln!("{n_veins} calls near the veins, {} in all", calls.len());
-    let run = |t: &TerrainGenerator| -> Vec<Option<u16>> {
-        let mut ctx = Ctx::cached();
-        let mut view = BiomeView::Source { src: &t.source, zoom_seed: t.zoom_seed, searcher: Searcher::default() };
-        let mut env = Env { g: &t.g, ctx: &mut ctx, biomes: &mut view };
-        calls.iter().map(|&(c, x, y, z, f)| t.material.top_material(&chunks[c], &mut env, x, y, z, f)).collect()
-    };
-    let old = run(&t);
-    assert!(old.iter().filter(|b| b.is_some()).count() > 1000, "too few blocks returned");
-    let veins = old.iter().filter(|b| b.is_some_and(|b| vein_ids.contains(&b))).count();
-    eprintln!("vein blocks returned: {veins}");
-    assert!(veins > 100, "veins never reached");
-    let mut fails = Vec::new();
-    for (name, o) in variants() {
-        t.material.opts = o;
-        let got = run(&t);
-        let bad = old.iter().zip(&got).filter(|(a, b)| a != b).count();
-        if bad > 0 {
-            fails.push(format!("[{name}] {bad} different calls"));
-        }
-    }
-    assert!(fails.is_empty(), "{fails:?}");
 }
 
 /// Temperature condition: path kept per column (frozen part, altitude noise, bound)
@@ -610,17 +545,17 @@ fn vanilla_band_kernels() {
     let k = t.material.below_surface_kernels().expect("kernels under the preliminary surface");
     let id = |n: &str| t.blocks.get(n).unwrap_or_else(|| panic!("{n}"));
     let at = |y: i32| *k.iter().find(|b| b.0 <= y && y < b.1).unwrap_or_else(|| panic!("no band at {y}"));
-    let (bedrock, deepslate) = (id("minecraft:bedrock"), id("minecraft:deepslate"));
+    let (bedrock, deepslate, stone) = (id("minecraft:bedrock"), id("minecraft:deepslate"), id("minecraft:stone"));
     let (copper, iron) = (0, 1);
-    // Without the sulfur caves condition: a block, veins, nothing.
+    // Without the conditions on the cave biomes: a block, veins, stone as the last rule.
     assert_eq!(at(-64).3, BandKernel::Block(bedrock));
     assert!(matches!(at(-62).3, BandKernel::Tree(_)), "bedrock gradient");
     assert_eq!(at(-30).3, BandKernel::VeinOrBlock(iron, deepslate));
     assert_eq!(at(-4).3, BandKernel::Block(deepslate));
     assert_eq!(at(0).3, BandKernel::VeinOrBlock(copper, deepslate));
     assert!(matches!(at(4).3, BandKernel::Tree(_)), "deepslate gradient");
-    assert_eq!(at(20).3, BandKernel::Vein(copper));
-    assert_eq!(at(60).3, BandKernel::Nothing);
+    assert_eq!(at(20).3, BandKernel::VeinOrBlock(copper, stone));
+    assert_eq!(at(60).3, BandKernel::Block(stone));
     // With it, the cells read their biome.
     assert!(matches!(at(-30).2, BandKernel::Tree(_)));
     assert!(matches!(at(60).2, BandKernel::Tree(_)));
@@ -792,12 +727,11 @@ fn surface_of(t: &TerrainGenerator, cache: &BiomeCache, filled: &ProtoTerrain) -
     let mut c = filled.clone();
     let chunks = region(cache, c.cx, c.cz);
     let possible = possible_biomes(t.biome_names.len(), &chunks);
-    let (min_qy, max_qy) = (t.world_min_y >> 2, (t.world_min_y >> 2) + (t.world_height >> 2) - 1);
-    let mut view = BiomeView::Region { chunks, cx: c.cx, cz: c.cz, zoom_seed: t.zoom_seed, min_qy, max_qy };
+    let sections = t.chunk_block_biomes((c.cx, c.cz), cache);
     let mut ctx = Ctx::cached();
-    let mut env = Env { g: &t.g, ctx: &mut ctx, biomes: &mut view };
+    let mut env = Env { g: &t.g, ctx: &mut ctx, biomes: BiomeView { sections: &sections, min_y: t.world_min_y } };
     let full = t.fill_volume(c.cx, c.cz).expect("filling volume");
-    t.material.build_surface(&mut c, &t.blocks, &mut env, full, Some(&possible));
+    t.material.build_surface(&mut c, &t.blocks, &mut env, full, Some(&possible), None);
     c
 }
 
@@ -882,8 +816,7 @@ fn vein_top_bound_matches() {
         .par_iter()
         .flat_map(|&(v, top)| {
             let mut ctx = Ctx::cached();
-            let mut view = BiomeView::Source { src: &t.source, zoom_seed: t.zoom_seed, searcher: Searcher::default() };
-            let mut env = Env { g: &t.g, ctx: &mut ctx, biomes: &mut view };
+            let mut env = Env { g: &t.g, ctx: &mut ctx, biomes: NO_BIOME };
             let old = t.material.prefill_with(&mut env, v, MatOpts::OLD, None);
             let mut f = Vec::new();
             for o in [bounded, MatOpts::NEW] {
@@ -974,157 +907,6 @@ fn vein_top_bound_dense_copper() {
         &[("vein_yrange+top_bound", bounded), ("all", MatOpts::NEW)],
         "dense copper",
     );
-    for f in fails.iter().take(20) {
-        eprintln!("{f}");
-    }
-    assert!(fails.is_empty(), "{} differences", fails.len());
-}
-
-/// Biome seen by the cave top material at each real call (500 chunks × 3 seeds × 3 settings):
-/// the chunks around give what the source gives, except where the climate is tied between
-/// biomes (the last leaf decides: counted, not compared). Built calls at the world's bottom and
-/// top: the source is asked outside the height, never the chunks (no clamp, routing checked).
-#[test]
-fn cave_top_biomes_from_chunks() {
-    /// Biome no source returns: tells which way the view read.
-    const MARKER: u16 = u16::MAX;
-    let Some(pack) = common::data_pack() else { return };
-    let (mut calls_seen, mut tied, mut outside_seen, mut fails) = (0usize, 0usize, 0usize, Vec::new());
-    for preset in ["minecraft:normal", "minecraft:amplified", "minecraft:large_biomes"] {
-        for seed in [SEED, 2, -90_210] {
-            let t = TerrainGenerator::from_preset(&pack, preset, "minecraft:overworld", seed).expect("generator");
-            let mut rng = Mix(seed as u64 ^ 0xCA7E);
-            let targets: Vec<(i32, i32)> = (0..500).map(|_| (rng.range(-5000, 5000), rng.range(-5000, 5000))).collect();
-            let mut cache = BiomeCache::default();
-            t.prepare_biomes(&mut cache, &targets);
-            let BiomeSource::MultiNoise(list) = &t.source else { panic!("multi-noise source expected") };
-            let (min_qy, max_qy) = (t.world_min_y >> 2, (t.world_min_y >> 2) + (t.world_height >> 2) - 1);
-            let height_q = max_qy - min_qy + 1;
-            let marker = ChunkBiomes { min_qy, height_q, data: vec![MARKER; (height_q * 16) as usize] };
-            let results: Vec<(usize, usize, usize, Vec<String>)> = targets
-                .par_iter()
-                .enumerate()
-                .map(|(n, &(cx, cz))| {
-                    let (_, calls) = record_top_material_calls(|| t.generate(cx, cz, &cache, None));
-                    // Built calls at the bottom and top of the world, every column of 40 chunks.
-                    let mut built: Vec<[i32; 3]> = Vec::new();
-                    if n < 40 {
-                        for i in 0..256 {
-                            let (x, z) = (cx * 16 + i % 16, cz * 16 + i / 16);
-                            built.extend([-64, -63, 318, 319].map(|y| [x, y, z]));
-                        }
-                    }
-                    let view_of_chunks = || BiomeView::ChunkThenSource {
-                        chunks: region(&cache, cx, cz),
-                        cx,
-                        cz,
-                        zoom_seed: t.zoom_seed,
-                        min_qy,
-                        max_qy,
-                        src: &t.source,
-                        searcher: Searcher::default(),
-                    };
-                    let source =
-                        || BiomeView::Source { src: &t.source, zoom_seed: t.zoom_seed, searcher: Searcher::default() };
-                    let tied_at = |ctx: &mut Ctx, (qx, qy, qz): (i32, i32, i32)| {
-                        list.tied_biomes(BiomeSource::climate_at(&t.g, ctx, qx, qy, qz)) > 1
-                    };
-                    let (mut tied, mut outside_calls, mut fails) = (0, 0, Vec::new());
-                    let mut ctx = Ctx::cached();
-                    // Real calls in their order, one last leaf per chunk like the caves step.
-                    let (mut old_view, mut chunk_view) = (source(), view_of_chunks());
-                    for &([x, y, z], _) in &calls {
-                        let (expected, got) = (old_view.get(&t.g, x, y, z), chunk_view.get(&t.g, x, y, z));
-                        if got != expected {
-                            if tied_at(&mut ctx, zoom_cached(t.zoom_seed, x, y, z)) {
-                                tied += 1;
-                            } else {
-                                fails.push(format!("{preset} {seed} ({x}, {y}, {z}): {got} against {expected}"));
-                            }
-                        }
-                    }
-                    // Built calls with fresh views: outside the height both ask the source from the
-                    // same (empty) last leaf, so they must agree even on a tie. Routing checked on
-                    // chunks holding an impossible biome: read inside the height, never outside
-                    // (a clamp would read them there; the real biomes rarely tell, the quarts
-                    // just inside give the same biome).
-                    let marker_view = || BiomeView::ChunkThenSource {
-                        chunks: [&marker; 9],
-                        cx,
-                        cz,
-                        zoom_seed: t.zoom_seed,
-                        min_qy,
-                        max_qy,
-                        src: &t.source,
-                        searcher: Searcher::default(),
-                    };
-                    for &[x, y, z] in &built {
-                        let q = zoom_cached(t.zoom_seed, x, y, z);
-                        let outside = !(min_qy..=max_qy).contains(&q.1);
-                        let expected = source().get(&t.g, x, y, z);
-                        let got = view_of_chunks().get(&t.g, x, y, z);
-                        let routed = marker_view().get(&t.g, x, y, z);
-                        outside_calls += usize::from(outside);
-                        if (outside && routed != expected) || (!outside && routed != MARKER) {
-                            fails.push(format!("{preset} {seed} built ({x}, {y}, {z}): routed to {routed}"));
-                        }
-                        if got != expected {
-                            if !outside && tied_at(&mut ctx, q) {
-                                tied += 1;
-                            } else {
-                                fails.push(format!("{preset} {seed} built ({x}, {y}, {z}): {got} against {expected}"));
-                            }
-                        }
-                    }
-                    (calls.len(), tied, outside_calls, fails)
-                })
-                .collect();
-            for (n, ti, out, f) in results {
-                calls_seen += n;
-                tied += ti;
-                outside_seen += out;
-                fails.extend(f);
-            }
-        }
-    }
-    for f in fails.iter().take(20) {
-        eprintln!("{f}");
-    }
-    eprintln!("{calls_seen} real calls, {tied} tied climates, {outside_seen} built calls outside the height");
-    assert!(calls_seen > 10_000, "too few cave top material calls ({calls_seen})");
-    assert!(outside_seen > 1000, "too few built calls outside the height ({outside_seen})");
-    assert!(fails.is_empty(), "{} differences", fails.len());
-}
-
-/// Column levels kept by the surface step == those the cave top material computes without them
-/// (one-block volume), over the 256 columns of 200 chunks; the memo is found on the same thread.
-#[test]
-fn cave_top_column_memo_matches() {
-    let Some(pack) = common::data_pack() else { return };
-    let mut t = generator(&pack, "minecraft:normal", "minecraft:overworld");
-    t.material.opts = MatOpts::NEW;
-    let mut rng = Mix(0x3E30);
-    let targets: Vec<(i32, i32)> = (0..200).map(|_| (rng.range(-4000, 4000), rng.range(-4000, 4000))).collect();
-    let mut cache = BiomeCache::default();
-    t.prepare_biomes(&mut cache, &targets);
-    let fails: Vec<String> = targets
-        .par_iter()
-        .flat_map(|&(cx, cz)| {
-            let chunk = t.generate_until(cx, cz, &cache, None, Stage::Surface);
-            let mut ctx = Ctx::cached();
-            let mut view = BiomeView::Source { src: &t.source, zoom_seed: t.zoom_seed, searcher: Searcher::default() };
-            let mut env = Env { g: &t.g, ctx: &mut ctx, biomes: &mut view };
-            let mut f = Vec::new();
-            for i in 0..256 {
-                let (x, z) = (i & 15, i >> 4);
-                let (computed, kept) = t.material.cave_column_levels(&mut env, &chunk, x, z);
-                if kept != Some(computed) {
-                    f.push(format!("({cx}, {cz}) column ({x}, {z}): {computed:?} against {kept:?}"));
-                }
-            }
-            f
-        })
-        .collect();
     for f in fails.iter().take(20) {
         eprintln!("{f}");
     }

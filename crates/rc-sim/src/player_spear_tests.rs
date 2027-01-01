@@ -8,7 +8,7 @@
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
 use rc_proto::varint::write_varint;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::play::SoundRef;
 
 use crate::blocks::probe::Probe;
 use crate::mobs::mob::Mob;
@@ -84,11 +84,11 @@ fn sounds(p: &Probe, ev: &[Event], name: &str) -> usize {
     ev.iter().filter(|e| matches!(e, Event::Sound(s) if s.sound == SoundRef::Id(id))).count()
 }
 
-/// `player_action` 8 (stab) as the client sends it, read by the server.
+/// `player_action` 9 (stab) as the client sends it, read by the server.
 fn send_stab(p: &mut Probe) {
     let mut pkt = Vec::new();
     write_varint(&mut pkt, p.s.peer.ids().player_action);
-    write_varint(&mut pkt, 8);
+    write_varint(&mut pkt, 9);
     pkt.extend(0i64.to_be_bytes());
     pkt.push(0);
     write_varint(&mut pkt, 0);

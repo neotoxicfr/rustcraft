@@ -6,7 +6,7 @@
 
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::BossOp;
+use rc_packets::play::BossOp;
 
 use super::super::bar_viewers::BarViewers;
 use super::super::jrand::JRand;
@@ -1025,7 +1025,9 @@ impl Server {
                             Some(crate::mobs::recent::vibration::Src::Other),
                             None,
                         );
-                        self.proj.blast_by_next = Some(self.mobs.end.crystals[i].uuid);
+                        let uuid = self.mobs.end.crystals[i].uuid;
+                        self.proj.blast_by_next = Some(uuid);
+                        self.proj.blast_name_next = Some(self.thing_display("minecraft:end_crystal", uuid, None));
                         self.explode_with(
                             None,
                             None,

@@ -1,9 +1,10 @@
 // Direct read allowed (test: settings read at launch, outside the hot path); the game goes through rc_data::env_*!.
 #![allow(clippy::disallowed_methods)]
-//! Blocks of a chunk at the end of the `terrain` step (filling, surface, carved caves) compared
+//! Blocks of a chunk at the end of the `terrain` step, with its caves and without them, compared
 //! block for block with the Java probe (`terrain_*` in the references folder), with the generation height
-//! maps and the fluid post-processing marks. Each chunk is generated twice: prepared alone (its
-//! aquifer computes its own surface levels) and with its neighbours (shared surface tiles).
+//! maps, the fluid post-processing marks and the biome of every block. Each chunk is generated twice:
+//! prepared alone (its aquifer computes its own surface levels) and with its neighbours (shared
+//! surface tiles).
 //! `RUSTCRAFT_TERRAIN_FILTER=<substring>` restricts the list (e.g. `nether`, `overworld 0 12 3`).
 
 mod common;
@@ -86,6 +87,49 @@ fn compare(label: &str, t: &TerrainGenerator, c: &ProtoTerrain, r: &Reference) -
     bad + ws + of + ppd
 }
 
+/// Biome of every block against the probe (`.bio`): the number of differences.
+fn compare_biomes(label: &str, t: &TerrainGenerator, c: &ProtoTerrain, base: &str) -> usize {
+    let bin = std::fs::read(common::ref_dir().expect("references").join(format!("{base}.bio"))).expect("bio");
+    let end = bin.iter().position(|&b| b == b'\n').expect("names of the biomes");
+    let names: Vec<&str> = std::str::from_utf8(&bin[..end]).expect("names").split(' ').collect();
+    let cells = &bin[end + 1..];
+    assert_eq!(cells.len(), c.block_biomes.len() * 4096, "{label}: biomes");
+    let ours = |i: usize| t.biome_names[usize::from(c.block_biomes[i >> 12].get(i & 4095))].as_str();
+    let bad: Vec<usize> = (0..cells.len()).filter(|&i| ours(i) != names[usize::from(cells[i])]).collect();
+    if let Some(&i) = bad.first() {
+        eprintln!("{label}: {} biomes, first at {i}: rust {} java {}", bad.len(), ours(i), names[usize::from(cells[i])]);
+    }
+    bad.len()
+}
+
+/// Columns a structure is laid on, against the probe (`.col`: position, bottom, highest block, highest
+/// solid, then S solid, W fluid, L lava, '.' air from the bottom up): the number of differences.
+fn compare_columns(label: &str, t: &TerrainGenerator, base: &str) -> usize {
+    let text = common::read_lines(&format!("{base}.col")).expect("columns");
+    let mut bad = 0;
+    for l in &text {
+        let p: Vec<&str> = l.split(' ').collect();
+        let [x, z, min_y, top, solid] = [0, 1, 2, 3, 4].map(|i| p[i].parse::<i32>().expect("column"));
+        let ours = t.base_column(x, z);
+        let kind = |id: u16| match () {
+            () if t.blocks.is_air(id) => '.',
+            () if t.blocks.is_lava(id) => 'L',
+            () if t.blocks.has_fluid(id) => 'W',
+            () => 'S',
+        };
+        let from = (min_y - t.world_min_y) as usize;
+        let column: String = ours[from..].iter().take(p[5].len()).map(|&id| kind(id)).collect();
+        let heights = (t.base_height(x, z, false) - 1, t.base_height(x, z, true) - 1);
+        // Without any block, the height is that of the bottom of the world.
+        let expected = (top.max(t.world_min_y - 1), solid.max(t.world_min_y - 1));
+        if column != p[5] || heights != expected {
+            eprintln!("{label}: column ({x}, {z}) {heights:?}, java {expected:?}\n  {column}\n  {}", p[5]);
+            bad += 1;
+        }
+    }
+    bad
+}
+
 #[test]
 fn terrain_matches_game() {
     let Some(lines) = common::read_lines("terrain_list.txt") else { return };
@@ -107,15 +151,16 @@ fn terrain_matches_game() {
         // is not worth tiles); prepared with the chunks next to it, it reads the shared tiles.
         let with_neighbours = [(cx, cz), (cx - 1, cz), (cx + 1, cz), (cx, cz - 1), (cx, cz + 1)];
         let base = format!("terrain_{dim}_{seed}_{cx}_{cz}");
-        let mut errs = 0;
+        let mut errs = compare_columns(l, t, &base);
         for (batch, prepared) in [(&with_neighbours[..1], "alone"), (&with_neighbours[..], "with its neighbours")] {
             let mut cache = BiomeCache::default();
             t.prepare_biomes(&mut cache, batch);
             over_surface_tiles += usize::from(!cache.surface_tiles.is_empty());
-            for (stage, suffix) in [(Stage::Fill, "fill"), (Stage::Surface, "surface"), (Stage::Carvers, "carvers")] {
+            for (stage, suffix) in [(Stage::Surface, "uncarved"), (Stage::Carvers, "full")] {
                 let c = t.generate_until(cx, cz, &cache, None, stage);
                 let e =
                     compare(&format!("{l} {suffix}, prepared {prepared}"), t, &c, &load(&format!("{base}_{suffix}")));
+                let e = e + compare_biomes(&format!("{l}, prepared {prepared}"), t, &c, &base);
                 errs += e;
                 if e > 0 {
                     break;

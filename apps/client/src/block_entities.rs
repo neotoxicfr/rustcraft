@@ -8,7 +8,7 @@ use hashbrown::HashMap;
 
 use rc_data::VersionData;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 use crate::geyser::GeyserLaunch;
 
@@ -503,8 +503,8 @@ pub struct Anim {
     /// Swinging bell, direction hit.
     pub shaking: bool,
     pub dir: u8,
-    /// Pot: start of the wobble (game time) and duration.
-    pub wobble: Option<(i64, i32)>,
+    /// Pot: start of the wobble (game time), and whether it took what was held out to it.
+    pub wobble: Option<(i64, bool)>,
     /// Gateway: age and cooldown.
     pub age: i64,
     pub cooldown: i32,
@@ -918,7 +918,7 @@ impl BlockEntities {
         &mut self,
         cx: i32,
         cz: i32,
-        list: &[rc_proto_v777::chunk::BlockEntity],
+        list: &[rc_packets::chunk::BlockEntity],
         state: impl Fn(i32, i32, i32) -> u32,
     ) {
         let mut map = HashMap::with_capacity(list.len());
@@ -1167,7 +1167,7 @@ impl BlockEntities {
                 e.anim.shaking = true;
                 e.anim.dir = b1;
             }
-            Kind::DecoratedPot => e.anim.wobble = Some((game_time, if b1 == 0 { 7 } else { 10 })),
+            Kind::DecoratedPot if b1 <= 1 => e.anim.wobble = Some((game_time, b1 == 0)),
             Kind::EndGateway => e.anim.cooldown = 40,
             // Mob spawned by the server: the client restarts from the minimum delay.
             Kind::Spawner => {
@@ -2118,9 +2118,9 @@ mod tests {
     /// doubled nor left with a block entity that is no longer sent.
     #[test]
     fn a_column_loaded_again_has_the_list_it_is_sent() {
-        let d = std::sync::Arc::new(rc_data::load_cached("26.3").expect("26.3 data in cache"));
+        let d = std::sync::Arc::new(rc_data::load_cached(rc_data::game::VERSION).expect("game data in cache"));
         let chest = d.blocks.iter().find(|b| b.name == "minecraft:chest").expect("chest").default_state;
-        let sent = |x: u8| rc_proto_v777::chunk::BlockEntity { x, z: 3, y: 64, kind: 0, data: None };
+        let sent = |x: u8| rc_packets::chunk::BlockEntity { x, z: 3, y: 64, kind: 0, data: None };
         let mut bes = BlockEntities::new(d);
         let held = |bes: &BlockEntities| {
             let mut all: Vec<_> = bes.chunks.values().flat_map(|c| c.keys().copied()).collect();
@@ -2139,7 +2139,7 @@ mod tests {
     /// of the water, every 20 ticks; dry: nothing.
     #[test]
     fn potent_sulfur_emits_gas_cloud() {
-        let d = std::sync::Arc::new(rc_data::load_cached("26.3").expect("26.3 data in cache"));
+        let d = std::sync::Arc::new(rc_data::load_cached(rc_data::game::VERSION).expect("game data in cache"));
         assert_eq!(carrier("potent_sulfur").map(|c| c.kind), Some(Kind::PotentSulfur));
         let block = |n: &str| d.blocks.iter().find(|b| b.name == n).expect(n).clone();
         let sulfur = block("minecraft:potent_sulfur");
@@ -2225,7 +2225,7 @@ mod tests {
     /// sound); wet sulfur, no eruption.
     #[test]
     fn erupting_potent_sulfur_spouts_a_geyser() {
-        let d = std::sync::Arc::new(rc_data::load_cached("26.3").expect("26.3 data in cache"));
+        let d = std::sync::Arc::new(rc_data::load_cached(rc_data::game::VERSION).expect("game data in cache"));
         let block = |n: &str| d.blocks.iter().find(|b| b.name == n).expect(n).clone();
         let sulfur = block("minecraft:potent_sulfur");
         let water = block("minecraft:water").default_state;

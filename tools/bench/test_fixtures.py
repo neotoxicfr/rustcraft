@@ -74,7 +74,7 @@ class Servers(unittest.TestCase):
             ports = servers.ports
             first, second = self.query(ports[0]), self.query(ports[1])
             again = self.query(ports[0])
-        self.assertEqual(first["version"]["protocol"], 777)
+        self.assertEqual(first["version"]["protocol"], fixtures.PROTOCOL)
         self.assertEqual((first["players"]["online"], second["players"]["online"]), (3, 4))
         self.assertEqual(first, again)
         icon = base64.b64decode(first["favicon"].split(",", 1)[1])
@@ -103,7 +103,7 @@ class Servers(unittest.TestCase):
 def status_request(port):
     """Handshake (intent 1) then status request, as the multiplayer screen sends them."""
     host = b"127.0.0.1"
-    hs = fixtures.varint(0) + fixtures.varint(777) + fixtures.varint(len(host)) + host + struct.pack(">H", port) + fixtures.varint(1)
+    hs = fixtures.varint(0) + fixtures.varint(fixtures.PROTOCOL) + fixtures.varint(len(host)) + host + struct.pack(">H", port) + fixtures.varint(1)
     return fixtures.varint(len(hs)) + hs + fixtures.packet(0, b"")
 
 

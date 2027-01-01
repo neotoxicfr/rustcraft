@@ -12,7 +12,7 @@ use crate::resource_id::full_id;
 use crate::server::Server;
 
 /// Attributes with one value for the whole dimension; the others are read at a place.
-const NOT_POSITIONAL: [&str; 2] = ["gameplay/fast_lava", "gameplay/sky_light_level"];
+pub(crate) const NOT_POSITIONAL: [&str; 2] = ["gameplay/fast_lava", "gameplay/sky_light_level"];
 
 /// Booleans the client does not follow: name, default value.
 const BOOLEANS: [(&str, bool); 12] = [
@@ -160,7 +160,7 @@ impl Server {
             layer(EnvLayer::Entry(e));
         }
         if let Some(p) = place
-            && let Some(biome) = self.life.pack.get("worldgen/biome", self.stored_biome_str(p))
+            && let Some(biome) = self.life.pack.get("worldgen/biome", self.biome_str(p))
             && let Some(e) = entry_of(&biome["attributes"], name)
         {
             layer(EnvLayer::Entry(e));
@@ -268,10 +268,4 @@ enum EnvLayer<'v> {
         period: u32,
         ticks: i64,
     },
-}
-
-/// `key` names an attribute the game can read as a number.
-pub(crate) fn is_number(key: &str) -> bool {
-    let name = key.strip_prefix("minecraft:").unwrap_or(key);
-    numeric(name).is_some_and(|n| matches!(n.kind, Kind::Float | Kind::Angle))
 }

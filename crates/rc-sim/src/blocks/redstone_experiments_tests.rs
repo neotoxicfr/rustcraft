@@ -13,8 +13,8 @@ use crate::tests_g3f13::{finish, reopen};
 
 /// Flat world (dust at y = -60 on the grass), with the redstone experiments when `experiments`.
 fn open(tag: &str, experiments: bool) -> (Probe, PathBuf) {
-    let data = Arc::new(rc_testdata::version_data().expect("26.3 version data missing"));
-    assert!(crate::registries::client_jar(&data).is_some(), "26.3 client jar missing");
+    let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
+    assert!(crate::registries::client_jar(&data).is_some(), "client jar missing");
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-redstone-exp-{tag}-{}", std::process::id())));
     let mut w = NewWorld::new(tag);
     w.seed = 1;

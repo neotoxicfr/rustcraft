@@ -1,0 +1,27 @@
+# Too far, walled in, a monster near, occupied.
+region 4 -61 4 12 -54 14
+setblock 8 -60 10 minecraft:red_bed[part=foot,facing=south]
+setblock 8 -60 11 minecraft:red_bed[part=head,facing=south]
+tick 1
+gamerule advance_time true
+time set 14000
+tp AgentS6 4.5 -60 4.5
+tick 1
+client click 8 -60 11 up main
+tick 2
+tp AgentS6 8.5 -60 8.5
+setblock 8 -59 11 minecraft:stone
+tick 1
+client click 8 -60 11 up main
+tick 2
+setblock 8 -59 11 minecraft:air
+summon minecraft:zombie 12.5 -60 12.5 {NoAI:1b,Silent:1b}
+tick 1
+client click 8 -60 11 up main
+tick 2
+kill @e[type=zombie]
+tick 25
+setblock 8 -60 11 minecraft:red_bed[part=head,facing=south,occupied=true]
+tick 1
+client click 8 -60 11 up main
+tick 2

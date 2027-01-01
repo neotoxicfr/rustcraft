@@ -257,6 +257,23 @@ impl CarvingMask {
         self.bits[i >> 6] >> (i & 63) & 1 != 0
     }
 
+    /// Is the cell at the local column (x, z) and world y carved?
+    #[inline]
+    pub fn is_carved(&self, x: i32, y: i32, z: i32) -> bool {
+        y >= self.min_y && y <= self.max_y && self.get((y - self.min_y + (z + (x << 4)) * self.height) as usize)
+    }
+
+    /// Fills back the carved cells `keep` refuses (local x and z, world y).
+    pub fn retain(&mut self, mut keep: impl FnMut(i32, i32, i32) -> bool) {
+        let mut refused = Vec::new();
+        self.visit_by_runs(|x, z, bottom, top| refused.extend((bottom..=top).filter(|&y| !keep(x, y, z)).map(|y| (x, y, z))));
+        for (x, y, z) in refused {
+            let i = (y - self.min_y + (z + (x << 4)) * self.height) as usize;
+            self.bits[i >> 6] &= !(1 << (i & 63));
+        }
+        self.any = self.bits.iter().any(|&w| w != 0);
+    }
+
     /// First carved bit in `from..end`, `end` if none.
     fn next_carved(&self, from: usize, end: usize) -> usize {
         self.next_bit_equal_to(true, from, end)
@@ -294,6 +311,20 @@ impl CarvingMask {
         if by_runs { self.visit_by_runs(f) } else { self.visit(f) }
     }
 
+    /// Carved ranges of the local column (x, z), rising: `f(bottom, top)`.
+    #[inline]
+    pub fn visit_column_with(&self, by_runs: bool, x: i32, z: i32, mut f: impl FnMut(i32, i32)) {
+        if !self.any {
+            return;
+        }
+        let column = (z + (x << 4)) as usize;
+        if by_runs {
+            self.runs_of_column(column, |_, _, bottom, top| f(bottom, top));
+        } else {
+            self.bits_of_column(column, |_, _, bottom, top| f(bottom, top));
+        }
+    }
+
     /// [`Self::visit`] a word at a time.
     pub fn visit_by_runs(&self, mut f: impl FnMut(i32, i32, i32, i32)) {
         let h = self.height as usize;
@@ -301,49 +332,56 @@ impl CarvingMask {
             return;
         }
         for column in 0..256usize {
-            let (base, end) = (column * h, (column + 1) * h);
-            let mut i = self.next_carved(base, end);
-            while i < end {
-                let stop = self.next_uncarved(i, end);
-                let (x, z) = ((column >> 4) as i32 & 15, column as i32 & 15);
-                f(x, z, (i - base) as i32 + self.min_y, (stop - 1 - base) as i32 + self.min_y);
-                i = self.next_carved(stop, end);
-            }
+            self.runs_of_column(column, &mut f);
+        }
+    }
+
+    #[inline]
+    fn runs_of_column(&self, column: usize, mut f: impl FnMut(i32, i32, i32, i32)) {
+        let h = self.height as usize;
+        let (base, end) = (column * h, (column + 1) * h);
+        let mut i = self.next_carved(base, end);
+        while i < end {
+            let stop = self.next_uncarved(i, end);
+            let (x, z) = ((column >> 4) as i32 & 15, column as i32 & 15);
+            f(x, z, (i - base) as i32 + self.min_y, (stop - 1 - base) as i32 + self.min_y);
+            i = self.next_carved(stop, end);
         }
     }
 
     /// Contiguous ranges per column (increasing index: x major, z minor, y rising):
     /// `f(x, z, bottom, top)`.
     pub fn visit(&self, mut f: impl FnMut(i32, i32, i32, i32)) {
-        let h = self.height as usize;
-        if h == 0 {
-            return;
-        }
         for column in 0..256usize {
-            let base = column * h;
-            let mut y = 0usize;
-            while y < h {
-                // fast skip of empty words
-                let i = base + y;
-                if i & 63 == 0 && self.bits[i >> 6] == 0 && y + 64 <= h {
-                    y += 64;
-                    continue;
-                }
-                if !self.get(i) {
-                    y += 1;
-                    continue;
-                }
-                let start = y;
-                while y < h && self.get(base + y) {
-                    y += 1;
-                }
-                f(
-                    (column >> 4) as i32 & 15,
-                    column as i32 & 15,
-                    start as i32 + self.min_y,
-                    (y - 1) as i32 + self.min_y,
-                );
+            self.bits_of_column(column, &mut f);
+        }
+    }
+
+    fn bits_of_column(&self, column: usize, mut f: impl FnMut(i32, i32, i32, i32)) {
+        let h = self.height as usize;
+        let base = column * h;
+        let mut y = 0usize;
+        while y < h {
+            // fast skip of empty words
+            let i = base + y;
+            if i & 63 == 0 && self.bits[i >> 6] == 0 && y + 64 <= h {
+                y += 64;
+                continue;
             }
+            if !self.get(i) {
+                y += 1;
+                continue;
+            }
+            let start = y;
+            while y < h && self.get(base + y) {
+                y += 1;
+            }
+            f(
+                (column >> 4) as i32 & 15,
+                column as i32 & 15,
+                start as i32 + self.min_y,
+                (y - 1) as i32 + self.min_y,
+            );
         }
     }
 }

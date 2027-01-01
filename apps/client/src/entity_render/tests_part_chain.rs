@@ -8,7 +8,7 @@ use super::part_chain::{PartFrames, is_affine};
 use super::tests_c3m11::{canon, fnv, mat_bits, prep, scene};
 use super::tests_g2f03::{Kit, kit};
 use super::*;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 /// Deterministic draws in [0, 1).
 struct Draws(u64);
@@ -366,7 +366,7 @@ fn avatar_extras_same_under_every_chain_switch() {
     let Some(mut k) = kit() else { return };
     let player = scene(&k).into_iter().find(|e| e.kind == "player").expect("player");
     let stack = |k: &Kit, n: &str| {
-        Some(rc_proto_v777::item::ItemStack { item: k.item(n), count: 1, added: vec![], removed: vec![] })
+        Some(rc_packets::item::ItemStack { item: k.item(n), count: 1, added: vec![], removed: vec![] })
     };
     let mut ents = Vec::new();
     for i in 0..8 {
@@ -555,7 +555,7 @@ fn shared_layers_scene(k: &Kit) -> Vec<Entity> {
         }
         e.meta.insert(0, Meta::Byte(0));
         let data = [i % types as i32, i % professions as i32, 1 + i % 5];
-        e.meta.insert(if e.kind == "villager" { 19 } else { 20 }, Meta::Villager(data));
+        e.meta.insert(if e.kind == "villager" { 19 } else { 21 }, Meta::Villager(data));
         if i % 7 == 0 {
             e.meta.insert(16, Meta::Bool(true));
         }

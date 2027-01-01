@@ -193,7 +193,7 @@ fn lying_height(data: &rc_data::VersionData, head: [i32; 3], state_at: impl Fn([
 /// ordinary bed is as high at both ends.
 #[test]
 fn a_sleeper_lies_on_the_foot_of_a_straw_bed() {
-    let data = rc_testdata::version_data().expect("26.3 version data missing");
+    let data = rc_testdata::version_data().expect("version data missing");
     let state = |name: &str, part: &str, facing: &str| {
         (0..data.states.len() as u32)
             .find(|&s| {

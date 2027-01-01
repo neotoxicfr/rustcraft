@@ -2,7 +2,7 @@
 //! `RUSTCRAFT_OPT_TERRAIN_IDS`, `AQ_COLWIN`, `AQ_SIMD`, `AQ_PRETEST`, `BASEH_LAZY`, `BASEH_MEMO`,
 //! `CARVER_YD`, `CARVER_WIDTHS`, `CARVER_REPLAY`, `CARVER_START_PRETEST`, `CARVER_REACH_BOX`,
 //! `CARVING_MASK_READ_BY_RUNS`, `BATCH_BIOME_TILE`,
-//! `MERGED_BIOME_PHASE`, `CAVE_TOP_FROM_CHUNK_BIOMES`, `FILL_COLUMN_TRACKING`) against the old
+//! `MERGED_BIOME_PHASE`, `FILL_COLUMN_TRACKING`) against the old
 //! code: complete chunks (blocks, height maps, fluid marks), aquifer block by block with drawn
 //! densities, base heights, cave masks, batch biomes. Missing game data makes the tests fail under
 //! `RUSTCRAFT_OPT_REQUIRE=1`.

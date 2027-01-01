@@ -61,7 +61,7 @@ pub(super) fn skin(_r: &EntityRenderer, e: &Entity) -> Option<u32> {
         return None;
     }
     let c = match e.meta.get(&18) {
-        Some(rc_proto_v777::entity::Meta::Byte(b)) => i32::from(*b),
+        Some(rc_packets::entity::Meta::Byte(b)) => i32::from(*b),
         _ => 16,
     };
     Some(if (0..16).contains(&c) { c as u32 } else { 16 })
@@ -112,7 +112,7 @@ pub fn teleported(e: &mut Entity, old: [f64; 3]) {
     if e.age == 0 || from == to {
         return;
     }
-    e.meta.insert(17, rc_proto_v777::entity::Meta::Byte(0));
+    e.meta.insert(17, rc_packets::entity::Meta::Byte(0));
     if e.vehicle.is_some() || e.history.first() == Some(&to) {
         return;
     }
@@ -132,7 +132,7 @@ pub fn riding_changed(e: &mut Entity, mounted: bool) {
     e.history.clear();
     if mounted {
         e.extra[2] = 0.0;
-        e.meta.insert(16, rc_proto_v777::entity::Meta::Direction(0));
+        e.meta.insert(16, rc_packets::entity::Meta::Direction(0));
     } else {
         e.history.push(block_of(e.pos));
         (e.body, e.body_o) = (0.0, 0.0);
@@ -170,7 +170,7 @@ pub(super) fn attach(e: &Entity, m: &mut Mat4) {
         return;
     }
     let face = match e.meta.get(&16) {
-        Some(rc_proto_v777::entity::Meta::Direction(d)) => *d,
+        Some(rc_packets::entity::Meta::Direction(d)) => *d,
         _ => 0,
     };
     // Opposite: down ↔ up, north ↔ south, west ↔ east (the game's 3D ids).
@@ -222,7 +222,7 @@ mod tests {
 
     use crate::entities::Entities;
     use rc_client::EntityEvent;
-    use rc_proto_v777::entity::{AddEntity, Meta};
+    use rc_packets::entity::{AddEntity, Meta};
 
     /// A shulker spawned at (x, y, z), head yaw 40°, id 7.
     fn spawn(pos: [f64; 3]) -> Entities {

@@ -268,7 +268,7 @@ Drawing a nine-slice of reference `Rw × Rh`, borders `(bl, bt, br, bb)`, into `
 - In multiplayer (our case), the full menu is **always** shown; F3+Esc (pause without a
   menu, title `menu.paused` alone at y = 10, neither blur nor veil) exists only in singleplayer not
   opened to LAN.
-- Key "social interactions" (P): opens the screen (§ 3.15) on a server or in a world open to the LAN,
+- Key "other players" (`key.otherPlayers`, P): opens the screen (§ 3.15) on a server or in a world open to the LAN,
   otherwise the action bar says `multiplayer.socialInteractions.not_available`; the same key closes
   it, unless the search field has the focus.
 - The mouse is released as long as a screen is open. **No packet** is sent on
@@ -404,12 +404,12 @@ key; Q = quality setting (§ 3.1); D = deferred slider:
 | L Exclusive fullscreen mode `options.fullscreen.exclusive.mode` | `fullscreenResolution` (text, absent if "current") | −1 = current resolution, otherwise index of the monitor's video mode | current | applied when the screen is closed; label `options.fullscreen.entry` (w, h, refresh rate, color bits) |
 | Max Framerate `options.framerateLimit` | `maxFps` | 10–260 in steps of 10; 260 = unlimited | 120 | frame rate cap (see the inactivity limit below) |
 | VSync `options.vsync` | `enableVsync` | bool | true | reconfigures the surface |
-| Inactivity limit `options.inactivityFpsLimit` | `inactivityFpsLimit` | `"minimized"`, `"afk"` | afk | window minimized (or exclusive fullscreen without focus): 10 fps; afk: 30 fps (at most) after 60 s without input, 10 fps after 10 min; out of a world with a screen: 60 fps |
+| Inactivity limit `options.inactivityFpsLimit` | `inactivityFpsLimit` | `"minimized"`, `"afk"` | afk | window minimized: 10 fps (losing the focus in exclusive fullscreen no longer counts); afk: 30 fps (at most) after 60 s without input, 10 fps after 10 min; out of a world with a screen: 60 fps |
 | GUI Scale `options.guiScale` | `guiScale` | 0 = auto, 1..computed max | 0 | `chat.md` (scale); Ctrl + wheel on the Video screen changes the scale (0 treated as max + 1) |
 | Fullscreen `options.fullscreen` | `fullscreen` | bool | false | toggles the window; also F11 |
 | Exclusive fullscreen `options.exclusiveFullscreen` | `exclusiveFullscreen` | bool | false | — |
 | Brightness `options.gamma` | `gamma` | unit; labels "min" (0), "default" (50), "max" (100), otherwise ⌊v × 100⌋ | 0.5 | `lighting.md` ("brightness" setting) |
-| Graphics API `options.graphicsApi` | `preferredGraphicsBackend` | `"default"`, `"opengl"`, `"vulkan"` | default | restart required; Rustcraft: "default" and "vulkan" try Vulkan then DX12, "opengl" tries DX12 then Vulkan (`gpu_backend.rs`). Tooltip: `options.needsRestart` + blank line if the value differs from the one at startup, `options.graphicsApi.tooltip`, then blank line + `options.graphicsApi.tooltip.vulkan` for Vulkan |
+| Graphics API `options.graphicsApi` | `preferredGraphicsBackend` | `"default"`, `"opengl"`, `"vulkan"` | default | restart required; Rustcraft: "default" and "vulkan" try Vulkan then DX12, "opengl" tries DX12 then Vulkan (`gpu_backend.rs`). Tooltip: `options.needsRestart` + blank line if the value differs from the one at startup, `options.graphicsApi.tooltip`. The game's choice of presenting a Vulkan image through DXGI (`preferDXGIPresent`) has no equivalent in wgpu: kept in the file, not shown |
 | (macOS) fullscreen menu `options.macFullscreenMenuVisibility` | `macFullscreenMenuVisibility` | bool | false | — |
 
 **Section `options.video.quality.header`**
@@ -430,6 +430,7 @@ key; Q = quality setting (§ 3.1); D = deferred slider:
 | Q Menu Background Blurriness `options.accessibility.menu_background_blurriness` | `menuBackgroundBlurriness` | 0 (OFF) – 10 | 5 | § 1.12 |
 | Q Cloud Range `options.renderCloudsDistance` | `cloudRange` | 2–128 chunks | 128 | `sky.md` |
 | Q Cutout Leaves `options.cutoutLeaves` | `cutoutLeaves` | bool | true | cutout leaves (otherwise opaque); recompiles |
+| Q Improved Fog `options.improvedFog` | `improvedFog` | bool | true | presets: Fast off, Fancy and Fabulous on |
 | Q Improved Transparency `options.improvedTransparency` | `improvedTransparency` | bool | false | `entities.md`, `sky.md` (ordered-transparency pipeline); possible GPU warning |
 | Q Texture Filtering `options.textureFiltering` | `textureFiltering` | 0 none, 1 RGSS, 2 anisotropic | 0 | block sampling (RGSS flagged to the global shader) |
 | Q Max Anisotropy `options.maxAnisotropy` | `maxAnisotropyBit` | 1–3 → 2×, 4×, 8× (capped by the GPU) | 2 | active only if filtering = anisotropic |
@@ -608,8 +609,8 @@ Keys and defaults (binding name → default key):
 |---|---|
 | Movement | `key.forward` W · `key.left` A · `key.back` S · `key.right` D · `key.jump` Space · `key.sneak` Left Shift · `key.sprint` Left Ctrl |
 | Gameplay | `key.attack` left mouse · `key.use` right mouse · `key.pickItem` middle mouse |
-| Inventory | `key.inventory` E · `key.swapOffhand` F · `key.drop` Q · `key.hotbar.1`…`9` keys 1…9 |
-| Multiplayer | `key.chat` T · `key.playerlist` Tab · `key.command` / · `key.friends` O · `key.socialInteractions` P |
+| Inventory | `key.inventory` E · `key.swapOffhand` F · `key.drop` Q · `key.repeatRecipeOrTrade` R · `key.hotbar.1`…`9` keys 1…9 |
+| Multiplayer | `key.chat` T · `key.playerlist` Tab · `key.command` / · `key.friends` O · `key.otherPlayers` P |
 | Miscellaneous | `key.screenshot` F2 · `key.togglePerspective` F5 · `key.smoothCamera` (none) · `key.fullscreen` F11 · `key.advancements` L · `key.quickActions` G · `key.toggleGui` F1 · `key.toggleSpectatorShaderEffects` F4 |
 | Creative | `key.saveToolbarActivator` C · `key.loadToolbarActivator` X |
 | Spectator | `key.spectatorOutlines` (none) · `key.spectatorHotbar` middle mouse |
@@ -638,8 +639,8 @@ Keys and defaults (binding name → default key):
   Japanese Glyph Variants `japaneseGlyphVariants`, default true if the system language is
   Japanese). Effect: `text.md`; recomputes the interface scale.
 - **Online** (`options.online.title`): friends section (friends list, requests, in-game
-  notifications `inGameNotification` default false, presence sharing `sharePresence` `"none"` /
-  `"limited"` / `"all"` default all, Xbox settings link), servers section ("Allow Server
+  notifications `inGameNotification` default false, Xbox settings link; presence sharing
+  `sharePresence` stays in the file, without a row), servers section ("Allow Server
   Listings" `allowServerListing`, default true, sent to the server), Realms section
   (`realmsNotifications`, default true). Everything else depends on the Microsoft account: out of scope.
 - **Field of view** (header of the Options screen): `options.fov`, integer 30–110, default 70;
@@ -806,15 +807,20 @@ of that player are no longer displayed for the rest of this launch; message
 
 ### 4.3 Keys and write order
 
+A preset other than Custom is applied again at **every** startup: a quality setting written by hand
+next to it is lost. A file of an older data version (`version:`, absent = the oldest) is brought up to
+date first: before 5117 `preferredGraphicsBackend` goes back to its default, before 5121
+`key_key.socialInteractions` becomes `key_key.otherPlayers`.
+
 Exact write order (after `version`):
 
 1. `ao`, `biomeBlendRadius`, `chunkSectionFadeInTime`, `cutoutLeaves`, `enableVsync`,
    `entityDistanceScaling`, `entityShadows`, `forceUnicodeFont`, `japaneseGlyphVariants`, `fov`,
    `fovEffectScale`, `darknessEffectScale`, `glintSpeed`, `glintStrength`,
-   `preferredGraphicsBackend`, `graphicsPreset`, `prioritizeChunkUpdates`, `fullscreen`,
+   `preferredGraphicsBackend`, `preferDXGIPresent` (false), `graphicsPreset`, `prioritizeChunkUpdates`, `fullscreen`,
    `exclusiveFullscreen`, `macFullscreenMenuVisibility`, `gamma`, `guiScale`, `debugGuiScale`
    (−1 "unchanged", 0 auto, default 0; debug options screen), `maxAnisotropyBit`,
-   `textureFiltering`, `maxFps`, `improvedTransparency`, `inactivityFpsLimit`, `mipmapLevels`,
+   `textureFiltering`, `maxFps`, `improvedFog`, `improvedTransparency`, `inactivityFpsLimit`, `mipmapLevels`,
    `narrator`, `particles`, `reducedDebugInfo`, `renderClouds`, `cloudRange`, `renderDistance`,
    `simulationDistance`, `screenEffectScale`, `soundDevice`, `vignette`, `weatherRadius`.
 2. `autoJump`, `rotateWithMinecart`, `operatorItemsTab`, `autoSuggestions`, `chatColors`,
@@ -839,8 +845,8 @@ Exact write order (after `version`):
    `musicToast`, `musicFrequency`.
 3. One line per binding, in declaration order (attack, use, forward, left, back, right,
    jump, sneak, sprint, drop, inventory, chat, player list, pick block, command, friends,
-   social interactions, hide the interface, spectator effects, screenshot, perspective, smooth camera,
-   fullscreen, spectator outlines, spectator hotbar, offhand, save / load toolbar, advancements,
+   other players, hide the interface, spectator effects, screenshot, perspective, smooth camera,
+   fullscreen, spectator outlines, spectator hotbar, offhand, repeat the recipe or trade, save / load toolbar, advancements,
    quick actions, F3, modifier, hotbar 1–9, debug keys): `key_<binding name>:<key name>`, e.g.
    `key_key.forward:key.keyboard.w`, `key_key.attack:key.mouse.left`.
 4. `soundCategory_<name>` for the 11 categories (order: master, music, record, weather, block,

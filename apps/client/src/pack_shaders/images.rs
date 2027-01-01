@@ -124,6 +124,7 @@ fn file(
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     };
     let texels: Vec<u8> = images.into_iter().flat_map(|image| image.rgba).collect();
     let texture = device.create_texture_with_data(queue, &desc, Default::default(), &texels);

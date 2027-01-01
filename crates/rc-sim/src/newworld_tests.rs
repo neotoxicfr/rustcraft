@@ -56,7 +56,7 @@ fn new_world_regions_survive_two_sessions() {
             world: dir.clone(),
             name: "AgentX23".into(),
             uuid: rc_client::offline_uuid("AgentX23"),
-            info: rc_proto_v777::play::ClientInformation { view_distance: 10, ..Default::default() },
+            info: rc_packets::play::ClientInformation { view_distance: 10, ..Default::default() },
             sim_distance: 12,
             packs: Default::default(),
         };

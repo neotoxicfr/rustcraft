@@ -377,7 +377,8 @@ fn jigsaw_piece_writes_junctions_and_liquids() {
     let Some(Nbt::List(ch)) = n.get("starts").and_then(|x| x.get(&id)).and_then(|x| x.get("Children")) else { panic!() };
     let mut junctions = 0;
     for c in ch {
-        assert_eq!(c.get("liquid_settings").and_then(Nbt::as_str), Some("apply_waterlogging"));
+        // The default, which the game does not write.
+        assert_eq!(c.get("liquid_settings"), None);
         let Some(Nbt::List(j)) = c.get("junctions") else { panic!("junctions") };
         junctions += j.len();
         for k in j {
@@ -701,10 +702,10 @@ fn template_pieces_save_what_the_official_reader_needs() {
 }
 
 /// The fields kept for the game's reader fit in the room of the largest template piece kind
-/// (the igloo's offset): no growth per piece.
+/// (the igloo's, how far it went to the ground): no growth per piece.
 #[test]
 fn template_piece_kind_keeps_its_size() {
-    assert_eq!(std::mem::size_of::<TKind>(), 16);
+    assert_eq!(std::mem::size_of::<TKind>(), 12);
 }
 
 /// Piece compounds of the generated starts of every structure in a square around the origin

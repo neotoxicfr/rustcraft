@@ -413,7 +413,8 @@ Plain text (creative and recipe book search, copy): the object's fallback text.
     0.01 or 0.04, background −0.01.
   - Quirk: the outline of a bold glowing sign has these second strokes too. Near the reader the polygon offset is less than
     0.001 units, and they hide the first strokes of the text, which looks thinner.
-  - Quirk: "see-through" and "grey" together do not blend. What a TTF glyph covers in part keeps its whole colour.
+  - All of them blend, "see-through" of the "grey" pages too since 26.4.1: what a TTF glyph covers in part kept its whole
+    colour before.
   - Sorted from the farthest to the nearest: "polygon offset", and "see-through" of the "grey" pages. By the centre of each quad:
     beside the reader, a shadow may come after its text. That shows only on the soft edges of TTF glyphs; ours keep the
     order of the text, except through the shaders of a pack.

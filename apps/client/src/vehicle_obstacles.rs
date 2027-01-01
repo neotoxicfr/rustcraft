@@ -3,7 +3,7 @@
 //! pushed, except what rides it. A piloted living mount only meets the solid ones, like the player.
 
 use rc_physics::Aabb;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use crate::entities::{Entities, Entity, Kind};
 use crate::entity_motion::Colliders;
@@ -79,7 +79,7 @@ fn colliders_of(ents: &Entities, mount: i32, stops: impl Fn(&Entity) -> bool) ->
 mod tests {
     use super::*;
     use rc_client::EntityEvent;
-    use rc_proto_v777::entity::AddEntity;
+    use rc_packets::entity::AddEntity;
 
     const KINDS: [&str; 10] = [
         "minecraft:oak_boat",

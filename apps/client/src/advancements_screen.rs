@@ -1,7 +1,7 @@
 //! Advancements screen (`docs/specs/advancements-stats.md` § 4): tabs, tree, scrolling, hover
 //! overlay, detailed tooltip, tiled background.
 
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 use rc_text::{Component, StyledChar};
 use winit::keyboard::KeyCode;
 

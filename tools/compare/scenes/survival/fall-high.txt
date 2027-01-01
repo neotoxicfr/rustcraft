@@ -1,0 +1,149 @@
+# Falls of 12 to 22 blocks, which leave the player alive.
+region 4 -61 4 12 -36 12
+tp AgentS6 8.5 -48.0 8.5
+tick 1
+client move 8.5 -48.0784 8.5 air
+tick 1
+client move 8.5 -48.233632 8.5 air
+tick 1
+client move 8.5 -48.46415936 8.5 air
+tick 1
+client move 8.5 -48.7684761728 8.5 air
+tick 1
+client move 8.5 -49.145106649344 8.5 air
+tick 1
+client move 8.5 -49.592604516357 8.5 air
+tick 1
+client move 8.5 -50.10955242603 8.5 air
+tick 1
+client move 8.5 -50.694561377509 8.5 air
+tick 1
+client move 8.5 -51.346270149959 8.5 air
+tick 1
+client move 8.5 -52.06334474696 8.5 air
+tick 1
+client move 8.5 -52.844477852021 8.5 air
+tick 1
+client move 8.5 -53.68838829498 8.5 air
+tick 1
+client move 8.5 -54.593820529081 8.5 air
+tick 1
+client move 8.5 -55.559544118499 8.5 air
+tick 1
+client move 8.5 -56.584353236129 8.5 air
+tick 1
+client move 8.5 -57.667066171407 8.5 air
+tick 1
+client move 8.5 -58.806524847978 8.5 air
+tick 1
+client move 8.5 -60.0 8.5 ground
+tick 20
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+tp AgentS6 8.5 -44.0 8.5
+tick 1
+client move 8.5 -44.0784 8.5 air
+tick 1
+client move 8.5 -44.233632 8.5 air
+tick 1
+client move 8.5 -44.46415936 8.5 air
+tick 1
+client move 8.5 -44.7684761728 8.5 air
+tick 1
+client move 8.5 -45.145106649344 8.5 air
+tick 1
+client move 8.5 -45.592604516357 8.5 air
+tick 1
+client move 8.5 -46.10955242603 8.5 air
+tick 1
+client move 8.5 -46.694561377509 8.5 air
+tick 1
+client move 8.5 -47.346270149959 8.5 air
+tick 1
+client move 8.5 -48.06334474696 8.5 air
+tick 1
+client move 8.5 -48.844477852021 8.5 air
+tick 1
+client move 8.5 -49.68838829498 8.5 air
+tick 1
+client move 8.5 -50.593820529081 8.5 air
+tick 1
+client move 8.5 -51.559544118499 8.5 air
+tick 1
+client move 8.5 -52.584353236129 8.5 air
+tick 1
+client move 8.5 -53.667066171407 8.5 air
+tick 1
+client move 8.5 -54.806524847978 8.5 air
+tick 1
+client move 8.5 -56.001594351019 8.5 air
+tick 1
+client move 8.5 -57.251162463999 8.5 air
+tick 1
+client move 8.5 -58.554139214719 8.5 air
+tick 1
+client move 8.5 -59.909456430424 8.5 air
+tick 1
+client move 8.5 -60.0 8.5 ground
+tick 20
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+tp AgentS6 8.5 -38.0 8.5
+tick 1
+client move 8.5 -38.0784 8.5 air
+tick 1
+client move 8.5 -38.233632 8.5 air
+tick 1
+client move 8.5 -38.46415936 8.5 air
+tick 1
+client move 8.5 -38.7684761728 8.5 air
+tick 1
+client move 8.5 -39.145106649344 8.5 air
+tick 1
+client move 8.5 -39.592604516357 8.5 air
+tick 1
+client move 8.5 -40.10955242603 8.5 air
+tick 1
+client move 8.5 -40.694561377509 8.5 air
+tick 1
+client move 8.5 -41.346270149959 8.5 air
+tick 1
+client move 8.5 -42.06334474696 8.5 air
+tick 1
+client move 8.5 -42.844477852021 8.5 air
+tick 1
+client move 8.5 -43.68838829498 8.5 air
+tick 1
+client move 8.5 -44.593820529081 8.5 air
+tick 1
+client move 8.5 -45.559544118499 8.5 air
+tick 1
+client move 8.5 -46.584353236129 8.5 air
+tick 1
+client move 8.5 -47.667066171407 8.5 air
+tick 1
+client move 8.5 -48.806524847978 8.5 air
+tick 1
+client move 8.5 -50.001594351019 8.5 air
+tick 1
+client move 8.5 -51.251162463999 8.5 air
+tick 1
+client move 8.5 -52.554139214719 8.5 air
+tick 1
+client move 8.5 -53.909456430424 8.5 air
+tick 1
+client move 8.5 -55.316067301816 8.5 air
+tick 1
+client move 8.5 -56.772945955779 8.5 air
+tick 1
+client move 8.5 -58.279087036664 8.5 air
+tick 1
+client move 8.5 -59.833505295931 8.5 air
+tick 1
+client move 8.5 -60.0 8.5 ground
+tick 20
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1

@@ -1,0 +1,32 @@
+# Seated above magma and above redstone ore, the player stands on nothing: on the ground before, in the air until it gets off.
+region 4 -61 4 12 -54 12
+fill 7 -61 7 9 -61 9 minecraft:magma_block
+setblock 8 -60 8 minecraft:rail
+tp AgentS6 8.5 -60 10.5
+tick 1
+client move 8.5 -60 10.4 ground
+tick 2
+summon minecraft:minecart 8.5 -60 8.5
+ride AgentS6 mount @e[type=minecraft:minecart,limit=1]
+tick 1
+client look 90 30
+tick 12
+client look 80 30
+tick 12
+ride AgentS6 dismount
+tick 2
+kill @e[type=minecraft:minecart]
+setblock 8 -60 8 minecraft:air
+fill 7 -61 7 9 -61 9 minecraft:redstone_ore
+tp AgentS6 8.5 -60 10.5
+tick 1
+client move 8.5 -60 10.4 ground
+tick 2
+summon minecraft:oak_boat 8.5 -60 8.5
+tick 5
+ride AgentS6 mount @e[type=minecraft:oak_boat,limit=1]
+tick 1
+client look 90 30
+tick 12
+ride AgentS6 dismount
+tick 3

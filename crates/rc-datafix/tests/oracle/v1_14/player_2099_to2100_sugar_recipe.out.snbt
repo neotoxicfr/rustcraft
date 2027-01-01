@@ -6,7 +6,7 @@
             "minecraft:sugar_from_sugar_cane",
             "minecraft:stick",
             "minecraft:stick",
-            "Sugar"
+            "minecraft:Sugar"
         ],
         toBeDisplayed: ["minecraft:sugar_from_sugar_cane"]
     },

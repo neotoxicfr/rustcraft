@@ -35,7 +35,7 @@ pub(crate) fn mount_of(e: &crate::entities::Entity, cols: i32) -> Option<Mount> 
 
 /// Displayed name of an entity: custom name, otherwise the type name.
 pub fn display_name(e: &crate::entities::Entity) -> rc_text::Component {
-    if let Some(rc_proto_v777::entity::Meta::Text(Some(n))) = e.meta.get(&2)
+    if let Some(rc_packets::entity::Meta::Text(Some(n))) = e.meta.get(&2)
         && let Some(c) = rc_text::from_nbt(n)
     {
         return c;

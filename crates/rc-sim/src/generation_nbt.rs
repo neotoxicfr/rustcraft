@@ -7,6 +7,7 @@ use hashbrown::{HashMap, HashSet};
 use rc_data::VersionData;
 use rc_proto::nbt::Nbt;
 use rc_world::{Container, LightLayer, SECTION_BIOMES, SECTION_BLOCKS, Section};
+use rc_worldgen::biome::SectionBiomes;
 use rc_worldgen::decor_blocks::{BlockId, Blocks};
 use rc_worldgen::decor_region::{BeData, DecoChunk, FLUID_TICK_NAMES, Hm, OldStep};
 
@@ -20,36 +21,44 @@ use crate::states::States;
 pub const DECORATED: &str = "minecraft:initialize_light";
 pub const TERRAIN: &str = "minecraft:terrain";
 
+/// Disk statuses, in the official order.
+const STATUSES: [&str; 11] = [
+    "empty",
+    "structure_starts",
+    "structure_references",
+    "noise_biomes",
+    "biomes",
+    "terrain",
+    "features",
+    "initialize_light",
+    "light",
+    "spawn",
+    "full",
+];
+
+/// Disk status of rank `rank` (see [`status_rank`]).
+pub(crate) fn status_name(rank: u8) -> String {
+    format!("minecraft:{}", STATUSES[usize::from(rank)])
+}
+
 /// Rank of a disk status (official order), `None` if unknown.
 pub fn status_rank(s: &str) -> Option<u8> {
-    const ORDER: [&str; 12] = [
-        "empty",
-        "structure_starts",
-        "structure_references",
-        "biomes",
-        "noise",
-        "surface",
-        "carvers",
-        "terrain",
-        "features",
-        "initialize_light",
-        "light",
-        "spawn",
-    ];
     let s = s.strip_prefix("minecraft:").unwrap_or(s);
-    if s == "full" {
-        return Some(12);
-    }
-    ORDER.iter().position(|o| *o == s).map(|i| i as u8)
+    STATUSES.iter().position(|o| *o == s).map(|i| i as u8)
 }
 
 /// Whether a saved chunk is at a known status under `terrain`: nothing is built in it yet.
 pub(crate) fn before_terrain(root: &Nbt) -> bool {
-    root.get("Status").and_then(Nbt::as_str).and_then(status_rank).is_some_and(|rank| rank < RANK_TERRAIN)
+    root.get("status").and_then(Nbt::as_str).and_then(status_rank).is_some_and(|rank| rank < RANK_TERRAIN)
+}
+
+/// Whether the part under y = 0 of a chunk from before 1.18 is still to be made (`retrogen`).
+pub(crate) fn is_below_zero(root: &Nbt) -> bool {
+    root.get("retrogen").and_then(|r| int(r, "has_below_zero_retrogen")).is_some_and(|below_zero| below_zero != 0)
 }
 
 /// How far the old version had taken a converted chunk (`target_status` of its
-/// `below_zero_retrogen`).
+/// `retrogen`).
 fn old_step(retrogen: &Nbt) -> OldStep {
     match retrogen.get("target_status").and_then(Nbt::as_str).and_then(status_rank) {
         Some(rank) if rank < RANK_TERRAIN => OldStep::NoTerrain,
@@ -73,16 +82,20 @@ pub(crate) fn structure_starts_proto((cx, cz): (i32, i32), min_section: i32, tim
         ("zPos".into(), Nbt::Int(cz)),
         ("LastUpdate".into(), Nbt::Long(time)),
         ("InhabitedTime".into(), Nbt::Long(0)),
-        ("Status".into(), Nbt::String("minecraft:structure_starts".into())),
+        ("status".into(), Nbt::String("minecraft:structure_starts".into())),
         ("structures".into(), structures),
         ("sections".into(), Nbt::List(Vec::new())),
     ])
 }
 
-pub const RANK_TERRAIN: u8 = 7;
-pub const RANK_FEATURES: u8 = 8;
-const RANK_SPAWN: u8 = 11;
-pub const RANK_FULL: u8 = 12;
+const RANK_NOISE_BIOMES: u8 = 3;
+pub const RANK_TERRAIN: u8 = 5;
+pub const RANK_FEATURES: u8 = 6;
+const RANK_SPAWN: u8 = 9;
+pub const RANK_FULL: u8 = 10;
+
+/// 4×4×4 cells of a section: what the generator chooses biomes for.
+const SECTION_CELLS: usize = 64;
 
 fn bits_for(n: usize) -> u8 {
     (usize::BITS - (n.max(1) - 1).leading_zeros()) as u8
@@ -160,14 +173,56 @@ impl<'a> Conv<'a> {
         Container::pack(&dc.blocks[s * SECTION_BLOCKS..(s + 1) * SECTION_BLOCKS], 4, 8, direct)
     }
 
-    fn section_biomes(&self, dc: &DecoChunk, s: usize) -> Vec<u32> {
-        dc.biomes[s * SECTION_BIOMES..(s + 1) * SECTION_BIOMES]
-            .iter()
-            .map(|&b| self.biome_to_reg.get(b as usize).copied().unwrap_or(self.states.default_biome))
-            .collect()
+    fn biome_id(&self, b: u16) -> u32 {
+        self.biome_to_reg.get(usize::from(b)).copied().unwrap_or(self.states.default_biome)
     }
 
-    fn biomes_nbt(&self, v: &[u32]) -> Nbt {
+    fn section_cells(&self, dc: &DecoChunk, s: usize) -> Vec<u32> {
+        dc.biomes[s * SECTION_CELLS..(s + 1) * SECTION_CELLS].iter().map(|&b| self.biome_id(b)).collect()
+    }
+
+    /// Biome of every block of section `s` of the chunk.
+    fn section_biomes(&self, dc: &DecoChunk, s: usize) -> Container {
+        let direct = bits_for(self.states.biome_names.len());
+        let pack = |values: Vec<u32>| Container::pack(&values, 1, 8, direct);
+        match dc.block_biomes.get(s) {
+            Some(Some(SectionBiomes::One(b))) => Container::Single(self.biome_id(*b)),
+            Some(Some(SectionBiomes::Each(all))) => pack(all.iter().map(|&b| self.biome_id(b)).collect()),
+            // Never chosen block by block: the same biome all over the chunk (flat worlds).
+            Some(None) | None => {
+                let cells = self.section_cells(dc, s);
+                if cells.iter().all(|&b| b == cells[0]) {
+                    return Container::Single(cells[0]);
+                }
+                pack((0..SECTION_BIOMES).map(|i| cells[cell_of(i)]).collect())
+            }
+        }
+    }
+
+    /// Generator biomes of a section container of the server.
+    pub(crate) fn section_block_biomes(&self, c: &Container) -> SectionBiomes {
+        let of = |reg: u32| self.reg_to_biome.get(&reg).copied().unwrap_or(0);
+        if let Container::Single(b) = c {
+            return SectionBiomes::One(of(*b));
+        }
+        let mut values = [0u32; SECTION_BIOMES];
+        c.unpack_into(&mut values);
+        SectionBiomes::Each(values.into_iter().map(of).collect())
+    }
+
+    /// Gives section `s` of the chunk the biomes of its blocks; each cell takes the one of its
+    /// lowest corner, as the generator reads a chunk whose cells are no longer known.
+    pub(crate) fn set_section_biomes(&self, dc: &mut DecoChunk, s: usize, biomes: SectionBiomes) {
+        for (cell, b) in dc.biomes[s * SECTION_CELLS..(s + 1) * SECTION_CELLS].iter_mut().enumerate() {
+            let (x, z, y) = ((cell & 3) << 2, ((cell >> 2) & 3) << 2, (cell >> 4) << 2);
+            *b = biomes.get((((y << 4) | z) << 4) | x);
+        }
+        dc.block_biomes.resize(self.height.sections, None);
+        dc.block_biomes[s] = Some(biomes);
+    }
+
+    /// Disk container of the biomes of the cells of a section.
+    fn cells_nbt(&self, v: &[u32]) -> Nbt {
         let mut palette: Vec<u32> = Vec::new();
         let raw: Vec<u64> = v
             .iter()
@@ -292,7 +347,10 @@ impl<'a> Conv<'a> {
 
     fn block_ticks(&self, dc: &DecoChunk) -> Nbt {
         let b = self.blocks;
-        gen_ticks(dc, dc.block_ticks.iter().map(|&(p, k, _)| (p, k)), |k| Some(b.block_name(k).to_owned()))
+        gen_ticks(dc, dc.block_ticks.iter().map(|&(p, k, _)| (p, k)), |k| {
+            let name = b.block_name(k);
+            Some(if name.contains(':') { name.to_owned() } else { format!("minecraft:{name}") })
+        })
     }
 
     fn base_root(&self, dc: &DecoChunk, status: &str, time: i64) -> Vec<(String, Nbt)> {
@@ -308,7 +366,7 @@ impl<'a> Conv<'a> {
             ("zPos".into(), Nbt::Int(dc.cz)),
             ("LastUpdate".into(), Nbt::Long(time)),
             ("InhabitedTime".into(), Nbt::Long(inhabited_time(dc))),
-            ("Status".into(), Nbt::String(status.into())),
+            ("status".into(), Nbt::String(status.into())),
             ("structures".into(), structures),
             ("fluid_ticks".into(), fluid_ticks(dc)),
             ("block_ticks".into(), self.block_ticks(dc)),
@@ -334,11 +392,16 @@ impl<'a> Conv<'a> {
             .iter()
             .enumerate()
             .map(|(s, c)| {
-                Nbt::Compound(vec![
+                let mut section = vec![
                     ("Y".into(), Nbt::Byte((self.height.min_section() + s as i32) as i8)),
                     ("block_states".into(), chunk::encode_blocks(c, self.data, self.states)),
-                    ("biomes".into(), self.biomes_nbt(&self.section_biomes(dc, s))),
-                ])
+                    ("biomes".into(), chunk::encode_biomes(&self.section_biomes(dc, s), self.states)),
+                ];
+                // The cells serve the neighbours up to the decoration.
+                if status == TERRAIN {
+                    section.push(("noise_biomes".into(), self.cells_nbt(&self.section_cells(dc, s))));
+                }
+                Nbt::Compound(section)
             })
             .collect();
         root.push(("sections".into(), Nbt::List(sections)));
@@ -383,23 +446,21 @@ impl<'a> Conv<'a> {
         keeping: DiskKeeping,
     ) -> Chunk {
         let n = self.height.sections;
-        let biome_direct = bits_for(self.states.biome_names.len());
         // Lazy: the save writes the sections from memory, nothing encoded here.
         let lazy = keeping.slim && keeping.lazy_generated_sections;
         let mut sections = Vec::with_capacity(n);
         let mut nbt_sections = Vec::with_capacity(if lazy { 0 } else { n });
         for s in 0..n {
             let blocks = self.section_blocks(dc, s);
-            let biome_vals = self.section_biomes(dc, s);
+            let biomes = self.section_biomes(dc, s);
             let non_empty = chunk::count_non_empty(&blocks, self.states);
             if !lazy {
                 nbt_sections.push(Nbt::Compound(vec![
                     ("Y".into(), Nbt::Byte((self.height.min_section() + s as i32) as i8)),
                     ("block_states".into(), chunk::encode_blocks(&blocks, self.data, self.states)),
-                    ("biomes".into(), self.biomes_nbt(&biome_vals)),
+                    ("biomes".into(), chunk::encode_biomes(&biomes, self.states)),
                 ]));
             }
-            let biomes = Container::pack(&biome_vals, 1, 3, biome_direct);
             sections.push(Section { non_empty, blocks, biomes });
         }
         let finals = [Hm::OceanFloor, Hm::MotionBlockingNoLeaves, Hm::MotionBlocking, Hm::WorldSurface];
@@ -418,7 +479,7 @@ impl<'a> Conv<'a> {
         root.push(("Heightmaps".into(), self.heightmaps_nbt(dc, &finals)));
         root.push(("isLightOn".into(), Nbt::Byte(1)));
         // The full chunk keeps its old-terrain blending, plus the regeneration (finished).
-        let written = ["below_zero_retrogen", "InhabitedTime"];
+        let written = ["retrogen", "InhabitedTime"];
         root.extend(dc.keep.iter().filter(|(k, _)| !written.contains(&k.as_str())).cloned());
         let heightmaps = finals
             .iter()
@@ -483,13 +544,28 @@ impl<'a> Conv<'a> {
         self.decoration_chunk_with(root, fill_only_absent_sections())
     }
 
+    /// Biomes of the cells of a disk chunk left once they were chosen, before its terrain. `None`: another
+    /// status, or unreadable.
+    pub(crate) fn biomes_before_terrain(&self, root: &Nbt) -> Option<Vec<u16>> {
+        let rank = status_rank(root.get("status")?.as_str()?)?;
+        if !(RANK_NOISE_BIOMES..RANK_TERRAIN).contains(&rank) {
+            return None;
+        }
+        Some(self.decoration_chunk_from(root, fill_only_absent_sections(), rank)?.0.biomes)
+    }
+
     /// [`Conv::from_nbt`] with the switch given (`fill_absent_only`: only the sections the compound
     /// lacks are filled with air and plains).
     pub(crate) fn decoration_chunk_with(&self, root: &Nbt, fill_absent_only: bool) -> Option<(DecoChunk, u8, Vec<Nbt>)> {
-        let rank = status_rank(root.get("Status")?.as_str()?)?;
-        // Old chunk converted by the game (`below_zero_retrogen`): read at any status, its blocks
+        self.decoration_chunk_from(root, fill_absent_only, RANK_TERRAIN)
+    }
+
+    /// `lowest`: rank of the lowest status read.
+    fn decoration_chunk_from(&self, root: &Nbt, fill_absent_only: bool, lowest: u8) -> Option<(DecoChunk, u8, Vec<Nbt>)> {
+        let rank = status_rank(root.get("status")?.as_str()?)?;
+        // Old chunk converted by the game (`retrogen` under y = 0): read at any status, its blocks
         // are kept and the band under y = 0 regenerated (never regenerated entirely over it).
-        let retro = root.get("below_zero_retrogen").map(|r| rc_worldgen::decor_region::Retro {
+        let retro = root.get("retrogen").filter(|_| is_below_zero(root)).map(|r| rc_worldgen::decor_region::Retro {
             reached: old_step(r),
             missing_bedrock: match r.get("missing_bedrock") {
                 Some(Nbt::LongArray(l)) => l.iter().map(|&v| v as u64).collect(),
@@ -497,7 +573,7 @@ impl<'a> Conv<'a> {
                 _ => Vec::new(),
             },
         });
-        if (rank < RANK_TERRAIN && retro.is_none()) || int(root, "DataVersion")? < i64::from(DATA_VERSION) {
+        if (rank < lowest && retro.is_none()) || int(root, "DataVersion")? < i64::from(DATA_VERSION) {
             return None;
         }
         let (cx, cz) = (int(root, "xPos")? as i32, int(root, "zPos")? as i32);
@@ -531,17 +607,32 @@ impl<'a> Conv<'a> {
                 unpack(bs.get("data"), &pal, bits_for(pal.len()).max(4), dst)?;
                 read[i].0 = true;
             }
-            if let Some(bi) = s.get("biomes") {
-                let pal: Vec<u32> = list(bi.get("palette"))
+            let biome_palette = |container: &Nbt| -> Vec<u32> {
+                list(container.get("palette"))
                     .iter()
                     .map(|e| {
                         let reg = e.as_str().and_then(|n| self.states.biomes.get(n));
                         reg.and_then(|r| self.reg_to_biome.get(r)).map_or(default_biome, |&b| u32::from(b))
                     })
-                    .collect();
-                let mut v = [0u32; SECTION_BIOMES];
-                unpack(bi.get("data"), &pal, bits_for(pal.len()), &mut v)?;
-                for (d, s) in dc.biomes[i * SECTION_BIOMES..(i + 1) * SECTION_BIOMES].iter_mut().zip(v) {
+                    .collect()
+            };
+            if let Some(bi) = s.get("biomes") {
+                let pal = biome_palette(bi);
+                let biomes = if let [only] = pal[..] {
+                    SectionBiomes::One(only as u16)
+                } else {
+                    let mut v = [0u32; SECTION_BIOMES];
+                    unpack(bi.get("data"), &pal, bits_for(pal.len()), &mut v)?;
+                    SectionBiomes::Each(v.into_iter().map(|b| b as u16).collect())
+                };
+                self.set_section_biomes(&mut dc, i, biomes);
+                read[i].1 = true;
+            }
+            if let Some(cells) = s.get("noise_biomes") {
+                let pal = biome_palette(cells);
+                let mut v = [0u32; SECTION_CELLS];
+                unpack(cells.get("data"), &pal, bits_for(pal.len()), &mut v)?;
+                for (d, s) in dc.biomes[i * SECTION_CELLS..(i + 1) * SECTION_CELLS].iter_mut().zip(v) {
                     *d = s as u16;
                 }
                 read[i].1 = true;
@@ -568,6 +659,7 @@ impl<'a> Conv<'a> {
                 _ => dc.prime(self.blocks, hm),
             }
         }
+        dc.without_generation_surface = rank >= RANK_TERRAIN && maps.is_none_or(|m| m.get(HEIGHTMAPS[0].0).is_none());
         for (si, l) in list(root.get("PostProcessing")).iter().enumerate() {
             let Nbt::List(l) = l else { continue };
             for v in l {
@@ -578,12 +670,12 @@ impl<'a> Conv<'a> {
         // Structures, fluid ticks and entities of the proto-chunks: kept as is.
         dc.structures = root.get("structures").cloned();
         let fluids = saved_ticks(root.get("fluid_ticks"), (cx, cz), |n| fluid_index(&FLUID_TICK_NAMES, n));
-        dc.fluid_ticks.extend(fluids.iter().map(|t| (t.pos, t.kind as u8)));
+        dc.fluid_ticks.extend(fluids.iter().map(|t| (t.pos, t.kind as u8, false)));
         let blocks = saved_ticks(root.get("block_ticks"), (cx, cz), |n| self.blocks.block_id(n).map(u32::from));
         dc.block_ticks.extend(blocks.iter().map(|t| (t.pos, t.kind as BlockId, 0)));
         dc.entities = list(root.get("entities")).to_vec();
         dc.retro = retro;
-        for k in ["blending_data", "below_zero_retrogen", "InhabitedTime", crate::upgrade_data::FIELD] {
+        for k in ["blending_data", "retrogen", "InhabitedTime", crate::upgrade_data::FIELD] {
             if let Some(v) = root.get(k) {
                 dc.keep.push((k.to_owned(), v.clone()));
             }
@@ -606,9 +698,14 @@ fn fill_absent_sections(dc: &mut DecoChunk, read: &[(bool, bool)], air: u32, pla
             dc.blocks[i * SECTION_BLOCKS..(i + 1) * SECTION_BLOCKS].fill(air);
         }
         if let Some(p) = plains.filter(|&p| !biomes && p != 0) {
-            dc.biomes[i * SECTION_BIOMES..(i + 1) * SECTION_BIOMES].fill(p);
+            dc.biomes[i * SECTION_CELLS..(i + 1) * SECTION_CELLS].fill(p);
         }
     }
+}
+
+/// Cell of block `i` of a section.
+fn cell_of(i: usize) -> usize {
+    ((i >> 10) << 4) | (((i >> 6) & 3) << 2) | ((i >> 2) & 3)
 }
 
 /// Values of a disk palette container (`data` absent: single value). An empty palette is
@@ -689,7 +786,9 @@ fn gen_ticks<K: Copy + Eq + std::hash::Hash>(
 }
 
 fn fluid_ticks(dc: &DecoChunk) -> Nbt {
-    gen_ticks(dc, dc.fluid_ticks.iter().copied(), |k| FLUID_TICK_NAMES.get(usize::from(k)).map(|n| (*n).to_owned()))
+    gen_ticks(dc, dc.fluid_ticks.iter().map(|&(p, k, _)| (p, k)), |k| {
+        FLUID_TICK_NAMES.get(usize::from(k)).map(|n| (*n).to_owned())
+    })
 }
 
 /// Position to post-process, game format: x | y << 4 | z << 8, local to the section (`ly`:
@@ -789,12 +888,12 @@ mod post_tests {
         // Blocks all at state 0 (no fluid): the old code read back the final state and
         // saved nothing.
         dc.fluid_ticks = vec![
-            ([20, 70, 40], 0),  // water
-            ([20, 70, 40], 0),  // duplicate
-            ([20, 70, 40], 2),  // lava, same position: kept
-            ([0, 70, 40], 0),   // neighbouring chunk
-            ([21, 400, 41], 1), // out of height
-            ([17, -64, 33], 3), // flowing lava
+            ([20, 70, 40], 0, false),  // water
+            ([20, 70, 40], 0, true),   // duplicate
+            ([20, 70, 40], 1, true),   // lava, same position: kept
+            ([0, 70, 40], 0, false),   // neighbouring chunk
+            ([21, 400, 41], 1, false), // out of height
+            ([17, -64, 33], 1, false),
         ];
         let Nbt::List(l) = super::fluid_ticks(&dc) else { panic!("list expected") };
         let got: Vec<(String, i64, i64, i64, i64, i64)> = l
@@ -805,7 +904,7 @@ mod post_tests {
             })
             .collect();
         let want =
-            [("minecraft:water", 20, 70, 40), ("minecraft:lava", 20, 70, 40), ("minecraft:flowing_lava", 17, -64, 33)];
+            [("minecraft:water", 20, 70, 40), ("minecraft:lava", 20, 70, 40), ("minecraft:lava", 17, -64, 33)];
         assert_eq!(got, want.map(|(n, x, y, z)| (n.to_owned(), x, y, z, 0, 0)));
     }
 }

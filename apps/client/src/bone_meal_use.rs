@@ -61,7 +61,11 @@ fn valid_target(w: &impl World, p: P) -> bool {
         "shelf_mushroom" => int("age") < 1,
         "cave_vines" | "cave_vines_plant" => !flag("berries"),
         "mangrove_propagule" => !flag("hanging") || int("age") != 4,
-        "short_dry_grass" | "small_dripleaf" | "sunflower" | "lilac" | "rose_bush" | "peony" | "pink_petals"
+        "small_dripleaf" => {
+            let (q, half) = if w.prop(p, "half") == Some("lower") { (up, "upper") } else { (down, "lower") };
+            w.name(q) == w.name(p) && w.prop(q, "half") == Some(half)
+        }
+        "short_dry_grass" | "sunflower" | "lilac" | "rose_bush" | "peony" | "pink_petals"
         | "wildflowers" => true,
         "grass_block" | "crimson_nylium" | "warped_nylium" | "bamboo_sapling" => free_above(),
         "moss_block" | "pale_moss_block" => w.is_air(up),
@@ -295,6 +299,18 @@ mod tests {
 
     fn ok(w: &Fake, p: P) -> bool {
         predicts_success(w, p, UP)
+    }
+
+    /// Half a small dripleaf alone takes no bone meal, as on the server; whole, either half does.
+    #[test]
+    fn small_dripleaf_needs_its_two_halves() {
+        let mut w = Fake::default();
+        w.set([0, 0, 0], "small_dripleaf[half=lower]");
+        w.set([5, 1, 0], "small_dripleaf[half=upper]");
+        w.set([5, 0, 0], "small_dripleaf[half=upper]");
+        assert!(![[0, 0, 0], [5, 1, 0], [5, 0, 0]].into_iter().any(|p| ok(&w, p)));
+        w.set([0, 1, 0], "small_dripleaf[half=upper]");
+        assert!(ok(&w, [0, 0, 0]) && ok(&w, [0, 1, 0]));
     }
 
     /// Targets added in 26.3 (nether, climbing plants, bushes, water): success predicted where the

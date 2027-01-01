@@ -3,7 +3,7 @@
 //! horizontally, 8 higher), without collision, for 80 ticks; then it falls as an item
 //! (4 times out of 5) or breaks (event 2003). Rules recorded from game 26.3, in our own words.
 
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use crate::player::Stack;
 use crate::projectiles::{PKind, Proj};

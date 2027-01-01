@@ -187,12 +187,19 @@ fn register_species_goals(_s: &Server, m: &mut Mob) {
             g.add(4, Goal::Surf(SGoal::move_to_block(Mtb::RemoveEgg, 1.0, 24, 3, 0)));
             g.add(8, look_player(8.0));
             g.add(8, look_around());
-            // Spear (zombie, husk, zombie villager armed with a spear), then melee, then
-            // nighttime village crossing (doors according to the door-breaking ability).
-            g.add(2, Goal::Spear(super::piglins::spear::SpearGoal::new()));
-            g.add(3, melee(1.0, false, Melee::Zombie { raise: 0 }));
-            g.add(6, Goal::Ill(IGoal::village_walk()));
-            g.add(7, stroll(1.0));
+            if m.kind == Kind::Frostbite {
+                // Ice balls, else melee; it walks into water like anywhere else.
+                g.add(1, Goal::Extra(super::variants::Xg::FrostbiteThrow(Default::default())));
+                g.add(2, melee(1.0, false, Melee::Zombie { raise: 0 }));
+                g.add(3, Goal::Stroll { speed: 1.0, interval: 120, prob: None, wanted: [0.0; 3] });
+            } else {
+                // Spear (zombie, husk, zombie villager armed with a spear), then melee, then
+                // nighttime village crossing (doors according to the door-breaking ability).
+                g.add(2, Goal::Spear(super::piglins::spear::SpearGoal::new()));
+                g.add(3, melee(1.0, false, Melee::Zombie { raise: 0 }));
+                g.add(6, Goal::Ill(IGoal::village_walk()));
+                g.add(7, stroll(1.0));
+            }
             t.add(1, hurt_by(true));
             t.add(2, nearest(Who::Player, true));
             t.add(3, nearest(Who::Villager, false));
@@ -802,7 +809,9 @@ impl Server {
             "minecraft:item.golden_dandelion.unuse"
         };
         let p = m.block_pos().map(|v| f64::from(v) + 0.5);
-        self.world_sound(snd, 7, p, 1.0, 1.0);
+        if !m.x.silent {
+            self.world_sound(snd, 7, p, 1.0, 1.0);
+        }
         true
     }
 
@@ -945,8 +954,8 @@ impl Server {
         if let Some(with_item) = self.leash_interact(m, slot) {
             return (true, with_item);
         }
-        // Then the own interaction; if it does nothing, the item acts on the mob.
-        let used = self.mob_interact(m, slot, &item) || self.item_on_mob(m, slot);
+        // Then the own interaction.
+        let used = self.mob_interact(m, slot, &item);
         if used {
             self.game_event_at("minecraft:entity_interact", m.pos(), Some(Ent::Player));
         }
@@ -964,7 +973,7 @@ impl Server {
         }
         // F05: trading (villager, wandering trader).
         if super::villager::is_npc(m.kind)
-            && let Some(r) = self.npc_interact(m, &item)
+            && let Some(r) = self.npc_interact(m)
         {
             return r;
         }
@@ -1032,6 +1041,10 @@ impl Server {
                 self.hurt_item(slot, 1);
                 // The client cannot tell the sheep was ready: the server swings the arm.
                 self.mobs.interaction_swing = InteractSwing::ServerOnly;
+                return true;
+            }
+            Kind::Sheep if !m.sheared && self.item_tag(&item, "minecraft:sheep_wool_dyes") => {
+                self.sheep_dye(m, slot);
                 return true;
             }
             // Bogged: shearing (mushrooms dropped at box height, saved state).
@@ -1302,15 +1315,16 @@ impl Server {
 
     /// Random jump within ±5/±2/±5 (no particles, outside blocks forbidden to cats) then
     /// loot from the gift table in front of them.
-    fn cat_morning_gift(&mut self, m: &mut Mob) {
+    pub(super) fn cat_morning_gift(&mut self, m: &mut Mob) {
         let b = m.block_pos();
         let x = f64::from(b[0] + m.rng.next_int_bound(11) - 5);
         let y = f64::from(b[1] + m.rng.next_int_bound(5) - 2);
         let z = f64::from(b[2] + m.rng.next_int_bound(11) - 5);
         self.mob_random_teleport(m, [x, y, z], "minecraft:cat_does_not_teleport_to");
         let c = m.block_pos();
-        let yaw = m.body_yaw.to_radians();
-        let at = [f64::from(c[0]) - f64::from(yaw.sin()), f64::from(c[1]), f64::from(c[2]) + f64::from(yaw.cos())];
+        let yaw = m.body_yaw * super::mth::DEG;
+        let (sin, cos) = (super::mth::sin(yaw), super::mth::cos(yaw));
+        let at = [f64::from(c[0]) - f64::from(sin), f64::from(c[1]), f64::from(c[2]) + f64::from(cos)];
         let ctx = crate::loot::Ctx::default();
         let drops = super::surface::loot(self, "minecraft:gameplay/cat_morning_gift", &ctx);
         for d in drops {
@@ -1382,8 +1396,10 @@ impl Server {
         }
         if (m.cat_lying || m.cat_relax) && m.tick_count % 5 == 0 {
             let s = self.variant_sound(m, "purr_sound").unwrap_or_else(|| "minecraft:entity.cat.purr".into());
-            let v = 0.6 + 0.4 * (m.rng.next_float() - m.rng.next_float());
-            self.mob_sound(m, &s, v, 1.0);
+            if !s.is_empty() {
+                let v = 0.6 + 0.4 * (m.rng.next_float() - m.rng.next_float());
+                self.mob_sound(m, &s, v, 1.0);
+            }
         }
     }
 }

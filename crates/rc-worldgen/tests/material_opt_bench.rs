@@ -15,8 +15,8 @@ use std::time::Instant;
 use rayon::prelude::*;
 use rc_worldgen::Ctx;
 use rc_worldgen::Volume;
-use rc_worldgen::biome::{ChunkBiomes, Searcher};
-use rc_worldgen::material::{BiomeView, Env, MatOpts, possible_biomes, record_top_material_calls};
+use rc_worldgen::biome::{ChunkBiomes, SectionBiomes};
+use rc_worldgen::material::{BiomeView, Env, MatOpts, possible_biomes};
 use rc_worldgen::proto::ProtoTerrain;
 use rc_worldgen::terrain::{BiomeCache, Stage, TerrainGenerator};
 
@@ -98,61 +98,20 @@ fn surface_phases(t: &TerrainGenerator, cache: &BiomeCache, filled: &[ProtoTerra
         for (chunk, copy) in filled.iter().zip(copies.iter_mut()) {
             let chunks = region(cache, chunk.cx, chunk.cz);
             let possible = possible_biomes(t.biome_names.len(), &chunks);
-            let mut view = BiomeView::Region {
-                chunks,
-                cx: chunk.cx,
-                cz: chunk.cz,
-                zoom_seed: t.zoom_seed,
-                min_qy: t.world_min_y >> 2,
-                max_qy: (t.world_min_y >> 2) + (t.world_height >> 2) - 1,
-            };
+            let sections = t.chunk_block_biomes((chunk.cx, chunk.cz), cache);
+            let biomes = BiomeView { sections: &sections, min_y: t.world_min_y };
             let mut ctx = Ctx::cached();
-            let mut env = Env { g: &t.g, ctx: &mut ctx, biomes: &mut view };
+            let mut env = Env { g: &t.g, ctx: &mut ctx, biomes };
             let (full, narrowed) = surface_volume(t, chunk);
             match k {
                 0 => drop(std::hint::black_box(t.material.compile(&mut env, narrowed, None))),
                 1 => drop(std::hint::black_box(t.material.compile(&mut env, narrowed, Some(&possible)))),
-                _ => t.material.build_surface(copy, &t.blocks, &mut env, full, Some(&possible)),
+                _ => t.material.build_surface(copy, &t.blocks, &mut env, full, Some(&possible), None),
             }
         }
         *slot = s.elapsed().as_secs_f64() * 1e3 / filled.len() as f64;
     }
     out
-}
-
-/// Cave top material on 1 thread: calls per chunk and microseconds per call, replayed right after
-/// the surface step of the same chunk (so that the column levels kept for it are found), through
-/// the view the caves use today or the biomes of the chunks around.
-fn top_material_cost(t: &TerrainGenerator, cache: &BiomeCache, g: &[(i32, i32)], from_chunks: bool) -> (f64, f64) {
-    let (mut n, mut seconds) = (0usize, 0.0);
-    for &(cx, cz) in g {
-        let (_, calls) = record_top_material_calls(|| t.generate(cx, cz, cache, None));
-        let chunk = t.generate_until(cx, cz, cache, None, Stage::Surface);
-        let mut ctx = Ctx::cached();
-        let mut view = if from_chunks {
-            BiomeView::ChunkThenSource {
-                chunks: region(cache, cx, cz),
-                cx,
-                cz,
-                zoom_seed: t.zoom_seed,
-                min_qy: t.world_min_y >> 2,
-                max_qy: (t.world_min_y >> 2) + (t.world_height >> 2) - 1,
-                src: &t.source,
-                searcher: Searcher::default(),
-            }
-        } else {
-            BiomeView::Source { src: &t.source, zoom_seed: t.zoom_seed, searcher: Searcher::default() }
-        };
-        let mut env = Env { g: &t.g, ctx: &mut ctx, biomes: &mut view };
-        let s = Instant::now();
-        for &([x, y, z], under_fluid) in &calls {
-            let (lx, lz) = (x - chunk.min_x(), z - chunk.min_z());
-            std::hint::black_box(t.material.top_material(&chunk, &mut env, lx, y, lz, under_fluid));
-        }
-        seconds += s.elapsed().as_secs_f64();
-        n += calls.len();
-    }
-    (n as f64 / g.len() as f64, seconds * 1e6 / n.max(1) as f64)
 }
 
 /// Chunks of `t` whose biomes are all (`all`) or partly among `names`, on a coarse grid.
@@ -197,9 +156,9 @@ fn vein_prefill_cost(t: &TerrainGenerator, filled: &[ProtoTerrain]) -> (f64, f64
         for _ in 0..5 {
             for (&narrowed, &top) in volumes.iter().zip(&tops) {
                 let mut ctx = Ctx::cached();
-                let mut view =
-                    BiomeView::Source { src: &t.source, zoom_seed: t.zoom_seed, searcher: Searcher::default() };
-                let mut env = Env { g: &t.g, ctx: &mut ctx, biomes: &mut view };
+                // The veins read no biome.
+                let biomes = BiomeView { sections: &[SectionBiomes::One(0)], min_y: 0 };
+                let mut env = Env { g: &t.g, ctx: &mut ctx, biomes };
                 std::hint::black_box(t.material.prefill_with(&mut env, narrowed, o, Some(top)));
             }
         }
@@ -214,12 +173,11 @@ const EARLIER_PATHS: MatOpts = MatOpts {
     row_kernel: false,
     direct_solid_write: false,
     vein_top_bound: false,
-    cave_top_column_memo: false,
     ..MatOpts::NEW
 };
 
-/// Phases of the surface step for each lead alone over the earlier paths, then combined, and cost
-/// of the cave top material, 2 alternating passes, 1 thread:
+/// Phases of the surface step for each lead alone over the earlier paths, then combined, 2
+/// alternating passes, 1 thread:
 /// `cargo test --release -p rc-worldgen --test material_opt_bench surface_phases -- --ignored --nocapture`.
 #[test]
 #[ignore = "benchmark"]
@@ -274,16 +232,6 @@ fn surface_phases_bench() {
                 "pass {pass} {label:>8} veins alone: {unbounded:.3} ms / chunk, bounded at the highest solid {bounded:.3} (+ {bound:.3} to find the bound)"
             );
         }
-        for (name, o, from_chunks) in [
-            ("earlier, source", e, false),
-            ("+memo, source", MatOpts { cave_top_column_memo: true, ..e }, false),
-            ("earlier, chunks", e, true),
-            ("new, chunks", MatOpts::NEW, true),
-        ] {
-            t.material.opts = o;
-            let (calls, us) = top_material_cost(&t, &cache, &grid, from_chunks);
-            eprintln!("pass {pass} caves {name:>16}: {calls:.1} top material calls / chunk, {us:.2} µs / call");
-        }
     }
 }
 
@@ -294,18 +242,12 @@ fn surface_step_ms(t: &TerrainGenerator, cache: &BiomeCache, filled: &[ProtoTerr
     for (chunk, copy) in filled.iter().zip(copies.iter_mut()) {
         let chunks = region(cache, chunk.cx, chunk.cz);
         let possible = possible_biomes(t.biome_names.len(), &chunks);
-        let mut view = BiomeView::Region {
-            chunks,
-            cx: chunk.cx,
-            cz: chunk.cz,
-            zoom_seed: t.zoom_seed,
-            min_qy: t.world_min_y >> 2,
-            max_qy: (t.world_min_y >> 2) + (t.world_height >> 2) - 1,
-        };
+        let sections = t.chunk_block_biomes((chunk.cx, chunk.cz), cache);
+        let biomes = BiomeView { sections: &sections, min_y: t.world_min_y };
         let mut ctx = Ctx::cached();
-        let mut env = Env { g: &t.g, ctx: &mut ctx, biomes: &mut view };
+        let mut env = Env { g: &t.g, ctx: &mut ctx, biomes };
         let (full, _) = surface_volume(t, chunk);
-        t.material.build_surface(copy, &t.blocks, &mut env, full, Some(&possible));
+        t.material.build_surface(copy, &t.blocks, &mut env, full, Some(&possible), None);
     }
     s.elapsed().as_secs_f64() * 1e3 / filled.len() as f64
 }

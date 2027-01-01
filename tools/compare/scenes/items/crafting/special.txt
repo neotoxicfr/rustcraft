@@ -1,0 +1,3 @@
+# The recipes whose result depends on what the items carry.
+setblock 0 -60 2 crafting_table
+every special

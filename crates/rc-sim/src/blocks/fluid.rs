@@ -123,10 +123,9 @@ impl Server {
             || self.tag_id(crate::tag_bits::TagId::WashedAwayByFluids, self.view().block(s))
     }
 
-    /// `fluid_type` = exact type (`Fluid::type_id`).
-    fn can_hold_specific(&self, s: u32, fluid_type: u8) -> bool {
+    fn can_hold_specific(&self, s: u32, still_water: bool) -> bool {
         if self.view().sim(s) & sim_bits::LIQUID_CONTAINER != 0 {
-            fluid_type == 1 && self.view().sim(s) & sim_bits::PLACE_WATER != 0
+            still_water && self.view().sim(s) & sim_bits::PLACE_WATER != 0
         } else {
             true
         }
@@ -141,7 +140,7 @@ impl Server {
     }
 
     fn can_pass(&self, kind: u8, src: u32, dir: Dir, ts: u32, tf: Fluid) -> bool {
-        self.maybe_pass(kind, src, dir, ts, tf) && self.can_hold_specific(ts, kind * 2)
+        self.maybe_pass(kind, src, dir, ts, tf) && self.can_hold_specific(ts, false)
     }
 
     fn is_hole(&self, kind: u8, top: u32, bottom: u32) -> bool {
@@ -149,7 +148,7 @@ impl Server {
             return false;
         }
         let bf = self.fluid_of(bottom);
-        bf.kind == kind || (self.can_hold_any(bottom) && self.can_hold_specific(bottom, kind * 2))
+        bf.kind == kind || (self.can_hold_any(bottom) && self.can_hold_specific(bottom, false))
     }
 
     fn convert_to_source(&self, kind: u8) -> bool {
@@ -222,7 +221,7 @@ impl Server {
                 fs = nf;
                 bs = self.legacy_block(nf);
                 self.set_update(p, bs);
-                self.schedule_fluid_tick(p, nf.type_id(), delay);
+                self.schedule_fluid_tick(p, nf.kind, delay);
             }
         }
         self.spread(p, bs, fs);
@@ -237,8 +236,7 @@ impl Server {
         let bf = self.fluid_of(bs);
         if self.maybe_pass(f.kind, s, Dir::Down, bs, bf) {
             let nb = self.next_fluid_at(f.kind, bp, bs);
-            let nt = nb.type_id();
-            if self.yields_to(bf, bp, nb.kind, Dir::Down) && self.can_hold_specific(bs, nt) {
+            if self.yields_to(bf, bp, nb.kind, Dir::Down) && self.can_hold_specific(bs, nb.is_still_water()) {
                 self.flow_into(f.kind, bp, bs, Dir::Down, nb);
                 if self.source_neighbors(f.kind, p) >= 3 {
                     self.spread_sides(p, f, s);
@@ -284,7 +282,7 @@ impl Server {
             let tf = self.fluid_of(ts);
             if self.maybe_pass(kind, s, d, ts, tf) {
                 let nf = self.next_fluid_at(kind, tp, ts);
-                if self.can_hold_specific(ts, nf.type_id()) {
+                if self.can_hold_specific(ts, nf.is_still_water()) {
                     let distance = if self.ctx_hole(&mut ctx, kind, tp) {
                         0
                     } else {
@@ -367,10 +365,9 @@ impl Server {
         if !self.view().is_air(s) {
             if kind == 2 {
                 self.level_event(1501, p, 0);
-            } else {
-                // Water: the carried-away block drops its loot (no tool, block entity in place).
-                self.drop_resources(p, s, None);
             }
+            // The carried-away block breaks, loot included.
+            self.destroy_block(p, true, 512);
         }
         let ns = self.legacy_block(target);
         self.set_update(p, ns);
@@ -378,8 +375,17 @@ impl Server {
 
     // --- Liquid blocks. ---
 
-    /// Water-lava meeting (in the lava block); false if the lava was transformed.
-    fn settle_lava_contact(&mut self, s: u32, p: P) -> bool {
+    /// Water-lava meeting (in the lava block), water beside blue ice; false if the liquid was
+    /// transformed.
+    fn settle_liquid_contact(&mut self, s: u32, p: P) -> bool {
+        if self.fluid_of(s).kind == 1 && self.view().kind(s) == Kind::Water {
+            let blue_ice = self.bs.t.id.blue_ice;
+            if Dir::HORIZONTAL.iter().any(|&d| self.view().block(self.get(rel(p, d))) == blue_ice) {
+                let ice = self.view().default_state(self.bs.t.id.brittle_ice);
+                self.set_update(p, ice);
+                return false;
+            }
+        }
         if self.view().kind(s) != Kind::Lava {
             return true;
         }
@@ -407,10 +413,10 @@ impl Server {
     /// Liquid block placed (or warned by a neighbour, same reaction): its fluid tick, then the
     /// bubble column a full source water over soul sand or magma plans.
     pub(crate) fn liquid_on_place(&mut self, s: u32, p: P) {
-        if self.settle_lava_contact(s, p) {
+        if self.settle_liquid_contact(s, p) {
             let f = self.fluid_of(s);
             let delay = self.fluid_delay(f.kind);
-            self.schedule_fluid_tick(p, f.type_id(), delay);
+            self.schedule_fluid_tick(p, f.kind, delay);
         }
         self.water_plan_column(s, p);
     }
@@ -425,7 +431,7 @@ impl Server {
         let f = self.fluid_of(s);
         if f.source || self.fluid_of(ns).source {
             let delay = self.fluid_delay(f.kind);
-            self.schedule_fluid_tick(p, f.type_id(), delay);
+            self.schedule_fluid_tick(p, f.kind, delay);
         }
         if dir == Dir::Down {
             self.water_plan_column_over(s, p, ns);

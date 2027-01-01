@@ -78,7 +78,7 @@ fn name((o, sc): &(FullOpts, bool)) -> String {
 }
 
 fn bench(c: &mut Criterion) {
-    let Some(d) = need(rc_testdata::version_data(), "26.3 data cache") else { return };
+    let Some(d) = need(rc_testdata::version_data(), "game data cache") else { return };
     let Some(cap) = need(capture(&d), "reference capture") else { return };
     let t = LightTables::new(&d);
     let flats: HashMap<(i32, i32), Vec<u32>> = cap.cols.iter().map(|(&k, (s, _, _))| (k, flat_states(s))).collect();

@@ -5,7 +5,7 @@ use super::*;
 use crate::entities::Entities;
 use crate::entity_events::{roar_on_mount, roar_push};
 use rc_client::EntityEvent;
-use rc_proto_v777::entity::AddEntity;
+use rc_packets::entity::AddEntity;
 
 /// Entities 1, 2… of the given kinds.
 fn world(kinds: &[&str]) -> Entities {
@@ -84,7 +84,7 @@ fn rolled_armadillo_in_a_boat_looks_ahead() {
     for (state, head) in [(0, 72.0), (1, 40.0), (2, 40.0)] {
         let mut all = world(&["armadillo"]);
         let e = all.map.get_mut(&1).unwrap();
-        e.meta.insert(18, rc_proto_v777::entity::Meta::Int(state));
+        e.meta.insert(18, rc_packets::entity::Meta::Int(state));
         e.head = 100.0;
         turn_rider(e, 40.0, true);
         assert_eq!(e.head, head, "state {state}");
@@ -118,7 +118,7 @@ fn roar_pushes_the_living_mount() {
         all.dims = vec![[1.4, 1.6, 1.52, 1.6]];
         let e = all.map.get_mut(&1).unwrap();
         e.pos = [x, 64.0, 10.0];
-        e.meta.insert(9, rc_proto_v777::entity::Meta::Float(health));
+        e.meta.insert(9, rc_packets::entity::Meta::Float(health));
         roar_on_mount(&all, ravager, 1)
     };
     for kind in ["horse", "camel", "pig"] {

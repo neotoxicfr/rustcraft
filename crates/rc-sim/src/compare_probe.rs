@@ -26,15 +26,22 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use rc_client::Event;
+use rc_client::link::Move;
 use rc_proto::nbt::Nbt;
+use rc_text::{Arg, Component, Content};
 
 use crate::blocks::entities::EntKind;
 use crate::blocks::level::Sim;
-use crate::mobs::Mobs;
+use crate::compare_guest::Guests;
 use crate::mobs::jrand::{JRand, NO_SEED};
+use crate::mobs::{Mobs, PlayerPose};
 use crate::nbtio;
 use crate::server::Server;
 use crate::tickrate::Schedule;
+
+#[path = "compare_data.rs"]
+mod data;
 
 // ---- randomness ----
 
@@ -76,6 +83,30 @@ thread_local! {
     /// Seed of the entity being created, and its generator while it draws.
     static OWN_SEED: Cell<Option<i64>> = const { Cell::new(None) };
     static OWN: RefCell<Option<JRand>> = const { RefCell::new(None) };
+    /// When the scene began, and the time it has lasted, which only goes by from tick to tick.
+    static CLOCK: Cell<Option<(Instant, Duration)>> = const { Cell::new(None) };
+}
+
+/// Time of the scene; `None` outside one.
+pub(crate) fn now() -> Option<Instant> {
+    CLOCK.get().map(|(start, lasted)| start + lasted)
+}
+
+/// Date of the scene, in milliseconds: the reference's, 15 June 2026 at noon when it begins.
+pub(crate) fn date() -> Option<i64> {
+    CLOCK.get().map(|(_, lasted)| 1_781_524_800_000 + lasted.as_millis() as i64)
+}
+
+/// The world opens to guests. The two sides of a comparison do not take as many ticks to load their
+/// chunks: the clock and the count of ticks go to the next minute, from which they agree. Gives when
+/// the scene began.
+pub(crate) fn publish(s: &mut Server) -> Instant {
+    let ticks = (s.tick / 1200 + 1) * 1200;
+    // A tick is counted when it begins in the game, when it ends here.
+    s.tick = ticks + 1;
+    let start = CLOCK.get().map_or_else(Instant::now, |(start, _)| start);
+    CLOCK.set(Some((start, TICK * ticks as u32)));
+    start
 }
 
 /// The seed of a generator created during a scene, `None` outside one.
@@ -94,6 +125,15 @@ pub(crate) fn seed_for(salt: i64) -> Option<i64> {
 /// The shared generator of the level `name`, `None` outside a scene.
 pub(crate) fn level_of(name: &str) -> Option<LevelRandom> {
     LEVELS.with_borrow(|l| l.iter().position(|(n, _)| n == name).map(LevelRandom))
+}
+
+/// For a test which checks figures of the game: the current level of `s` draws from a generator of the
+/// game's kind, started from `seed`, and what is created from the seeds which follow, as in a scene.
+pub(crate) fn level_from(s: &mut Server, seed: i64) {
+    SEED.set(Some(seed));
+    LEVELS.set(vec![(s.dim.name.clone(), JRand::new(seed))]);
+    s.life.rng.follow(level_of(&s.dim.name));
+    s.mobs.rng.follow(level_of(&s.dim.name));
 }
 
 /// The next draws are those a new entity makes with its own generator in the game, after `skipped`
@@ -192,7 +232,11 @@ impl LevelRandom {
 
 // ---- scenes ----
 
-/// A script played by one player whose client only accepts the teleports.
+/// Time a tick takes on the scene's clock.
+const TICK: Duration = Duration::from_millis(50);
+
+/// A script played by one player whose client accepts the teleports and does what `client` says, and
+/// by the guests it calls.
 struct Scene {
     s: Server,
     session: rc_client::Session,
@@ -201,8 +245,17 @@ struct Scene {
     /// Every level, sorted by name: the order in which they take their seeds.
     levels: Vec<String>,
     region: Option<Region>,
+    guests: Guests,
     tick: u32,
     out: String,
+    /// `client` lines, sent once the client has answered.
+    actions: Vec<Vec<String>>,
+    /// Number of its last use of an item or of a block.
+    sequence: i32,
+    /// After `watch player`: the player is recorded, with the texts it was shown during the tick.
+    watched: bool,
+    said: Vec<String>,
+    kept: data::Kept,
 }
 
 /// Level and box recorded, with the blocks last written.
@@ -249,11 +302,28 @@ impl Scene {
         }
         each_level(&mut s, |_, _, mobs| mobs.halloween = Some(false));
         LEVELS.set(levels.iter().map(|n| (n.clone(), JRand::new(next_seed().unwrap_or_default()))).collect());
+        // The player of the reference has no client: no skin parts.
+        s.model = (0, 1);
         s.join();
         s.on_view_request(12);
         let now = Instant::now();
-        let (clock, tick, region) = (Schedule::new(now), 0, None);
-        let mut scene = Scene { s, session, clock, last_turn: now, levels, region, tick, out: String::new() };
+        let mut scene = Scene {
+            s,
+            session,
+            clock: Schedule::new(now),
+            last_turn: now,
+            levels,
+            region: None,
+            guests: Guests::default(),
+            tick: 0,
+            out: String::new(),
+            actions: Vec::new(),
+            sequence: 0,
+            watched: false,
+            said: Vec::new(),
+            kept: Default::default(),
+        };
+        CLOCK.set(Some((now, Duration::ZERO)));
         scene.share_generators();
         scene
     }
@@ -304,15 +374,30 @@ impl Scene {
                     _ => return Err("min, mid, max or drawn expected".into()),
                 });
             }
-            "settle" => (0..count(line)?).for_each(|_| self.step()),
+            "watch" if line == "watch player" => {
+                self.watched = true;
+                self.said.clear();
+            }
+            "watch" => return Err("player expected".into()),
+            "client" => {
+                let words: Vec<String> = line.split_whitespace().skip(1).map(str::to_owned).collect();
+                // Sent later: a mistake is told now, on its line.
+                packet(&words)?;
+                self.actions.push(words);
+            }
+            "guest" => self.guests.play(&mut self.s, line)?,
+            "settle" => (0..count(line)?).try_for_each(|_| self.step())?,
             "tick" | "wait" => {
                 for _ in 0..count(line)? {
-                    self.step();
                     self.tick += 1;
+                    self.step()?;
                     self.record();
                 }
             }
             _ => {
+                if self.play_data(line)? {
+                    return Ok(());
+                }
                 // `/tick freeze` is the game's, `tick 5` ours. A command which fails is part of the
                 // scene; one that cannot be read is a mistake.
                 let text = line.strip_prefix('/').unwrap_or(line);
@@ -329,9 +414,15 @@ impl Scene {
     }
 
     /// One tick, then the chunks it asked for, whatever the load of the machine.
-    fn step(&mut self) {
+    fn step(&mut self) -> Result<(), String> {
         IMPOSED_DRAWS.set(0);
+        CLOCK.set(CLOCK.get().map(|(start, lasted)| (start, lasted + TICK)));
         self.answer_as_client();
+        for words in std::mem::take(&mut self.actions) {
+            self.act(&words);
+        }
+        self.session.link.send_tick_end().expect("client");
+        self.guests.act()?;
         self.share_generators();
         assert!(self.s.run_turn(&mut self.clock, &mut self.last_turn), "world closed");
         let started = Instant::now();
@@ -352,7 +443,8 @@ impl Scene {
         }
         // The commands of the scene read and write the light like the packets do.
         self.s.join_light(crate::light_async::Site::Packets);
-        self.session.events.try_iter().for_each(drop);
+        self.said = self.session.events.try_iter().filter_map(|e| heard(&e)).collect();
+        self.guests.receive(self.tick, &mut self.out)
     }
 
     fn answer_as_client(&mut self) {
@@ -366,18 +458,50 @@ impl Scene {
         }
     }
 
-    /// Waits, the world standing still, until every chunk of the box ticks its entities; then puts the
-    /// randomness back to its start.
+    fn act(&mut self, words: &[String]) {
+        let link = &self.session.link;
+        let sent = match packet(words).expect("read once already") {
+            Packet::Move(to, ground) => {
+                link.send_move(Move::Pos { pos: to }, ground, false)
+            }
+            Packet::Look(yaw, pitch) => link.send_move(Move::Rot { yaw, pitch }, self.s.on_ground, false),
+            Packet::Use(hand) => {
+                self.sequence += 1;
+                link.send_use_item(hand, self.sequence, self.s.yaw, self.s.pitch)
+            }
+            Packet::Click(at, face, hand) => {
+                self.sequence += 1;
+                // The middle of the face.
+                let mut within = [0.5; 3];
+                within[[1, 2, 0][face as usize / 2]] = (face % 2) as f32;
+                link.send_use_item_on_hand(hand, at, face, within, false, self.sequence)
+            }
+            Packet::Dig(at, face, action) => {
+                self.sequence += 1;
+                link.send_player_action(action, at, face as u8, self.sequence)
+            }
+            Packet::Release => link.send_player_action(6, [0; 3], 0, 0),
+            Packet::Command(action) => link.send_player_command(action),
+            Packet::Keys(keys) => link.send_input(keys),
+            Packet::Respawn => link.send_client_command(0),
+        };
+        sent.expect("client");
+    }
+
+    /// Waits, the world standing still, until every chunk of the box ticks its entities and has done so
+    /// once with the player in it; then puts the randomness back to its start.
     fn load(&mut self, [x0, z0, x1, z1]: [i32; 4]) -> Result<(), String> {
         let frozen = self.s.cmd.ticking.frozen();
         self.s.cmd.ticking.set_frozen(true);
+        let mut complete = false;
         for turn in 0.. {
-            self.step();
+            self.step()?;
             let missing = (z0..=z1)
                 .flat_map(|z| (x0..=x1).map(move |x| (x, z)))
                 .find(|&c| !self.s.chunk_present(c) || !self.s.entities_tick_in(c));
             match missing {
-                None => break,
+                None if complete => break,
+                None => complete = true,
                 Some(c) if turn == 200 => return Err(format!("chunk {c:?} does not tick: is the player near it?")),
                 Some(_) => {}
             }
@@ -412,12 +536,133 @@ impl Scene {
             write_entities(s, tick, out);
         });
         self.region = Some(region);
+        if self.watched {
+            write_player(&self.s, tick, &self.said, &mut self.out);
+        }
     }
 
     fn close(mut self) {
         self.s.stop_gen();
         self.s.stop_parked();
     }
+}
+
+/// What a `client` line makes the client send.
+enum Packet {
+    Move([f64; 3], bool),
+    Look(f32, f32),
+    Use(i32),
+    Click([i32; 3], i32, i32),
+    Dig([i32; 3], i32, i32),
+    Release,
+    Command(i32),
+    Keys(u8),
+    Respawn,
+}
+
+/// The words after `client`; `Err` if they are none of those `reference.py` lists.
+fn packet(words: &[String]) -> Result<Packet, String> {
+    fn numbers<T: std::str::FromStr, const N: usize>(words: &[&str]) -> Option<[T; N]> {
+        words.iter().map(|w| w.parse().ok()).collect::<Option<Vec<T>>>()?.try_into().ok()
+    }
+    let among = |list: &[&str], word: &str| list.iter().position(|w| *w == word).map(|i| i as i32);
+    let hand = |word| among(&["main", "off"], word);
+    let face = |word| among(&["down", "up", "north", "south", "west", "east"], word);
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let read = || {
+        Some(match words[..] {
+            ["move", ref to @ .., ground] => Packet::Move(numbers(to)?, among(&["air", "ground"], ground)? == 1),
+            ["look", ref to @ ..] => numbers(to).map(|[yaw, pitch]| Packet::Look(yaw, pitch))?,
+            ["use", word] => Packet::Use(hand(word)?),
+            ["click", ref at @ .., side, word] => Packet::Click(numbers(at)?, face(side)?, hand(word)?),
+            ["dig", ref at @ .., side, what] => {
+                Packet::Dig(numbers(at)?, face(side)?, [0, 2, 3][among(&["start", "abort", "stop"], what)? as usize])
+            }
+            ["release"] => Packet::Release,
+            ["wake"] => Packet::Command(0),
+            ["glide"] => Packet::Command(6),
+            ["sprint", word] => Packet::Command(1 + among(&["on", "off"], word)?),
+            ["sneak", word] => Packet::Keys([32, 0][among(&["on", "off"], word)? as usize]),
+            ["respawn"] => Packet::Respawn,
+            _ => return None,
+        })
+    };
+    read().ok_or_else(|| "not something a client does here".into())
+}
+
+/// The text an event shows to the player, as the reference writes it.
+fn heard(event: &Event) -> Option<String> {
+    let (place, text) = match event {
+        Event::Chat { component, .. } => ("chat", &**component),
+        Event::ActionBar(text) | Event::SilentActionBar(text) => ("bar", &**text),
+        Event::Died { message: Some(text), .. } => ("died", &**text),
+        _ => return None,
+    };
+    Some(format!("{place}:{}", words(text)))
+}
+
+/// A text before its translation: its key and what fills it, without its style.
+fn words(text: &Component) -> String {
+    let mut s = match &text.content {
+        Content::Text(t) => t.clone(),
+        Content::Translate { key, with, .. } => {
+            let with: Vec<String> = with
+                .iter()
+                .map(|a| match a {
+                    Arg::Component(c) => words(c),
+                    Arg::Text(t) => t.clone(),
+                })
+                .collect();
+            if with.is_empty() { key.clone() } else { format!("{key}({})", with.join(";")) }
+        }
+        _ => "?".into(),
+    };
+    text.extra.iter().for_each(|c| s += &words(c));
+    s.replace(' ', "_")
+}
+
+/// A line for the player: the name of each field, then its value.
+fn write_player(s: &Server, tick: u32, said: &[String], out: &mut String) {
+    let d = |v: f64| format!("{:016x}", v.to_bits());
+    let f = |v: f32| format!("{:08x}", v.to_bits());
+    let or_none = |list: Vec<String>| if list.is_empty() { "none".into() } else { list.join(",") };
+    let v = &s.life.vit;
+    let mut effects: Vec<_> = s.life.fx.list.iter().map(|e| format!("{}:{}:{}", e.id, e.amp, e.dur)).collect();
+    effects.sort();
+    // The order of the inventory: hotbar, bag, feet to head, off hand, body, saddle.
+    let slots = (36..45).chain(9..36).chain([8, 7, 6, 5, crate::player::OFF_HAND_SLOT, 46, 47]);
+    let items = slots.enumerate().filter_map(|(i, slot)| {
+        let item = s.slots[slot].as_ref()?;
+        Some(format!("{i}={}*{}~{}", item.id, item.count, s.life.items.damage(item)))
+    });
+    let pose = match s.player_pose() {
+        PlayerPose::Standing => "standing",
+        PlayerPose::FallFlying => "fall_flying",
+        PlayerPose::Asleep => "sleeping",
+        PlayerPose::Swimming => "swimming",
+        PlayerPose::SpinAttack => "spin_attack",
+        PlayerPose::Crouching => "crouching",
+    };
+    let bed = v.sleeping.map_or_else(|| "none".into(), |[x, y, z]| format!("{x},{y},{z}"));
+    let respawn = v
+        .respawn
+        .as_ref()
+        .map_or_else(|| "none".into(), |(dim, [x, y, z], .., forced)| format!("{dim},{x},{y},{z},{forced}"));
+    let time = s.clocks.iter().find(|(name, _)| name == "minecraft:overworld").map_or(s.time, |c| c.1);
+    let said = if said.is_empty() { "nothing".into() } else { said.join("|") };
+    let [x, y, z] = s.pos.map(d);
+    let (yaw, pitch, ground) = (f(s.yaw), f(s.pitch), s.on_ground);
+    let _ = write!(out, "{tick} p dimension {} x {x} y {y} z {z} yaw {yaw} pitch {pitch} ground {ground}", s.dim.name);
+    let (health, absorption) = (f(v.health), f(s.life.fx.absorption));
+    let _ = write!(out, " pose {pose} health {health} absorption {absorption} food {}", v.food);
+    let (saturation, exhaustion) = (f(v.saturation), f(v.exhaustion));
+    let _ = write!(out, " saturation {saturation} exhaustion {exhaustion} food_timer {} air {}", v.food_timer, v.air);
+    let _ = write!(out, " fire {} frozen {} fall {} cooldown {}", v.fire, v.ticks_frozen, d(v.fall), v.cooldown);
+    let _ = write!(out, " last_hurt {} death {} bed {bed} sleep {}", f(v.last_hurt), v.death_time, v.sleep_timer);
+    let _ = write!(out, " level {} progress {} score {}", v.xp_level, f(v.xp_progress), v.score);
+    let (effects, items) = (or_none(effects), or_none(items.collect()));
+    let _ = write!(out, " using {} effects {effects} items {items}", v.using.map_or(0, |u| u.1));
+    let _ = writeln!(out, " respawn {respawn} time {time} said {said}");
 }
 
 /// A line per block changed since the last record: x first, then y, then z.
@@ -451,7 +696,12 @@ struct Row {
 /// A line per entity of the level, players aside, by number.
 fn write_entities(s: &Server, tick: u32, out: &mut String) {
     let mut lines: Vec<(i32, String)> = Vec::new();
+    let centers = s.sim_centers();
     let mut add = |id: i32, kind: &str, r: Row| {
+        // Around a player gone from the world after its death, the game holds no entity any more.
+        if !s.entities_loaded_at(((r.pos[0].floor() as i32) >> 4, (r.pos[2].floor() as i32) >> 4), &centers) {
+            return;
+        }
         let d = |v: f64| format!("{:016x}", v.to_bits());
         let f = |v: f32| format!("{:08x}", v.to_bits());
         let known = |v: Option<String>| v.unwrap_or_else(|| "-".into());

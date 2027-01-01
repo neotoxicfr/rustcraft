@@ -121,8 +121,7 @@ impl Server {
             (true, false) => "minecraft:item.mace.smash_ground",
             (false, _) => "minecraft:item.mace.smash_air",
         };
-        let cat = Self::mob_sound_source(m);
-        self.world_sound(sound, cat, m.pos(), 1.0, 1.0);
+        self.mob_sound(m, sound, 1.0, 1.0);
         let name = crate::nbtio::uuid_text(m.uuid);
         self.ghost_push(m);
         self.smash_knockback(Ent::Mob(m.id), &name, fall, t);
@@ -233,7 +232,7 @@ impl Server {
         let res = self.player_attribute("minecraft:knockback_resistance");
         let (p, kb) = smash_power(d, res, mult);
         if p > 0.0 {
-            self.player_add_velocity([kb[0], f64::from(0.7f32), kb[1]]);
+            self.player_push([kb[0], f64::from(0.7f32), kb[1]]);
             self.send_player_velocity();
         }
     }

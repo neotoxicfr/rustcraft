@@ -349,7 +349,7 @@ fn menu_broadcast_and_damage_cooldown_at_the_player_rank() {
     p.s.slots[6] = Some(crate::player::Stack { id: "minecraft:iron_chestplate".into(), count: 1, components: None });
     let worn = |p: &Probe| {
         p.take_events().iter().any(|e| {
-            matches!(e, rc_client::Event::Inventory(rc_proto_v777::item::Inventory::Slot { container: 0, slot: 6, .. }))
+            matches!(e, rc_client::Event::Inventory(rc_packets::item::Inventory::Slot { container: 0, slot: 6, .. }))
         })
     };
     for tnt_first in [true, false] {

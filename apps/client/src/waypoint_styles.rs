@@ -133,7 +133,7 @@ mod tests {
     /// sprite of the full identifier, not the missing texture.
     #[test]
     fn style_received_without_its_namespace_is_drawn() {
-        use rc_proto_v777::waypoint::{Waypoint, WaypointId, WaypointOp, WaypointPos, read_waypoint, write_waypoint};
+        use rc_packets::waypoint::{Waypoint, WaypointId, WaypointOp, WaypointPos, read_waypoint, write_waypoint};
         let table = styles(&[(
             "assets/minecraft/waypoint_style/bowtie.json",
             r#"{"near_distance":64,"sprites":["bowtie","default_0"]}"#,
@@ -151,9 +151,9 @@ mod tests {
     /// found. Skipped without the game.
     #[test]
     fn styles_of_the_installed_game_are_all_drawn() {
-        let install = rc_testdata::need(rc_data::locate("26.3").ok(), "installed 26.3 game");
+        let install = rc_testdata::need(rc_data::locate(rc_data::game::VERSION).ok(), "installed game");
         let assets = install.and_then(|i| rc_assets::Assets::for_install(&i.client_jar, &[], None).ok());
-        let Some(assets) = rc_testdata::need(assets, "26.3 game resources") else { return };
+        let Some(assets) = rc_testdata::need(assets, "game resources") else { return };
         let table = WaypointStyles::load(&assets, &GuiAtlas::load(&assets));
         let mut names: Vec<&str> = table.styles.keys().map(String::as_str).collect();
         names.sort_unstable();

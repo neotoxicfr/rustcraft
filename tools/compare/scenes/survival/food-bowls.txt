@@ -1,0 +1,42 @@
+# Soups give their bowl back, a bottle its glass, in the bag when the stack is not empty; a bucket of milk in the off hand.
+region 4 -61 4 12 -54 12
+effect give AgentS6 minecraft:hunger 100000 199
+settle 69
+effect clear AgentS6 minecraft:hunger
+tick 1
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:mushroom_stew
+tick 1
+client use main
+tick 33
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:beetroot_soup
+tick 1
+client use main
+tick 33
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:rabbit_stew
+tick 1
+client use main
+tick 33
+item replace entity AgentS6 weapon.mainhand with minecraft:honey_bottle 3
+tick 1
+client use main
+tick 43
+client use main
+tick 43
+item replace entity AgentS6 weapon.offhand with minecraft:milk_bucket
+clear AgentS6 minecraft:honey_bottle
+effect give AgentS6 minecraft:speed 60 1
+tick 1
+client use off
+tick 35

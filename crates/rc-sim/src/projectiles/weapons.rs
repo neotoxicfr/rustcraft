@@ -4,7 +4,7 @@
 //! rockets (elytra), item cooldowns (`use_cooldown`).
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::{PKind, Pickup, Proj};
 use crate::items::{component, remove_component, set_component};
@@ -88,6 +88,12 @@ impl Proj {
     }
 }
 
+/// Living flags of a player: uses an item (1), off hand (2), spin attack (4).
+pub(crate) fn living_flags_of(vit: &crate::vitals::Vitals, proj: &super::PlayerProj) -> i8 {
+    let hand = vit.using.as_ref().map_or(0, |(hand, _)| if *hand == 1 { 3 } else { 1 });
+    hand | if proj.spin > 0 { 4 } else { 0 }
+}
+
 impl Server {
     /// Known movement of the player added to the shot (vertical zero on the ground).
     fn known_movement(&self) -> [f64; 3] {
@@ -146,6 +152,7 @@ impl Server {
                 | "crossbow"
                 | "trident"
                 | "snowball"
+                | "ice_ball"
                 | "egg"
                 | "blue_egg"
                 | "brown_egg"
@@ -678,7 +685,7 @@ impl Server {
         self.s8_used(&s.id); // S9
         // Impulse: the client pushes the player; the server does the same to the velocity it keeps,
         // without sending it, and arms the spin attack.
-        self.player_add_velocity(rc_physics::riptide_push(self.yaw, self.pitch, r));
+        self.player_push(rc_physics::riptide_push(self.yaw, self.pitch, r));
         self.proj_player.spin = 20;
         self.proj_player.spin_damage = 8.0;
         self.proj_player.spin_item = self.slots[slot].clone();
@@ -689,7 +696,6 @@ impl Server {
         if self.on_ground {
             self.pos[1] += self.player_carried([0.0, f64::from(1.199_999_9_f32), 0.0])[1];
             self.on_ground = false;
-            self.life.attrs.motion.told_on_ground(false);
         }
         self.send_living_flags();
         self.play_sound(&sound, 7, self.pos, 1.0, 1.0);
@@ -699,14 +705,7 @@ impl Server {
     /// Living flags of the player (data 8): uses an item (1), off hand (2),
     /// spin attack (4).
     fn living_flags(&self) -> i8 {
-        let mut f = 0;
-        if let Some((hand, _)) = self.life.vit.using {
-            f |= 1 | if hand == 1 { 2 } else { 0 };
-        }
-        if self.proj_player.spin > 0 {
-            f |= 4;
-        }
-        f
+        living_flags_of(&self.life.vit, &self.proj_player)
     }
 
     /// Sends the living flags of the player.
@@ -821,6 +820,7 @@ impl Server {
     fn proj_throw(&mut self, hand: i32, s: &Stack) -> bool {
         let (kind, sound, cat, y_off, pow) = match s.id.trim_start_matches("minecraft:") {
             "snowball" => (PKind::Snowball, "minecraft:entity.snowball.throw", 6, 0.0, 1.5),
+            "ice_ball" => (PKind::IceBall, "minecraft:entity.ice_ball.throw", 7, 0.0, 1.5),
             "egg" | "blue_egg" | "brown_egg" => (PKind::Egg, "minecraft:entity.egg.throw", 7, 0.0, 1.5),
             "ender_pearl" => (PKind::EnderPearl, "minecraft:entity.ender_pearl.throw", 6, 0.0, 1.5),
             "splash_potion" => (PKind::SplashPotion, "minecraft:entity.splash_potion.throw", 7, -20.0, 0.5),
@@ -901,7 +901,12 @@ impl Server {
         let can = !self.proj_player.fall_flying && !self.player_in_liquid() && self.player_can_glide().is_some();
         // Refusal: a flight in progress ends, and the official server switches the flag off then
         // on again so that the client predicting the glide receives the current value.
-        self.life.fx.resend_flags |= !can;
+        if !can {
+            self.life.fx.resend_flags = true;
+            if self.lan.is_some() {
+                self.entity_data.borrow_mut().tell_flags_again();
+            }
+        }
         self.proj_player.fall_flying = can;
         self.proj_player.glide_blocked = [false; 2];
         if can {

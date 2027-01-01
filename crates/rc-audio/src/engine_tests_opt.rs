@@ -108,7 +108,8 @@ fn listener_slot_never_torn() {
     let slot = Arc::new(ListenerSlot::default());
     slot.store(Listener { pos: [0.0; 3], forward: [0.0; 3], up: [0.0; 3] });
     let stop = Arc::new(AtomicBool::new(false));
-    let (s, st) = (slot.clone(), stop.clone());
+    let read = Arc::new(AtomicU32::new(0));
+    let (s, st, r) = (slot.clone(), stop.clone(), read.clone());
     let w = std::thread::spawn(move || {
         let mut i = 0u32;
         while !st.load(Ordering::Relaxed) {
@@ -116,6 +117,11 @@ fn listener_slot_never_torn() {
             let f = i as f32;
             s.store(Listener { pos: [v, v, v], forward: [f, f, f], up: [f, f, f] });
             i = i.wrapping_add(1);
+            // Bursts, each waiting for one read: a writer that never stops can keep the reader out for good.
+            let before = r.load(Ordering::Relaxed);
+            while i.is_multiple_of(64) && r.load(Ordering::Relaxed) == before && !st.load(Ordering::Relaxed) {
+                std::thread::yield_now();
+            }
         }
     });
     // A fixed number of complete reads while the writer has written as many values, whatever
@@ -132,6 +138,7 @@ fn listener_slot_never_torn() {
                 assert!(l.forward.iter().chain(&l.up).all(|&x| x == f), "{l:?}");
                 assert!((f64::from(f) - v).abs() <= v * 1e-6, "{l:?}");
                 seen += 1;
+                read.store(seen, Ordering::Relaxed);
             }
             None => skipped += 1,
         }
@@ -642,11 +649,11 @@ fn sound_ids_bit_exact() {
 /// 26.3 game table, all events, reserves saturated then released: same handles,
 /// same voice parameters, same files, same subtitles; counters right at every step.
 fn vanilla_launches(opt: Opt) -> Option<Vec<String>> {
-    let install = rc_testdata::need(rc_data::locate("26.3").ok(), "installed 26.3 game")?;
-    let index = Some(rc_testdata::need(install.asset_index(), "26.3 sound files and fonts (asset index)")?);
+    let install = rc_testdata::need(rc_data::locate(rc_data::game::VERSION).ok(), "installed game")?;
+    let index = Some(rc_testdata::need(install.asset_index(), "game sound files and fonts (asset index)")?);
     let assets = rc_testdata::need(
         Assets::for_install(&install.client_jar, &[], index.as_ref().map(|(i, o)| (i.as_path(), o.as_path()))).ok(),
-        "26.3 game resources",
+        "game resources",
     )?;
     let table = SoundTable::load(&[&assets]);
     let mut ids: Vec<String> = table.ids().map(str::to_owned).collect();

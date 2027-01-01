@@ -114,7 +114,7 @@ macro_rules! kinds {
 
 kinds! {
     Block = "block", BlockCrumble = "block_crumble", DustPillar = "dust_pillar", Item = "item",
-    ItemSnowball = "item_snowball", ItemSlime = "item_slime", ItemCobweb = "item_cobweb", Poof = "poof",
+    Freezing = "freezing", ItemSlime = "item_slime", ItemCobweb = "item_cobweb", Poof = "poof",
     Smoke = "smoke", LargeSmoke = "large_smoke", Ash = "ash", WhiteAsh = "white_ash", Flame = "flame",
     SoulFireFlame = "soul_fire_flame", SmallFlame = "small_flame", CopperFireFlame = "copper_fire_flame",
     Lava = "lava", DrippingWater = "dripping_water", DrippingLava = "dripping_lava",
@@ -371,7 +371,8 @@ pub struct Options {
     /// ARGB of `entity_effect`, `flash`.
     pub argb: u32,
     /// Scale of `dust`; generic scale of the block fragments; or base burst impulse
-    /// (`geyser_base`, `geyser_poof`).
+    /// (`geyser_base`, `geyser_poof`), radius of the swirl (`current_down`), chance to pop out of the
+    /// water (`bubble_column_up`).
     pub scale: f32,
     /// Power (§ 2.2): `effect`, `instant_effect`, block fragments.
     pub power: f32,
@@ -380,7 +381,7 @@ pub struct Options {
     /// End colour of `dust_color_transition` (`rgb` = start colour).
     pub rgb2: [f32; 3],
     /// `vibration`: destination and duration of the trip (ticks).
-    pub vib: Option<(rc_proto_v777::entity::VibDest, i32)>,
+    pub vib: Option<(rc_packets::entity::VibDest, i32)>,
     /// `trail`: target point and duration of the trip (ticks); colour in `argb`.
     pub trail: Option<([f64; 3], i32)>,
 }
@@ -417,18 +418,23 @@ impl Options {
         };
         let number = |key: &str| p[key].as_f64().map(|v| v as f32);
         let base = Options::default();
+        let bubble = p["type"].as_str().is_some_and(|t| t.trim_start_matches("minecraft:") == "bubble_column_up");
         Options {
             rgb: color("color").or_else(|| color("from_color")).map_or(base.rgb, rgb_of),
             rgb2: color("to_color").map_or(base.rgb2, rgb_of),
             argb: color("color").unwrap_or(base.argb),
-            scale: number("scale").unwrap_or(base.scale),
+            // A rising bubble pops only if told to.
+            scale: number("scale")
+                .or_else(|| number("radius"))
+                .or_else(|| number("pop_chance"))
+                .unwrap_or(if bubble { 0.0 } else { base.scale }),
             power: number("power").unwrap_or(base.power),
             ..base
         }
     }
 
     /// Options of a protocol particle (`level_particles` packet, entity metadata).
-    pub fn from_net(p: &rc_proto_v777::entity::Particle, force: bool) -> Options {
+    pub fn from_net(p: &rc_packets::entity::Particle, force: bool) -> Options {
         let c = p.color;
         Options {
             state: p.state.max(0) as u32,
@@ -481,7 +487,6 @@ pub struct ParticleAssets {
     items: Vec<Vec<u16>>,
     /// "Particle" sprite of each baked item model.
     model_sprite: Vec<u16>,
-    snowball: u16,
     slime: u16,
     cobweb: u16,
     /// Side of the block textures (pixels).
@@ -507,7 +512,6 @@ rc_assets::codec_struct!(ParticleAssets {
     state_block,
     items,
     model_sprite,
-    snowball,
     slime,
     cobweb,
     block_size,
@@ -556,8 +560,8 @@ impl rc_assets::item::EvalEnv for GroundItem {
 }
 
 /// Biome colour of kind `kind` (`rc_data::tint`, grass to water) at block `at`, blended like
-/// the game: integer average over (2r + 1)² blocks at the same height, each taken from the biome of the
-/// blurred zoom; absent column: plains.
+/// the game: integer average over (2r + 1)² blocks at the same height, each with its own biome;
+/// absent column: plains.
 fn biome_color(
     view: &crate::environ::WorldView<'_>,
     (palette, rad, plains): &(std::sync::Arc<rc_mesh::blocks::BiomePalette>, i32, u32),
@@ -569,7 +573,7 @@ fn biome_color(
     let (mut r, mut g, mut b) = (0u32, 0u32, 0u32);
     for z in at[2] - rad..=at[2] + rad {
         for x in at[0] - rad..=at[0] + rad {
-            let id = view.biome_full(x, at[1], z, *plains);
+            let id = view.biome(x, at[1], z, *plains);
             let mut c = palette.get(id as usize).map_or(0xff_ffff, |c| c[k]);
             if c == SWAMP_GRASS {
                 c = swamp_grass(x, z);
@@ -671,8 +675,7 @@ impl ParticleAssets {
                 .and_then(|l| l.first().copied())
                 .unwrap_or(0)
         };
-        let (snowball, slime, cobweb) =
-            (item_id("minecraft:snowball"), item_id("minecraft:slime_ball"), item_id("minecraft:cobweb"));
+        let (slime, cobweb) = (item_id("minecraft:slime_ball"), item_id("minecraft:cobweb"));
         let tex_index: HashMap<&str, u32> =
             models.texture_names.iter().enumerate().map(|(i, n)| (n.as_str(), i as u32)).collect();
         // Per state: its "particle" texture (merged pack definitions) as a sprite of the particle
@@ -748,7 +751,8 @@ impl ParticleAssets {
             .par_iter()
             .map(|b| {
                 let air = matches!(b.name.as_str(), "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air");
-                let fragmentless = air || b.name == "minecraft:moving_piston";
+                let fragmentless =
+                    air || matches!(b.name.as_str(), "minecraft:moving_piston" | "minecraft:fire" | "minecraft:soul_fire");
                 let state = models.states.get(b.default_state as usize);
                 let first_quad = state
                     .and_then(|s| s.parts.first())
@@ -803,7 +807,6 @@ impl ParticleAssets {
             state_block,
             items: item_sprites,
             model_sprite,
-            snowball,
             slime,
             cobweb,
             block_size: models.texture_size as f32,
@@ -1790,11 +1793,17 @@ impl P {
                     let b = self.pos.map(|v| v.floor() as i32);
                     if w.fluid(b[0], b[1], b[2]).0 != Fluid::Water {
                         self.removed = true;
+                        // Out of the water: it may pop (chance in `param[0]`).
+                        if f64::from(self.r()) < self.param[0] {
+                            self.child = Some((K::BubblePop, self.pos, [0.0; 3]));
+                            self.sound = Some(("minecraft:block.bubble_column.bubble_pop", 1.0));
+                        }
                     }
                 }
             }
-            K::CurrentDown => {
-                // Descending swirl: angle in `param[0]`, no collision.
+            K::Freezing => {
+                // Snow crystal: falls ever faster (bounded), its spin dying out; 20 ticks left once landed
+                // (`param[0]`: spin, `param[1]`: landed).
                 self.old = self.pos;
                 let age = self.age;
                 self.age += 1;
@@ -1802,9 +1811,27 @@ impl P {
                     self.removed = true;
                     return;
                 }
-                let angle = self.param[0] as f32;
-                self.vel[0] = (self.vel[0] + f64::from(0.6 * angle.cos())) * 0.07;
-                self.vel[2] = (self.vel[2] + f64::from(0.6 * angle.sin())) * 0.07;
+                self.old_roll = self.roll;
+                self.roll += PI * self.param[0] as f32 * 2.0 * (self.age as f32 / -8.0).exp();
+                if self.on_ground && self.param[1] == 0.0 {
+                    self.life = self.age + 20;
+                    self.param[1] = 1.0;
+                }
+                self.move_by(self.vel, w);
+                self.vel[1] = (self.vel[1] - f64::from(0.003f32)).max(f64::from(-0.14f32));
+            }
+            K::CurrentDown => {
+                // Descending swirl: angle in `param[0]`, radius in `param[1]`, no collision.
+                self.old = self.pos;
+                let age = self.age;
+                self.age += 1;
+                if age >= self.life {
+                    self.removed = true;
+                    return;
+                }
+                let (angle, radius) = (self.param[0] as f32, self.param[1] as f32);
+                self.vel[0] = (self.vel[0] + f64::from(radius * angle.cos())) * 0.07;
+                self.vel[2] = (self.vel[2] + f64::from(radius * angle.sin())) * 0.07;
                 self.move_by(self.vel, w);
                 if let Some(w) = w {
                     let b = self.pos.map(|v| v.floor() as i32);
@@ -2241,7 +2268,14 @@ impl P {
                 emissive((self.age as f32 + partial_tick) / life)
             }
             K::Portal | K::ReversePortal | K::Enchant | K::Nautilus => emissive((self.age as f32 / life).powi(4)),
-            K::DrippingObsidianTear | K::FallingObsidianTear | K::LandingObsidianTear => full_block_own_sky(),
+            K::DrippingObsidianTear
+            | K::FallingObsidianTear
+            | K::LandingObsidianTear
+            | K::DrippingLava
+            | K::FallingLava
+            | K::LandingLava
+            | K::DrippingDripstoneLava
+            | K::FallingDripstoneLava => full_block_own_sky(),
             // Firefly: its own glow only, sky ignored.
             K::Firefly => {
                 ((255.0 * fade(progress(self.age as f32 + partial_tick, self.life), 0.1, 0.3)) as u32).min(240)
@@ -2355,7 +2389,7 @@ fn create(kind: Kind, o: &Options, pos: [f64; 3], p: [f64; 3], rng: Rng, spell: 
                 q.scale(o.scale);
             }
         }
-        K::Item | K::ItemSnowball | K::ItemSlime | K::ItemCobweb | K::SulfurCubeGoo => {
+        K::Item | K::ItemSlime | K::ItemCobweb | K::SulfurCubeGoo => {
             q.sprite = match kind {
                 // One layer of the model at random when there are several.
                 K::Item => match usize::try_from(o.item).ok().and_then(|i| a.items.get(i)).map(Vec::as_slice) {
@@ -2363,7 +2397,6 @@ fn create(kind: Kind, o: &Options, pos: [f64; 3], p: [f64; 3], rng: Rng, spell: 
                     Some(l) if !l.is_empty() => l[q.rng.int(l.len() as u32) as usize],
                     _ => 0,
                 },
-                K::ItemSnowball => a.snowball,
                 K::ItemSlime => a.slime,
                 // Sulfur cube fragment: first sprite of its set (particle atlas).
                 K::SulfurCubeGoo => a.set(kind).first().copied().unwrap_or(0),
@@ -2453,7 +2486,10 @@ fn create(kind: Kind, o: &Options, pos: [f64; 3], p: [f64; 3], rng: Rng, spell: 
                 K::Ash => ([0.1, -0.1, 0.1], 0.5, 20.0, 0.1, false, 1.0, [0.0; 3]),
                 _ => {
                     let mut r = || f64::from(q.rng.f());
-                    let w = [-1.9 * r() * r() * 0.1, -0.5 * r() * r() * 0.5, -1.9 * r() * r() * 0.1];
+                    // Blown both ways: the sign comes from the first draw.
+                    let mut side = || (2.0 * r() - 1.0) * -1.9 * r() * 0.1;
+                    let (x, z) = (side(), side());
+                    let w = [x, -0.5 * r() * r() * 0.5, z];
                     ([0.1, -0.1, 0.1], 0.0, 20.0, 0.0125, false, 1.0, w)
                 }
             };
@@ -2717,13 +2753,13 @@ fn create(kind: Kind, o: &Options, pos: [f64; 3], p: [f64; 3], rng: Rng, spell: 
             q.translucent = true;
             q.sprite = a.set(kind).first().copied().unwrap_or(0);
             match dest {
-                rc_proto_v777::entity::VibDest::Block(b) => {
+                rc_packets::entity::VibDest::Block(b) => {
                     q.start = [f64::from(b[0]) + 0.5, f64::from(b[1]) + 0.5, f64::from(b[2]) + 0.5];
                     q.face_target();
                     q.old_roll = q.roll;
                     q.param[1] = q.param[0];
                 }
-                rc_proto_v777::entity::VibDest::Entity { id, y_offset } => {
+                rc_packets::entity::VibDest::Entity { id, y_offset } => {
                     q.start = pos;
                     q.vib_target = Some((id, y_offset));
                 }
@@ -3057,6 +3093,18 @@ fn create(kind: Kind, o: &Options, pos: [f64; 3], p: [f64; 3], rng: Rng, spell: 
                 q.vel[i] = p[i] * f64::from(0.2f32) + f64::from((q.r() * 2.0 - 1.0) * 0.02);
             }
             q.life = (40.0 / (q.r() * 0.8 + 0.2)) as i32;
+            q.param[0] = f64::from(o.scale);
+        }
+        K::Freezing => {
+            // The passed velocity is ignored.
+            q.vel = [(); 3].map(|()| f64::from((q.r() * 2.0 - 1.0) * 0.01));
+            q.vel[1] *= 0.25;
+            q.size *= 0.81;
+            let life = (32.0 / (f64::from(q.r()) * 0.8 + 0.2)) as i32;
+            q.life = (life as f32 * 0.9).max(10.0) as i32;
+            let spin = (q.r() - 0.5) * 0.1;
+            q.param = [f64::from(spin), 0.0, 0.0];
+            q.roll = spin * 5.0;
         }
         K::CurrentDown => {
             q.life = (q.r() * 60.0) as i32 + 30;
@@ -3065,6 +3113,7 @@ fn create(kind: Kind, o: &Options, pos: [f64; 3], p: [f64; 3], rng: Rng, spell: 
             q.set_size(0.02, 0.02);
             q.size *= q.r() * 0.6 + 0.2;
             q.gravity = 0.002;
+            q.param = [0.0, f64::from(o.scale), 0.0];
         }
         K::CherryLeaves
         | K::PaleOakLeaves
@@ -3158,7 +3207,6 @@ fn create(kind: Kind, o: &Options, pos: [f64; 3], p: [f64; 3], rng: Rng, spell: 
     } else if !matches!(
         kind,
         K::Item
-            | K::ItemSnowball
             | K::ItemSlime
             | K::ItemCobweb
             | K::SulfurCubeGoo
@@ -3446,7 +3494,7 @@ impl Particles {
 
     /// [`Options::item`] of the shards of `stack`: its item, or the sprites of the model its
     /// components give (evaluated like an item on the ground without carrier).
-    pub fn item_sprites(&mut self, stack: &rc_proto_v777::item::ItemStack, look: &ItemLook<'_>) -> i32 {
+    pub fn item_sprites(&mut self, stack: &rc_packets::item::ItemStack, look: &ItemLook<'_>) -> i32 {
         let ItemLook { models: Some(models), data, ids } = look else { return stack.item };
         if stack.added.is_empty() && stack.removed.is_empty() {
             return stack.item;
@@ -3544,7 +3592,7 @@ impl Particles {
     }
 
     pub fn spawn_ex(&mut self, kind: Kind, o: &Options, pos: [f64; 3], vel: [f64; 3], always: bool) -> bool {
-        if kind == K::Vibration && matches!(o.vib, Some((rc_proto_v777::entity::VibDest::Entity { .. }, _))) {
+        if kind == K::Vibration && matches!(o.vib, Some((rc_packets::entity::VibDest::Entity { .. }, _))) {
             self.vib_tracking = true;
         }
         let forced = o.force || kind.forced();
@@ -3848,7 +3896,8 @@ impl Particles {
         });
         let mut children = std::mem::take(&mut self.children);
         for (k, pos, vel) in children.drain(..) {
-            self.spawn(k, &Options::default(), pos, vel);
+            // The pop of a bubble is an "always visible" one.
+            self.spawn_ex(k, &Options::default(), pos, vel, k == K::BubblePop);
         }
         self.children = children;
         self.add_trail_sparks();
@@ -4549,6 +4598,7 @@ impl ParticleRenderer {
                 format: wgpu::TextureFormat::Rgba8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             queue.write_texture(
                 tex.as_image_copy(),
@@ -4642,6 +4692,8 @@ impl ParticleRenderer {
 #[cfg(test)]
 mod shard_and_dust_tests;
 #[cfg(test)]
+mod tests_26_4;
+#[cfg(test)]
 mod tests_ecarts_sh14;
 #[cfg(test)]
 mod tick_thread_tests;
@@ -4664,7 +4716,6 @@ pub(crate) mod tests {
             state_block: vec![0, 1, 2],
             items: vec![vec![0]],
             model_sprite: Vec::new(),
-            snowball: 0,
             slime: 0,
             cobweb: 0,
             block_size: 16.0,
@@ -4808,7 +4859,7 @@ pub(crate) mod tests {
     }
 
     /// A column (0, 0) of a section (y 0 to 15), single biome, blocks placed.
-    pub(super) fn column(biome: u32, blocks: &[([usize; 3], u32)], bits: u8) -> rc_world::Column {
+    pub(crate) fn column(biome: u32, blocks: &[([usize; 3], u32)], bits: u8) -> rc_world::Column {
         let mut s = rc_world::Section::empty(0, biome);
         let changes: Vec<(u16, u32)> =
             blocks.iter().map(|&(p, st)| (rc_world::block_index(p[0], p[1], p[2]) as u16, st)).collect();
@@ -4823,8 +4874,11 @@ pub(crate) mod tests {
         }
     }
 
-    pub(super) fn engine(data: &rc_data::VersionData) -> Particles {
-        let mut p = Particles::new(assets(), data);
+    pub(crate) fn engine(data: &rc_data::VersionData) -> Particles {
+        let mut a = assets();
+        // Every state of the game's data has its texture.
+        a.state_block.resize(data.states.len().max(3), 1);
+        let mut p = Particles::new(a, data);
         p.parallel = Some(false);
         p.rng = Rng(0x5eed_1234);
         p
@@ -5347,7 +5401,7 @@ pub(crate) mod tests {
     /// `dust_color_transition` received: end colour and scale of the packet.
     #[test]
     fn transition_target_from_network() {
-        let net = rc_proto_v777::entity::Particle {
+        let net = rc_packets::entity::Particle {
             kind: 0,
             color: 0x00ff_0000,
             state: 0,
@@ -5408,7 +5462,7 @@ pub(crate) mod tests {
     /// water body, each attempt gives a gas; under a stone lid, none.
     #[test]
     fn noxious_gas_cloud_emits_over_water() {
-        let d = rc_data::load_cached("26.3").expect("26.3 data in cache (prepare, or RUSTCRAFT_CACHE)");
+        let d = rc_data::load_cached(rc_data::game::VERSION).expect("game data in cache (prepare, or RUSTCRAFT_CACHE)");
         let id = |n: &str| d.blocks.iter().find(|b| b.name == n).expect(n).default_state;
         let (water, stone) = (id("minecraft:water"), id("minecraft:stone"));
         let phys = rc_physics::Tables::new(&d);
@@ -5446,7 +5500,7 @@ pub(crate) mod tests {
     /// pitch towards the target; animated strip cut by the common clock; angles quantised to within 1e-4.
     #[test]
     fn vibration_signal_flies_to_its_block() {
-        use rc_proto_v777::entity::VibDest;
+        use rc_packets::entity::VibDest;
         let mut a = assets();
         // Strip of 4 frames of 16 × 16.
         a.rects = vec![[0.0, 0.0, 16.0, 64.0]];
@@ -5499,8 +5553,8 @@ pub(crate) mod tests {
     /// The packet carries the destination down to the particle's options.
     #[test]
     fn vibration_destination_reaches_options() {
-        use rc_proto_v777::entity::VibDest;
-        let net = rc_proto_v777::entity::Particle {
+        use rc_packets::entity::VibDest;
+        let net = rc_packets::entity::Particle {
             kind: 0,
             color: 0,
             state: 0,
@@ -5523,10 +5577,10 @@ pub(crate) mod tests {
         let m = plain(&a);
         let mut spell = Rng(1);
         assert!(create(K::Trail, &Options::default(), [0.0; 3], [0.0; 3], Rng(2), &mut spell, &m).is_none());
-        let net = rc_proto_v777::entity::Particle {
+        let net = rc_packets::entity::Particle {
             color: 0xFC_7812,
             trail: Some(([2.5, 3.0, 0.5], 4)),
-            ..rc_proto_v777::entity::Particle::plain(0)
+            ..rc_packets::entity::Particle::plain(0)
         };
         let o = Options::from_net(&net, false);
         assert_eq!(o.trail, net.trail);
@@ -5557,7 +5611,7 @@ pub(crate) mod tests {
     /// panics in a build with overflow checks; the release profile of the tests wraps instead).
     #[test]
     fn homing_particle_with_a_negative_duration_ends_at_its_first_tick() {
-        use rc_proto_v777::entity::VibDest;
+        use rc_packets::entity::VibDest;
         let a = assets();
         let m = plain(&a);
         let mut spell = Rng(1);
@@ -5708,7 +5762,7 @@ pub(crate) mod tests {
     /// signal and stopped the following, so the signal never left its start).
     #[test]
     fn vibration_signal_follows_its_entity_from_the_waiting_queue() {
-        use rc_proto_v777::entity::VibDest;
+        use rc_packets::entity::VibDest;
         let data = rc_data::VersionData::default();
         let mut p = engine(&data);
         let grid = ChunkGrid::new(2);

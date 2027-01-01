@@ -13,7 +13,7 @@ fn main() {
     let pitch: f32 = args.next().and_then(|s| s.parse().ok()).unwrap_or(1.0);
     let x: Option<f64> = args.next().and_then(|s| s.parse().ok());
 
-    let install = rc_data::locate("26.3").expect("installation 26.3");
+    let install = rc_data::locate(rc_data::game::VERSION).expect("game installation");
     let index = install.asset_index();
     let assets = rc_assets::Assets::for_install(
         &install.client_jar,

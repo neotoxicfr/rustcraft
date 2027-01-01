@@ -357,10 +357,10 @@ pub fn sting(s: &mut Server, m: &mut Mob, t: Ent) -> bool {
                     && let Some(mut o) = s.mobs.list.take(i)
                 {
                     let n = match o.get(13) {
-                        Some(rc_proto_v777::entity::Meta::Int(n)) => *n,
+                        Some(rc_packets::entity::Meta::Int(n)) => *n,
                         _ => 0,
                     };
-                    o.set(13, rc_proto_v777::entity::Meta::Int(n + 1));
+                    o.set(13, rc_packets::entity::Meta::Int(n + 1));
                     if poison > 0 {
                         s.give_mob_effect(&mut o, "minecraft:poison", poison * 20, 0);
                     }

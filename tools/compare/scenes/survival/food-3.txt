@@ -1,0 +1,78 @@
+# What each food gives: melon slice, mutton, porkchop, potato, pumpkin pie, rabbit, salmon, sweet berries, tropical fish.
+region 4 -61 4 12 -54 12
+effect give AgentS6 minecraft:hunger 100000 199
+settle 69
+effect clear AgentS6 minecraft:hunger
+tick 1
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:melon_slice
+tick 1
+client use main
+tick 33
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:mutton
+tick 1
+client use main
+tick 33
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:porkchop
+tick 1
+client use main
+tick 33
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:potato
+tick 1
+client use main
+tick 33
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:pumpkin_pie
+tick 1
+client use main
+tick 33
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:rabbit
+tick 1
+client use main
+tick 33
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:salmon
+tick 1
+client use main
+tick 33
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:sweet_berries
+tick 1
+client use main
+tick 33
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:tropical_fish
+tick 1
+client use main
+tick 33
